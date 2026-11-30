@@ -40,6 +40,8 @@ jobs:
           chmod +x gradlew
 
       - name: Build Debug APK
+        env:
+          JAVA_TOOL_OPTIONS: -Djava.awt.headless=true
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK Artifact
