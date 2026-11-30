@@ -89,7 +89,9 @@ fun GyroscopeParallaxHero(
   // and the current page no longer exists, go back to the first page instead
   // of leaving the pager on an out-of-range page.
   LaunchedEffect(items) {
-    if (pagerState.currentPage >= items.size) pagerState.scrollToPage(0)
+    if (items.isNotEmpty() && pagerState.currentPage >= items.size) {
+      pagerState.scrollToPage(0)
+    }
   }
 
   LaunchedEffect(pagerState.currentPage) {
@@ -107,7 +109,7 @@ fun GyroscopeParallaxHero(
       pageSpacing = 14.dp,
       modifier = Modifier.fillMaxWidth().testTag("hero_carousel_pager"),
     ) { page ->
-      val anime = items[page]
+      val anime = items.getOrNull(page) ?: return@HorizontalPager
       val sharedKey = "hero_poster_${anime.id}"
       val isFocused = page == pagerState.currentPage
       HeroGlassCard(

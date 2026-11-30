@@ -18,6 +18,7 @@ import com.example.ui.viewmodel.ThemeViewModel
 
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
+    CrashLogger.install(applicationContext)
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
     CoilImageConfig.install(applicationContext)
