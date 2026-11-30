@@ -21,6 +21,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -56,10 +57,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
@@ -100,6 +103,13 @@ class PlayerActivity : ComponentActivity() {
 
   private var upNextCountdownJob: Job? = null
   private var resolveNextJob: Job? = null
+  // M-P9: quality indices that already failed for this playback session, so the
+  // auto-fallback on error never retries the same broken stream in a loop.
+  private val failedQualityIndices = mutableSetOf<Int>()
+  // M-P15: position/episode/quality restored from onSaveInstanceState (preferred
+  // over the intent extras), plus whether the intent carried an explicit index.
+  private var restoredPositionMs: Long? = null
+  private var hasExplicitQualityIndex: Boolean = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -131,7 +141,7 @@ class PlayerActivity : ComponentActivity() {
           StreamingFallbackResolver(StreamingFallbackResolver.defaultProviders(okHttpClient)),
       )
 
-    extractArgs(intent)
+    extractArgs(intent, savedInstanceState)
     applyFullscreenMode(enabled = true)
 
     okHttpDataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
@@ -153,6 +163,9 @@ class PlayerActivity : ComponentActivity() {
       ExoPlayer.Builder(this)
         .setTrackSelector(trackSelector)
         .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+        // M-P6: take audio focus while playing and pause on unplug (becoming noisy).
+        .setAudioAttributes(AudioAttributes.DEFAULT, true)
+        .setHandleAudioBecomingNoisy(true)
         .build()
 
     exoPlayer.addListener(
@@ -174,23 +187,60 @@ class PlayerActivity : ComponentActivity() {
 
         override fun onPlayerError(error: PlaybackException) {
           isBufferingState = false
-          errorMessageState =
-            error.localizedMessage ?: getString(R.string.player_error_default)
+          // M-P9: never surface the raw ExoPlayer message (it may embed the
+          // stream URL). First try another quality that has not failed yet;
+          // only once every quality has failed show the generic error card.
+          failedQualityIndices += selectedQualityIndexState
+          val nextIndex = qualityOptions.indices.firstOrNull { it !in failedQualityIndices }
+          if (nextIndex != null) {
+            val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            selectedQualityIndexState = nextIndex
+            loadQualityAtIndex(nextIndex, startPositionMs = resumePos)
+          } else {
+            errorMessageState = getString(R.string.player_error_default)
+          }
         }
       }
     )
 
-    val initialPositionMs = intent.getLongExtra(EXTRA_INITIAL_POSITION_MS, 0L)
-    loadQualityAtIndex(selectedQualityIndexState, startPositionMs = initialPositionMs)
-
+    // C7: nothing starts playing until the real settings are known, so Data Saver
+    // (480p cap + 480p quality pick) applies from the first seconds, not after
+    // playback has already started on the wrong quality.
     lifecycleScope.launch {
       val initialSettings = settingsRepository.settingsFlow.first()
-      subtitleStyleState = subtitleStyleState.copy(fontSizeSp = initialSettings.subtitleFontSizeSp)
-      autoPlayNextEpisode = initialSettings.autoPlayNextEpisode
       dataSaverEnabled = initialSettings.dataSaverEnabled
+      autoPlayNextEpisode = initialSettings.autoPlayNextEpisode
       preferredQualityLabel =
         if (initialSettings.dataSaverEnabled) "480p" else initialSettings.defaultQuality.label
+      if (!hasExplicitQualityIndex) {
+        selectedQualityIndexState =
+          selectPreferredQualityIndex(
+            options = qualityOptions,
+            preferredLabel = preferredQualityLabel,
+            dataSaver = dataSaverEnabled,
+          )
+      }
+      // M-P14: restore the full subtitle style (font size is already clamped to
+      // 14..28sp in SettingsDataStore); unknown stored names fall back safely.
+      subtitleStyleState =
+        subtitleStyleState.copy(
+          fontSizeSp = initialSettings.subtitleFontSizeSp,
+          textColor =
+            runCatching { SubtitleTextColorOption.valueOf(initialSettings.subtitleTextColorName) }
+              .getOrDefault(SubtitleTextColorOption.WHITE),
+          background =
+            runCatching { SubtitleBackgroundOption.valueOf(initialSettings.subtitleBackgroundName) }
+              .getOrDefault(SubtitleBackgroundOption.TRANSLUCENT),
+        )
+      // M-P5: restore the persisted playback speed.
+      playbackSpeedState = initialSettings.playbackSpeed
+      exoPlayer.setPlaybackSpeed(playbackSpeedState)
       applySubtitlesEnabled(initialSettings.enableSubtitlesByDefault)
+      applyDataSaverTrackLimit()
+      // M-P15: a restored instance-state position wins over the intent extra.
+      val initialPositionMs =
+        restoredPositionMs ?: intent.getLongExtra(EXTRA_INITIAL_POSITION_MS, 0L)
+      loadQualityAtIndex(selectedQualityIndexState, startPositionMs = initialPositionMs)
     }
 
     lifecycleScope.launch {
@@ -254,17 +304,22 @@ class PlayerActivity : ComponentActivity() {
             if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
           },
           onSeekTo = { position ->
-            exoPlayer.seekTo(position.coerceAtLeast(0L))
+            // M-P8: clamp into [0, duration] so a seek can never overshoot the end.
+            val dur = exoPlayer.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+            exoPlayer.seekTo(position.coerceIn(0L, dur))
             currentPositionMsState = exoPlayer.currentPosition.coerceAtLeast(0L)
           },
           onSeekBy = { deltaMs ->
-            val target = (exoPlayer.currentPosition + deltaMs).coerceAtLeast(0L)
+            val dur = exoPlayer.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+            val target = (exoPlayer.currentPosition + deltaMs).coerceIn(0L, dur)
             exoPlayer.seekTo(target)
             currentPositionMsState = exoPlayer.currentPosition.coerceAtLeast(0L)
           },
           onSpeedSelected = { speed ->
             playbackSpeedState = speed
             exoPlayer.setPlaybackSpeed(speed)
+            // M-P5: persist the speed so the next playback restores it.
+            lifecycleScope.launch { settingsRepository.updatePlaybackSpeed(speed) }
           },
           onSubtitlesEnabledChanged = { enabled ->
             applySubtitlesEnabled(enabled)
@@ -274,14 +329,18 @@ class PlayerActivity : ComponentActivity() {
           },
           onSubtitleStyleChanged = { newStyle ->
             subtitleStyleState = newStyle
+            // M-P14: persist colour and background too, not just the font size.
             lifecycleScope.launch {
               settingsRepository.updateSubtitleFontSize(newStyle.fontSizeSp)
+              settingsRepository.updateSubtitleTextColor(newStyle.textColor.name)
+              settingsRepository.updateSubtitleBackground(newStyle.background.name)
             }
           },
           onQualitySelected = { index ->
             if (index != selectedQualityIndexState) {
               val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
               selectedQualityIndexState = index
+              failedQualityIndices.clear()
               loadQualityAtIndex(index, startPositionMs = resumePos)
             }
           },
@@ -292,6 +351,7 @@ class PlayerActivity : ComponentActivity() {
           },
           onRetry = {
             val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            failedQualityIndices.clear()
             loadQualityAtIndex(selectedQualityIndexState, startPositionMs = resumePos)
           },
         )
@@ -299,7 +359,7 @@ class PlayerActivity : ComponentActivity() {
     }
   }
 
-  private fun extractArgs(intent: Intent) {
+  private fun extractArgs(intent: Intent, savedInstanceState: Bundle? = null) {
     animeId = intent.getIntExtra(EXTRA_ANIME_ID, 0)
     animeTitle = intent.getStringExtra(EXTRA_ANIME_TITLE).orEmpty()
     coverImageUrl = intent.getStringExtra(EXTRA_COVER_IMAGE_URL)
@@ -347,8 +407,9 @@ class PlayerActivity : ComponentActivity() {
       }
 
     val explicitIndex = intent.getIntExtra(EXTRA_SELECTED_QUALITY_INDEX, -1)
+    hasExplicitQualityIndex = explicitIndex in qualityOptions.indices
     selectedQualityIndexState =
-      if (explicitIndex in qualityOptions.indices) {
+      if (hasExplicitQualityIndex) {
         explicitIndex
       } else {
         selectPreferredQualityIndex(
@@ -357,6 +418,23 @@ class PlayerActivity : ComponentActivity() {
           dataSaver = dataSaverEnabled,
         )
       }
+
+    // M-P15: a saved instance state (rotation / process recreation) wins over the
+    // intent extras for episode, quality and start position.
+    if (savedInstanceState != null) {
+      episodeNumber = savedInstanceState.getInt(KEY_SAVED_EPISODE_NUMBER, episodeNumber)
+      savedInstanceState.getString(KEY_SAVED_EPISODE_TITLE)?.takeIf { it.isNotBlank() }?.let {
+        episodeTitle = it
+      }
+      val savedQualityIndex = savedInstanceState.getInt(KEY_SAVED_QUALITY_INDEX, -1)
+      if (savedQualityIndex in qualityOptions.indices) {
+        selectedQualityIndexState = savedQualityIndex
+        hasExplicitQualityIndex = true
+      }
+      if (savedInstanceState.containsKey(KEY_SAVED_POSITION_MS)) {
+        restoredPositionMs = savedInstanceState.getLong(KEY_SAVED_POSITION_MS, 0L)
+      }
+    }
   }
 
   private fun selectPreferredQualityIndex(
@@ -458,6 +536,7 @@ class PlayerActivity : ComponentActivity() {
             )
           selectedQualityIndexState = 0
           upNextState = null
+          failedQualityIndices.clear()
           loadQualityAtIndex(0, startPositionMs = 0L)
           return@launch
         }
@@ -508,6 +587,7 @@ class PlayerActivity : ComponentActivity() {
                   dataSaver = dataSaverEnabled,
                 )
               upNextState = null
+              failedQualityIndices.clear()
               loadQualityAtIndex(selectedQualityIndexState, startPositionMs = 0L)
             } else {
               val embedLink = streamResult.data.links.firstOrNull()
@@ -552,6 +632,21 @@ class PlayerActivity : ComponentActivity() {
     }
   }
 
+  /** Re-applies the Data Saver 480p cap with the current [dataSaverEnabled] value. */
+  private fun applyDataSaverTrackLimit() {
+    if (!::trackSelector.isInitialized) return
+    trackSelector.parameters =
+      trackSelector.buildUponParameters()
+        .apply {
+          if (dataSaverEnabled) {
+            setMaxVideoSize(854, 480)
+          } else {
+            setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+          }
+        }
+        .build()
+  }
+
   private fun loadQualityAtIndex(index: Int, startPositionMs: Long) {
     val option = qualityOptions.getOrNull(index) ?: return
     errorMessageState = null
@@ -587,27 +682,50 @@ class PlayerActivity : ComponentActivity() {
     }
   }
 
-  private fun persistContinueWatchingProgress() {
-    if (animeId <= 0 || !::exoPlayer.isInitialized) return
+  /**
+   * Builds the progress row to persist, or null when there is nothing worth saving.
+   * M-P2: a position within 5s of the end counts as finished, so continue-watching
+   * never resumes at the very end of an episode.
+   */
+  private fun buildProgressToPersist(): ContinueWatchingProgress? {
+    if (animeId <= 0 || !::exoPlayer.isInitialized) return null
     val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
     val dur = exoPlayer.duration.coerceAtLeast(0L)
-    if (pos <= 0L) return
+    if (pos <= 0L) return null
+    val savePos = if (dur > 0 && pos >= dur - 5_000) 0L else pos
+    return ContinueWatchingProgress(
+      animeId = animeId,
+      animeTitle = animeTitle,
+      coverImageUrl = coverImageUrl,
+      episodeNumber = episodeNumber,
+      episodeTitle = episodeTitle,
+      positionMs = savePos,
+      durationMs = dur,
+      lastAudioType = audioType,
+      lastSourceName = sourceName.ifBlank { null },
+    )
+  }
 
-    persistenceScope.launch {
-      libraryRepository.saveWatchProgress(
-        ContinueWatchingProgress(
-          animeId = animeId,
-          animeTitle = animeTitle,
-          coverImageUrl = coverImageUrl,
-          episodeNumber = episodeNumber,
-          episodeTitle = episodeTitle,
-          positionMs = pos,
-          durationMs = dur,
-          lastAudioType = audioType,
-          lastSourceName = sourceName.ifBlank { null },
-        )
-      )
+  private fun persistContinueWatchingProgress() {
+    val progress = buildProgressToPersist() ?: return
+    persistenceScope.launch { libraryRepository.saveWatchProgress(progress) }
+  }
+
+  /** Synchronous last write used from onDestroy, before the scope is cancelled. */
+  private fun persistContinueWatchingProgressSync() {
+    val progress = buildProgressToPersist() ?: return
+    runBlocking { libraryRepository.saveWatchProgress(progress) }
+  }
+
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    // M-P15: rotation / recreation restores exactly where playback was.
+    if (::exoPlayer.isInitialized) {
+      outState.putLong(KEY_SAVED_POSITION_MS, exoPlayer.currentPosition.coerceAtLeast(0L))
     }
+    outState.putInt(KEY_SAVED_EPISODE_NUMBER, episodeNumber)
+    outState.putString(KEY_SAVED_EPISODE_TITLE, episodeTitle)
+    outState.putInt(KEY_SAVED_QUALITY_INDEX, selectedQualityIndexState)
   }
 
   override fun onPause() {
@@ -626,7 +744,10 @@ class PlayerActivity : ComponentActivity() {
   override fun onDestroy() {
     upNextCountdownJob?.cancel()
     resolveNextJob?.cancel()
-    persistContinueWatchingProgress()
+    // M-P7: the last progress write runs synchronously, then the scope is cancelled
+    // so no coroutine outlives the activity.
+    persistContinueWatchingProgressSync()
+    persistenceScope.cancel()
     if (::exoPlayer.isInitialized) {
       exoPlayer.release()
     }
@@ -653,6 +774,10 @@ class PlayerActivity : ComponentActivity() {
     private const val EXTRA_QUALITY_LABELS = "extra_quality_labels"
     private const val EXTRA_QUALITY_REFERERS = "extra_quality_referers"
     private const val EXTRA_QUALITY_USER_AGENTS = "extra_quality_user_agents"
+    private const val KEY_SAVED_POSITION_MS = "saved_position_ms"
+    private const val KEY_SAVED_EPISODE_NUMBER = "saved_episode_number"
+    private const val KEY_SAVED_EPISODE_TITLE = "saved_episode_title"
+    private const val KEY_SAVED_QUALITY_INDEX = "saved_quality_index"
 
     fun createIntent(
       context: Context,

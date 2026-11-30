@@ -44,6 +44,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.ColorPainter
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -54,7 +56,20 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.domain.model.Anime
+import com.example.domain.model.AnimeStatus
 import com.example.ui.theme.LocalMehrColors
+
+/**
+ * Shared poster placeholder/error/fallback painter: a flat surface tone shown
+ * while a poster loads, when it fails, and when the URL is null. There is no
+ * drawable asset for this, so a [ColorPainter] is used (same idea as the
+ * details hero's plain AsyncImage, which itself carries no placeholder).
+ */
+@Composable
+fun rememberPosterPlaceholderPainter(): Painter {
+  val color = MaterialTheme.colorScheme.surfaceContainerLow
+  return remember(color) { ColorPainter(color) }
+}
 
 /**
  * Adds a section header and a horizontal snap-scrolling carousel of 2:3 poster cards
@@ -149,7 +164,7 @@ fun LazyListScope.animePosterGridSection(
 
   items(
     items = chunkedRows,
-    key = { row -> "${sectionKey}_row_${row.first().id}" },
+    key = { row -> "${sectionKey}_row_${row.first().id}_${row.sumOf { it.id }}" },
   ) { rowItems ->
     Row(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -224,10 +239,14 @@ fun AnimePosterGridCard(
       border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.36f)),
     ) {
       Box(modifier = Modifier.fillMaxSize()) {
+        val posterPlaceholder = rememberPosterPlaceholderPainter()
         AsyncImage(
           model = anime.coverImageUrl,
           contentDescription = anime.displayTitle.ifBlank { stringResource(R.string.anime_untitled) },
           contentScale = ContentScale.Crop,
+          placeholder = posterPlaceholder,
+          error = posterPlaceholder,
+          fallback = posterPlaceholder,
           modifier = Modifier.fillMaxSize(),
         )
 
@@ -300,11 +319,18 @@ fun AnimePosterGridCard(
           }
         }
 
-        // Latest episode pill when relevant
+        // Latest episode pill when relevant. The badge is only drawn when a
+        // latest aired episode is actually known: episode 1 airing next means
+        // nothing has aired yet, and an un-aired title shows no badge at all.
         if (showEpisodeBadge) {
-          val latestEp =
-            anime.nextAiringEpisode?.let { (it.episode - 1).coerceAtLeast(1) }
-              ?: anime.episodesCount
+          val latestEp: Int? =
+            when {
+              anime.nextAiringEpisode != null ->
+                (anime.nextAiringEpisode.episode - 1).takeIf { it >= 1 }
+              anime.status == AnimeStatus.FINISHED -> anime.episodesCount
+              else ->
+                anime.episodesCount?.takeIf { anime.status != AnimeStatus.NOT_YET_RELEASED }
+            }
           latestEp?.let { ep ->
             Surface(
               modifier = Modifier.align(Alignment.BottomStart).padding(7.dp),

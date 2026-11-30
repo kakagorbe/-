@@ -77,6 +77,13 @@
     <string name="genre_mystery">معمایی</string>
     <string name="genre_sports">ورزشی</string>
     <string name="genre_thriller">هیجان‌انگیز</string>
+    <string name="genre_ecchi">اچی</string>
+    <string name="genre_mecha">مکا</string>
+    <string name="genre_music">موسیقی</string>
+    <string name="genre_psychological">روان‌شناختی</string>
+    <string name="genre_slice_of_life">برشی از زندگی</string>
+    <string name="genre_supernatural">ماوراءالطبیعه</string>
+    <string name="genre_mahou_shoujo">دختر جادویی</string>
 
     <!-- Phase 5 Part 2 -->
     <string name="action_see_all">مشاهده همه</string>
@@ -113,6 +120,7 @@
     <string name="details_season_nth">فصل %1$s</string>
     <string name="details_episodes_title">لیست قسمت‌ها</string>
     <string name="details_episodes_empty">هنوز قسمتی برای این انیمه منتشر نشده است.</string>
+    <string name="details_resume_episode_missing">قسمت ذخیره‌شده دیگر در فهرست نیست.</string>
     <string name="details_duration_minutes">%1$s دقیقه</string>
     <string name="details_not_aired">به‌زودی</string>
     <string name="cd_download_episode">دانلود قسمت</string>
@@ -187,6 +195,8 @@
     <string name="settings_enable_subtitles_desc">نمایش خودکار زیرنویس در هنگام شروع پخش ویدئو</string>
     <string name="settings_data_saver">صرفه‌جویی در مصرف داده</string>
     <string name="settings_data_saver_desc">کاهش مصرف اینترنت در تصاویر و ویدئوها</string>
+    <string name="settings_notifications">اعلان‌ها</string>
+    <string name="settings_notifications_desc">نمایش اعلان تکمیل دانلودها</string>
 
     <string name="settings_clear_image_cache">پاک‌کردن کش تصاویر</string>
     <string name="settings_clear_image_cache_desc">حذف فایل‌های موقت پوسترها و بنرها (%1$s)</string>
@@ -198,12 +208,15 @@
     <string name="settings_msg_image_cache_cleared">کش تصاویر با موفقیت پاک شد.</string>
     <string name="settings_msg_history_cleared">تاریخچه تماشا پاک شد.</string>
     <string name="settings_msg_index_refreshed">ایندکس انیمه‌ها با موفقیت تازه‌سازی شد.</string>
+    <string name="settings_msg_index_refresh_failed">تازه‌سازی ایندکس ناموفق بود؛ دوباره تلاش کنید.</string>
     <string name="settings_about_version">نسخه %1$s</string>
     <string name="settings_about_desc">مهر انیمه یک پخش‌کننده سینمایی انیمه و انیمیشن با پشتیبانی کامل از زبان فارسی، منابع پخش هوشمند و دانلود آفلاین است.</string>
 
     <!-- Phase 9 Library Screen -->
     <string name="library_title">کتابخانه من</string>
     <string name="library_count_label">%1$s عنوان ذخیره‌شده</string>
+    <string name="library_sort_title">عنوان</string>
+    <string name="library_sort_recent">تازه‌ترین</string>
     <string name="library_empty_title">هنوز عنوانی اضافه نکرده‌اید</string>
     <string name="library_empty_subtitle">با لمس گزینه «+ لیست من» در صفحه هر انیمه، آن را برای دسترسی سریع اینجا ذخیره کنید.</string>
     <string name="library_remove_dialog_title">حذف از کتابخانه</string>
@@ -222,6 +235,9 @@
     <string name="downloads_started_msg">دانلود قسمت %1$s آغاز شد.</string>
     <string name="downloads_no_direct_link_msg">لینک مستقیم دانلود برای این قسمت یافت نشد؛ می‌توانید از پخش‌کننده بدون تبلیغ استفاده کنید.</string>
     <string name="downloads_status_failed">خطا در دانلود</string>
+    <string name="downloads_section_failed">ناموفق</string>
+    <string name="downloads_delete_confirm_msg">آیا مطمئن هستید که می‌خواهید دانلود «%1$s» را حذف کنید؟ فایل دانلودشده نیز حذف می‌شود.</string>
+    <string name="downloads_permission_denied_msg">برای شروع دانلود، اجازه نمایش اعلان لازم است.</string>
     <string name="cd_pause_download">توقف دانلود</string>
     <string name="cd_resume_download">ادامه دانلود</string>
     <string name="cd_delete_download">حذف دانلود</string>
@@ -353,6 +369,7 @@
     <string name="download_err_generic">خطا در دریافت فایل</string>
     <string name="download_err_empty_body">پاسخ ویدئو خالی است</string>
     <string name="download_err_no_hls_segments">سگمنتی در فایل پخش یافت نشد</string>
+    <string name="download_err_hls_encrypted">این پخش با رمزنگاری محافظت شده و دانلود آفلاین آن پشتیبانی نمی‌شود.</string>
 
     <!-- Phase 12 Visual Upgrade & Full Persian Localization -->
     <string name="player_subtitles_enabled">نمایش زیرنویس در پخش‌کننده</string>

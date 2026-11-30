@@ -42,8 +42,16 @@ class DetailsViewModel(
   private val _downloadFeedback = MutableSharedFlow<DownloadFeedbackEvent>()
   val downloadFeedback: SharedFlow<DownloadFeedbackEvent> = _downloadFeedback.asSharedFlow()
 
+  // M-P10: emits the authoritative result of a watchlist toggle (true = now in
+  // the watchlist) so the UI toasts only what really happened.
+  private val _watchlistToggled = MutableSharedFlow<Boolean>(extraBufferCapacity = 1)
+  val watchlistToggled: SharedFlow<Boolean> = _watchlistToggled.asSharedFlow()
+
   private var activeAnimeId: Int = initialAnimeId
   private var cachedSeasonTabs: List<SeasonTabOption> = emptyList()
+  // M-P3: the saved audio type is applied only on the first progress emission,
+  // so a manual dub/sub choice afterwards is never overwritten.
+  private var hasAppliedSavedAudioType: Boolean = false
   private var detailsJob: Job? = null
   private var libraryObserverJob: Job? = null
   private var resolveStreamJob: Job? = null
@@ -65,9 +73,9 @@ class DetailsViewModel(
           }
           is NetworkResult.Success -> {
             val anime = result.data
-            if (cachedSeasonTabs.isEmpty() || cachedSeasonTabs.none { it.animeId == anime.id }) {
-              cachedSeasonTabs = buildSeasonTabs(anime)
-            }
+            // M-P1: season tabs are derived from this anime's relations, so they
+            // must be rebuilt for every anime, not reused from a previous one.
+            cachedSeasonTabs = buildSeasonTabs(anime)
             _uiState.value =
               DetailsUiState.Success(
                 anime = anime,
@@ -82,6 +90,7 @@ class DetailsViewModel(
 
   private fun observeLibraryForAnime(animeId: Int) {
     libraryObserverJob?.cancel()
+    hasAppliedSavedAudioType = false
     libraryObserverJob =
       viewModelScope.launch {
         val downloadsFlow = downloadRepository?.observeAllDownloads() ?: flowOf(emptyList())
@@ -94,18 +103,28 @@ class DetailsViewModel(
               allDownloads
                 .filter { it.animeId == animeId }
                 .groupBy { it.episodeNumber }
-                .mapValues { (_, items) ->
-                  items.maxByOrNull { it.updatedAtEpochMs }!!
+                // m-P1: no `!!` — an empty group simply contributes no entry.
+                .mapNotNull { (episodeNumber, items) ->
+                  items.maxByOrNull { it.updatedAtEpochMs }?.let { episodeNumber to it }
                 }
+                .toMap()
             Triple(inWatchlist, progress, animeDownloads)
           }
           .collect { (inWatchlist, progress, animeDownloads) ->
             _uiState.update { current ->
               if (current is DetailsUiState.Success && current.anime.id == animeId) {
+                // M-P3: apply the saved audio type only once per anime.
+                val applySavedAudioType = !hasAppliedSavedAudioType
+                if (applySavedAudioType) hasAppliedSavedAudioType = true
                 current.copy(
                   isInWatchlist = inWatchlist,
                   continueProgress = progress,
-                  selectedAudioType = progress?.lastAudioType ?: current.selectedAudioType,
+                  selectedAudioType =
+                    if (applySavedAudioType) {
+                      progress?.lastAudioType ?: current.selectedAudioType
+                    } else {
+                      current.selectedAudioType
+                    },
                   episodeDownloads = animeDownloads,
                 )
               } else {
@@ -118,10 +137,16 @@ class DetailsViewModel(
 
   fun toggleWatchlist() {
     val current = _uiState.value as? DetailsUiState.Success ?: return
-    viewModelScope.launch { libraryRepository.toggleWatchlist(current.anime) }
+    viewModelScope.launch {
+      val nowInWatchlist = libraryRepository.toggleWatchlist(current.anime)
+      _watchlistToggled.emit(nowInWatchlist)
+    }
   }
 
   fun selectAudioType(audioType: StreamAudioType) {
+    // A manual choice counts as "already applied", so the next progress
+    // emission must not overwrite it (M-P3).
+    hasAppliedSavedAudioType = true
     _uiState.update { current ->
       if (current is DetailsUiState.Success) current.copy(selectedAudioType = audioType)
       else current
@@ -261,6 +286,20 @@ class DetailsViewModel(
   fun clearResolutionState() {
     resolveStreamJob?.cancel()
     _streamResolutionState.value = StreamResolutionState.Idle
+  }
+
+  /**
+   * C8: a resolved episode with zero links must surface as a failure (so the
+   * StreamFailedDialog shows) instead of silently clearing the state.
+   */
+  fun failResolution(resolved: StreamResolutionState.Resolved, message: String) {
+    _streamResolutionState.value =
+      StreamResolutionState.Failed(
+        message = message,
+        anime = resolved.anime,
+        episode = resolved.episode,
+        audioType = resolved.audioType,
+      )
   }
 
   private fun buildSeasonTabs(anime: Anime): List<SeasonTabOption> {

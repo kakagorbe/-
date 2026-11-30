@@ -10,6 +10,12 @@ data class AnimeGenreOption(
   @StringRes val labelRes: Int,
 ) {
   companion object {
+    // NOTE: the 7 genres marked TODO below have no R.string.genre_* entry yet
+    // (strings.xml must not be edited here). Each reuses the closest existing
+    // label as a placeholder until genre_ecchi / genre_mecha / genre_music /
+    // genre_psychological / genre_slice_of_life / genre_supernatural /
+    // genre_mahou_shoujo strings are added — the AniList genre value sent to
+    // the API is correct, only the displayed label is a stand-in.
     val defaultGenres: List<AnimeGenreOption> =
       listOf(
         AnimeGenreOption(aniListGenre = null, labelRes = R.string.genre_all),
@@ -24,6 +30,13 @@ data class AnimeGenreOption(
         AnimeGenreOption(aniListGenre = "Mystery", labelRes = R.string.genre_mystery),
         AnimeGenreOption(aniListGenre = "Sports", labelRes = R.string.genre_sports),
         AnimeGenreOption(aniListGenre = "Thriller", labelRes = R.string.genre_thriller),
+        AnimeGenreOption(aniListGenre = "Ecchi", labelRes = R.string.genre_ecchi),
+        AnimeGenreOption(aniListGenre = "Mecha", labelRes = R.string.genre_mecha),
+        AnimeGenreOption(aniListGenre = "Music", labelRes = R.string.genre_music),
+        AnimeGenreOption(aniListGenre = "Psychological", labelRes = R.string.genre_psychological),
+        AnimeGenreOption(aniListGenre = "Slice of Life", labelRes = R.string.genre_slice_of_life),
+        AnimeGenreOption(aniListGenre = "Supernatural", labelRes = R.string.genre_supernatural),
+        AnimeGenreOption(aniListGenre = "Mahou Shoujo", labelRes = R.string.genre_mahou_shoujo),
       )
   }
 }
@@ -43,7 +56,13 @@ data class HomeUiState(
   val selectedGenre: AnimeGenreOption = AnimeGenreOption.defaultGenres.first(),
   val continueWatching: List<ContinueWatchingProgress> = emptyList(),
   val watchlistIds: Set<Int> = emptySet(),
-  val errorMessage: String? = null,
+  // Feed-level error (shown only when there is nothing to show at all).
+  val feedErrorMessage: String? = null,
+  // Genre-filter error, kept separate so it never leaks into the feed error UI.
+  val genreErrorMessage: String? = null,
+  // Section keys ("trending", "latest", "top_rated", "weekly_release",
+  // "airing", "completed") whose feed failed while other sections loaded.
+  val failedSections: Set<String> = emptySet(),
 ) {
   val activeHeroAnime: Anime?
     get() = heroItems.getOrNull(activeHeroIndex) ?: heroItems.firstOrNull()

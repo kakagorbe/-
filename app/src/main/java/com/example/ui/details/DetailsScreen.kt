@@ -113,11 +113,16 @@ fun DetailsScreen(
   val toastState = rememberMehrToastState()
 
   val notificationPermissionLauncher =
-    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-      pendingDownloadTarget?.let { (ep, audio) ->
-        viewModel.resolveAndDownload(ep, audio, preferredQualityLabel)
-        pendingDownloadTarget = null
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      // M-P11: only start the download when the permission was actually granted.
+      if (granted) {
+        pendingDownloadTarget?.let { (ep, audio) ->
+          viewModel.resolveAndDownload(ep, audio, preferredQualityLabel)
+        }
+      } else {
+        toastState.show(context.getString(R.string.downloads_permission_denied_msg), isError = true)
       }
+      pendingDownloadTarget = null
     }
 
   fun startDownloadWithPermission(anime: Anime, episode: Episode, audioType: StreamAudioType) {
@@ -148,6 +153,19 @@ fun DetailsScreen(
             context.getString(R.string.downloads_no_direct_link_msg) to true
         }
       toastState.show(message, isError = isError)
+    }
+  }
+
+  // M-P10: the watchlist toast comes only from the toggle result, never
+  // optimistically on tap.
+  LaunchedEffect(Unit) {
+    viewModel.watchlistToggled.collect { nowInWatchlist ->
+      toastState.show(
+        context.getString(
+          if (nowInWatchlist) R.string.details_watchlist_added_toast
+          else R.string.details_watchlist_removed_toast
+        )
+      )
     }
   }
 
@@ -225,6 +243,15 @@ fun DetailsScreen(
             referer = embedLink.headers["Referer"].orEmpty(),
           )
         )
+      } else {
+        // C8: resolved, but zero links at all — show the failure dialog instead
+        // of silently clearing the state. Do not clear here; the dialog's
+        // dismiss/retry actions clear it.
+        viewModel.failResolution(
+          resolved,
+          context.getString(R.string.stream_error_title),
+        )
+        return@LaunchedEffect
       }
     }
     viewModel.clearResolutionState()
@@ -250,8 +277,6 @@ fun DetailsScreen(
       is DetailsUiState.Success -> {
         val anime = state.anime
         val episodesHeaderTitle = stringResource(R.string.details_episodes_title)
-        val fallbackEpisodeTitle =
-          "${stringResource(R.string.episode_prefix)} ${toPersianNumber(1)}"
 
         LazyColumn(
           modifier =
@@ -281,24 +306,31 @@ fun DetailsScreen(
                 val targetEpNumber = state.continueProgress?.episodeNumber ?: 1
                 val targetEp =
                   anime.episodes.firstOrNull { it.episodeNumber == targetEpNumber }
-                    ?: anime.episodes.firstOrNull()
-                    ?: Episode(
-                      animeId = anime.id,
-                      episodeNumber = targetEpNumber,
-                      title = fallbackEpisodeTitle,
-                    )
-                onPlayEpisode(anime, targetEp, state.selectedAudioType)
-                viewModel.resolveAndPlay(targetEp, state.selectedAudioType)
+                // m-P3: the saved episode is gone from the list — say so and do
+                // not silently play episode 1 instead.
+                if (targetEp == null && state.continueProgress != null &&
+                  anime.episodes.isNotEmpty()
+                ) {
+                  toastState.show(context.getString(R.string.details_resume_episode_missing), isError = true)
+                } else {
+                  // m-P2: the synthetic fallback title is built here, for the
+                  // episode actually being played, not hard-coded to "قسمت ۱".
+                  val episodeToPlay =
+                    targetEp
+                      ?: Episode(
+                        animeId = anime.id,
+                        episodeNumber = targetEpNumber,
+                        title =
+                          "${context.getString(R.string.episode_prefix)} " +
+                            toPersianNumber(targetEpNumber),
+                      )
+                  onPlayEpisode(anime, episodeToPlay, state.selectedAudioType)
+                  viewModel.resolveAndPlay(episodeToPlay, state.selectedAudioType)
+                }
               },
               onToggleWatchlist = {
-                val wasInWatchlist = state.isInWatchlist
+                // M-P10: no toast here — it comes from viewModel.watchlistToggled.
                 viewModel.toggleWatchlist()
-                toastState.show(
-                  context.getString(
-                    if (wasInWatchlist) R.string.details_watchlist_removed_toast
-                    else R.string.details_watchlist_added_toast
-                  )
-                )
               },
               onShareClick = {
                 val aniListUrl = "https://anilist.co/anime/${anime.id}"
@@ -656,7 +688,8 @@ private fun TitleMappingDialog(
     confirmButton = {
       Button(
         onClick = { onSave(persianTitle, sourceQuery) },
-        enabled = sourceQuery.isNotBlank() || persianTitle.isNotBlank(),
+        // m-P5: save only when BOTH fields are filled in.
+        enabled = sourceQuery.isNotBlank() && persianTitle.isNotBlank(),
         shape = RoundedCornerShape(100.dp),
         modifier = Modifier.minimumInteractiveComponentSize().testTag("mapping_save_button"),
       ) {

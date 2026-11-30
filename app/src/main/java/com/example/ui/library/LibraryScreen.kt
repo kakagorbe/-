@@ -44,7 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +64,8 @@ import com.example.domain.model.WatchlistAnime
 import com.example.ui.components.MehrLottieEmptyState
 import com.example.ui.home.components.AnimePosterGridCard
 import com.example.ui.home.components.HomeSectionHeader
+import com.example.ui.home.components.PosterGridShimmerSkeleton
+import com.example.ui.home.components.rememberPosterPlaceholderPainter
 import com.example.ui.home.components.toPersianNumber
 import com.example.ui.navigation.LibraryTab
 import com.example.ui.theme.LocalMehrColors
@@ -80,8 +82,12 @@ fun LibraryScreen(
 ) {
   val watchlist by viewModel.watchlist.collectAsStateWithLifecycle()
   val historyItems by viewModel.continueWatching.collectAsStateWithLifecycle()
-  var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
-  var pendingRemoval by remember { mutableStateOf<WatchlistAnime?>(null) }
+  val sortMode by viewModel.sortMode.collectAsStateWithLifecycle()
+  // Both survive rotation: the tab (enum is saveable) and the pending removal,
+  // which is keyed by anime id and resolved against the current list.
+  var selectedTab by rememberSaveable(initialTab) { mutableStateOf(initialTab) }
+  var pendingRemovalId by rememberSaveable { mutableStateOf<Int?>(null) }
+  val pendingRemoval = watchlist?.firstOrNull { it.animeId == pendingRemovalId }
 
   LaunchedEffect(initialTab) {
     selectedTab = initialTab
@@ -94,14 +100,28 @@ fun LibraryScreen(
     ) {
       LibraryHeaderAndTabs(
         selectedTab = selectedTab,
-        watchlistCount = watchlist.size,
-        historyCount = historyItems.size,
+        watchlistCount = watchlist?.size ?: 0,
+        historyCount = historyItems?.size ?: 0,
         onSelectTab = { selectedTab = it },
+      )
+
+      LibrarySortRow(
+        selectedMode = sortMode,
+        onSelectMode = viewModel::setSortMode,
       )
 
       when (selectedTab) {
         LibraryTab.WATCHLIST -> {
-          if (watchlist.isEmpty()) {
+          val list = watchlist
+          if (list == null) {
+            // First load: shimmer, not a false empty state.
+            Box(
+              modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 24.dp),
+              contentAlignment = Alignment.TopCenter,
+            ) {
+              PosterGridShimmerSkeleton(rows = 3)
+            }
+          } else if (list.isEmpty()) {
             Box(
               modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 24.dp),
               contentAlignment = Alignment.Center,
@@ -115,7 +135,7 @@ fun LibraryScreen(
               )
             }
           } else {
-            val chunkedRows = watchlist.chunked(3)
+            val chunkedRows = list.chunked(3)
             LazyColumn(
               modifier = Modifier.weight(1f).fillMaxWidth().testTag("library_grid"),
               contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
@@ -132,7 +152,7 @@ fun LibraryScreen(
 
               items(
                 items = chunkedRows,
-                key = { row -> "lib_row_${row.first().animeId}" },
+                key = { row -> "lib_row_${row.first().animeId}_${row.sumOf { it.animeId }}" },
               ) { rowItems ->
                 Row(
                   modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -148,8 +168,8 @@ fun LibraryScreen(
                       sharedTransitionScope = sharedTransitionScope,
                       animatedVisibilityScope = animatedVisibilityScope,
                       onClick = { onOpenAnimeDetails(item.animeId, sharedKey) },
-                      onLongClick = { pendingRemoval = item },
-                      onRemoveClick = { pendingRemoval = item },
+                      onLongClick = { pendingRemovalId = item.animeId },
+                      onRemoveClick = { pendingRemovalId = item.animeId },
                       modifier = Modifier.weight(1f),
                     )
                   }
@@ -163,7 +183,16 @@ fun LibraryScreen(
         }
 
         LibraryTab.HISTORY -> {
-          if (historyItems.isEmpty()) {
+          val history = historyItems
+          if (history == null) {
+            // First load: shimmer, not a false empty state.
+            Box(
+              modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 24.dp),
+              contentAlignment = Alignment.TopCenter,
+            ) {
+              PosterGridShimmerSkeleton(rows = 3)
+            }
+          } else if (history.isEmpty()) {
             Box(
               modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 24.dp),
               contentAlignment = Alignment.Center,
@@ -202,7 +231,7 @@ fun LibraryScreen(
                 }
               }
 
-              items(items = historyItems, key = { "hist_${it.animeId}" }) { progress ->
+              items(items = history, key = { "hist_${it.animeId}" }) { progress ->
                 val sharedKey = "history_poster_${progress.animeId}"
                 LibraryHistoryCard(
                   progress = progress,
@@ -219,7 +248,7 @@ fun LibraryScreen(
     val removalTarget = pendingRemoval
     if (removalTarget != null) {
       AlertDialog(
-        onDismissRequest = { pendingRemoval = null },
+        onDismissRequest = { pendingRemovalId = null },
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         title = {
           Text(
@@ -238,7 +267,7 @@ fun LibraryScreen(
           Button(
             onClick = {
               viewModel.removeFromWatchlist(removalTarget.animeId)
-              pendingRemoval = null
+              pendingRemovalId = null
             },
             shape = RoundedCornerShape(100.dp),
             colors =
@@ -253,7 +282,7 @@ fun LibraryScreen(
         },
         dismissButton = {
           TextButton(
-            onClick = { pendingRemoval = null },
+            onClick = { pendingRemovalId = null },
             modifier = Modifier.minimumInteractiveComponentSize().testTag("library_cancel_remove"),
           ) {
             Text(text = stringResource(R.string.action_cancel))
@@ -361,6 +390,58 @@ private fun LibraryHeaderAndTabs(
 }
 
 @Composable
+private fun LibrarySortRow(
+  selectedMode: LibrarySortMode,
+  onSelectMode: (LibrarySortMode) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val options =
+    listOf(
+      LibrarySortMode.RECENTLY_ADDED to stringResource(R.string.library_sort_recent),
+      LibrarySortMode.TITLE to stringResource(R.string.library_sort_title),
+    )
+  Row(
+    modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    options.forEach { (mode, label) ->
+      val selected = mode == selectedMode
+      Surface(
+        modifier =
+          Modifier.minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(100.dp))
+            .clickable { onSelectMode(mode) }
+            .testTag("library_sort_${mode.name.lowercase()}"),
+        shape = RoundedCornerShape(100.dp),
+        color =
+          if (selected) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.surfaceContainerLow,
+        border =
+          if (selected) null
+          else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+      ) {
+        Box(
+          modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = label,
+            style =
+              MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+              ),
+            color =
+              if (selected) MaterialTheme.colorScheme.onPrimary
+              else MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
 private fun LibraryHistoryCard(
   progress: ContinueWatchingProgress,
   onClick: () -> Unit,
@@ -390,10 +471,14 @@ private fun LibraryHistoryCard(
         modifier = Modifier.width(64.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center,
       ) {
+        val posterPlaceholder = rememberPosterPlaceholderPainter()
         AsyncImage(
           model = progress.coverImageUrl,
           contentDescription = progress.animeTitle,
           contentScale = ContentScale.Crop,
+          placeholder = posterPlaceholder,
+          error = posterPlaceholder,
+          fallback = posterPlaceholder,
           modifier = Modifier.fillMaxSize(),
         )
         Surface(
@@ -436,6 +521,8 @@ private fun LibraryHistoryCard(
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
+        // 0% draws as 0% — a minimum width is only applied when there is
+        // real progress to show.
         Box(
           modifier =
             Modifier.fillMaxWidth()
@@ -443,9 +530,16 @@ private fun LibraryHistoryCard(
               .clip(RoundedCornerShape(100.dp))
               .background(MaterialTheme.colorScheme.surfaceContainerHighest),
         ) {
+          val progressFraction = progress.progressFraction.coerceIn(0f, 1f)
+          val barModifier =
+            if (progressFraction > 0f) {
+              Modifier.fillMaxWidth(progressFraction).widthIn(min = 6.dp)
+            } else {
+              Modifier.fillMaxWidth(0f)
+            }
           Box(
             modifier =
-              Modifier.fillMaxWidth(progress.progressFraction.coerceAtLeast(0.05f))
+              barModifier
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(100.dp))
                 .background(MaterialTheme.colorScheme.primary)
@@ -473,6 +567,11 @@ private fun LibraryHistoryCard(
   }
 }
 
+// NOTE (m-H4, not fully fixable here): WatchlistAnime does not store
+// seasonYear, season, nextAiringEpisode or accentColorHex, so library cards
+// cannot carry them — they are only saved by the data layer when an anime is
+// added to the watchlist. Until those fields are added to WatchlistAnime (and
+// saved at toggle time), this mapping copies everything that exists.
 private fun WatchlistAnime.toAnimeCardModel(): Anime =
   Anime(
     id = animeId,

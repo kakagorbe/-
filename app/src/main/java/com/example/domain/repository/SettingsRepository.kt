@@ -30,4 +30,10 @@ interface SettingsRepository {
   suspend fun updateNotificationsEnabled(enabled: Boolean)
 
   suspend fun updateSubtitleFontSize(sizeSp: Float)
+
+  suspend fun updatePlaybackSpeed(speed: Float)
+
+  suspend fun updateSubtitleTextColor(colorName: String)
+
+  suspend fun updateSubtitleBackground(backgroundName: String)
 }

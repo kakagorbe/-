@@ -7,9 +7,13 @@ import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -38,17 +42,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,12 +82,19 @@ class WebViewPlayerActivity : ComponentActivity() {
 
   private lateinit var settingsRepository: SettingsDataStoreRepository
   private var webViewRef: WebView? = null
+  // M-P8: hoisted to an activity field so recomposition can never lose it.
+  private var fullscreenContainer: FrameLayout? = null
   private var customVideoView: View? = null
   private var customViewCallback: WebChromeClient.CustomViewCallback? = null
 
   private var blockedAdsCountState by mutableIntStateOf(0)
   private var isLoadingState by mutableStateOf(true)
   private var isInFullscreenVideoState by mutableStateOf(false)
+  // M-P16: set when the main frame fails to load; shows the retry/back card.
+  private var webViewErrorState by mutableStateOf(false)
+  // M-P6: a WebView state saved across rotation, consumed when the view is built.
+  private var savedWebViewState: Bundle? = null
+  private val mainHandler = Handler(Looper.getMainLooper())
 
   @SuppressLint("SetJavaScriptEnabled")
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -91,20 +104,25 @@ class WebViewPlayerActivity : ComponentActivity() {
     settingsRepository = SettingsDataStoreRepository(applicationContext)
 
     val initialUrl = intent.getStringExtra(EXTRA_URL).orEmpty()
+    // M-P16: never open the player on a blank URL.
+    if (initialUrl.isBlank()) {
+      finish()
+      return
+    }
     val pageTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty()
     val sourceName = intent.getStringExtra(EXTRA_SOURCE_NAME).orEmpty()
     val referer = intent.getStringExtra(EXTRA_REFERER).orEmpty()
+    // M-P6: a WebView state saved across rotation, restored when the view is built.
+    savedWebViewState = savedInstanceState?.getBundle(KEY_WEBVIEW_STATE)
 
     setContent {
       val settings by
         settingsRepository.settingsFlow.collectAsStateWithLifecycle(initialValue = UserSettings())
       val mehrColors = LocalMehrColors.current
 
-      var fullscreenContainerRef by remember { mutableStateOf<FrameLayout?>(null) }
-
       BackHandler {
         when {
-          isInFullscreenVideoState -> exitCustomFullscreen(fullscreenContainerRef)
+          isInFullscreenVideoState -> exitCustomFullscreen(fullscreenContainer)
           webViewRef?.canGoBack() == true -> webViewRef?.goBack()
           else -> finish()
         }
@@ -246,15 +264,32 @@ class WebViewPlayerActivity : ComponentActivity() {
                       )
                     configureAdBlockingSettings(this)
                     webViewClient = createAdBlockingWebViewClient(initialUrl)
-                    webChromeClient = createFullscreenChromeClient { fullscreenContainerRef }
+                    webChromeClient = createFullscreenChromeClient { fullscreenContainer }
                     val headers =
                       if (referer.isNotBlank()) mapOf("Referer" to referer) else emptyMap()
-                    loadUrl(initialUrl, headers)
+                    // M-P6: restore the saved state instead of reloading after rotation;
+                    // if the restore fails, fall back to a fresh load.
+                    val restored = savedWebViewState?.let { restoreState(it) } ?: false
+                    savedWebViewState = null
+                    if (!restored) {
+                      loadUrl(initialUrl, headers)
+                    }
                     webViewRef = this
                   }
                 },
               )
             }
+          }
+
+          // M-P16: load-error card with retry / back.
+          if (webViewErrorState) {
+            WebViewErrorCard(
+              onRetry = {
+                webViewErrorState = false
+                webViewRef?.reload()
+              },
+              onBack = { finish() },
+            )
           }
 
           // Fullscreen HTML5 <video> host container
@@ -271,7 +306,7 @@ class WebViewPlayerActivity : ComponentActivity() {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                   )
                 visibility = View.GONE
-                fullscreenContainerRef = this
+                fullscreenContainer = this
               }
             },
           )
@@ -285,14 +320,17 @@ class WebViewPlayerActivity : ComponentActivity() {
     webView.settings.apply {
       javaScriptEnabled = true
       domStorageEnabled = true
-      mediaPlaybackRequiresUserGesture = false
+      // M-P7: media must wait for a user gesture; never load mixed content.
+      mediaPlaybackRequiresUserGesture = true
       setSupportMultipleWindows(false)
       javaScriptCanOpenWindowsAutomatically = false
       useWideViewPort = true
       loadWithOverviewMode = true
-      mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+      mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
       userAgentString = JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT
     }
+    // M-P9: no third-party cookies for the embed player.
+    CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
   }
 
   private fun createAdBlockingWebViewClient(initialUrl: String): WebViewClient {
@@ -300,12 +338,26 @@ class WebViewPlayerActivity : ComponentActivity() {
     return object : WebViewClient() {
       override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         isLoadingState = true
+        // A fresh navigation supersedes any earlier load error.
+        webViewErrorState = false
         view?.evaluateJavascript(AD_BLOCKER_JS, null)
       }
 
       override fun onPageFinished(view: WebView?, url: String?) {
         isLoadingState = false
         view?.evaluateJavascript(AD_BLOCKER_JS, null)
+      }
+
+      override fun onReceivedError(
+        view: WebView?,
+        request: WebResourceRequest?,
+        error: WebResourceError?,
+      ) {
+        // M-P16: only main-frame failures show the retry/back card.
+        if (request?.isForMainFrame == true) {
+          isLoadingState = false
+          webViewErrorState = true
+        }
       }
 
       override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -327,6 +379,15 @@ class WebViewPlayerActivity : ComponentActivity() {
           blockedAdsCountState += 1
           return true
         }
+        // M-P10: off-domain top-level navigation that is not a redirect is a
+        // genuine external link — open it in the browser, not in the player.
+        if (
+          !request.isRedirect && initialHost.isNotBlank() &&
+            !targetHost.endsWith(initialHost) && !initialHost.endsWith(targetHost)
+        ) {
+          runCatching { startActivity(Intent(Intent.ACTION_VIEW, targetUri)) }
+          return true
+        }
         return false
       }
 
@@ -338,7 +399,9 @@ class WebViewPlayerActivity : ComponentActivity() {
         val host = uri.host.orEmpty().lowercase()
         val urlStr = uri.toString()
         if (isAdOrTrackerHost(host) || isAdUrl(urlStr)) {
-          blockedAdsCountState += 1
+          // C9: this runs on a background thread — post the Compose state
+          // write to the main thread instead of touching it here.
+          mainHandler.post { blockedAdsCountState += 1 }
           return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
         }
         return super.shouldInterceptRequest(view, request)
@@ -411,6 +474,27 @@ class WebViewPlayerActivity : ComponentActivity() {
   private fun isAdUrl(url: String): Boolean =
     AD_URL_KEYWORDS.any { keyword -> url.contains(keyword, ignoreCase = true) }
 
+  // M-P6: pause/resume the WebView with the activity lifecycle so embeds do
+  // not keep playing (and using resources) in the background.
+  override fun onPause() {
+    super.onPause()
+    webViewRef?.onPause()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    webViewRef?.onResume()
+  }
+
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    webViewRef?.let { webView ->
+      val webState = Bundle()
+      webView.saveState(webState)
+      outState.putBundle(KEY_WEBVIEW_STATE, webState)
+    }
+  }
+
   override fun onDestroy() {
     customViewCallback?.onCustomViewHidden()
     customViewCallback = null
@@ -423,6 +507,10 @@ class WebViewPlayerActivity : ComponentActivity() {
       destroy()
     }
     webViewRef = null
+    fullscreenContainer = null
+    // M-P9: the embed session must not persist past the player.
+    CookieManager.getInstance().removeAllCookies(null)
+    CookieManager.getInstance().flush()
     super.onDestroy()
   }
 
@@ -431,6 +519,7 @@ class WebViewPlayerActivity : ComponentActivity() {
     private const val EXTRA_TITLE = "extra_title"
     private const val EXTRA_SOURCE_NAME = "extra_source_name"
     private const val EXTRA_REFERER = "extra_referer"
+    private const val KEY_WEBVIEW_STATE = "webview_state"
 
     private val AD_HOST_KEYWORDS =
       listOf(
@@ -510,5 +599,64 @@ class WebViewPlayerActivity : ComponentActivity() {
         putExtra(EXTRA_SOURCE_NAME, sourceName)
         putExtra(EXTRA_REFERER, referer)
       }
+  }
+}
+
+/** M-P16: retry/back card shown when the embed page fails to load. */
+@Composable
+private fun WebViewErrorCard(
+  onRetry: () -> Unit,
+  onBack: () -> Unit,
+) {
+  Box(
+    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+    contentAlignment = Alignment.Center,
+  ) {
+    Surface(
+      modifier = Modifier.fillMaxWidth().padding(24.dp),
+      shape = RoundedCornerShape(24.dp),
+      color = MaterialTheme.colorScheme.surfaceContainer,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+    ) {
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Text(
+          text = stringResource(R.string.player_error_default),
+          style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+          color = MaterialTheme.colorScheme.error,
+        )
+        Text(
+          text = stringResource(R.string.player_error_retry),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Button(
+            onClick = onRetry,
+            shape = RoundedCornerShape(100.dp),
+            modifier = Modifier.minimumInteractiveComponentSize().testTag("webview_error_retry"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Refresh,
+              contentDescription = null,
+              modifier = Modifier.size(16.dp),
+            )
+            Text(text = stringResource(R.string.action_retry))
+          }
+          TextButton(
+            onClick = onBack,
+            modifier = Modifier.minimumInteractiveComponentSize().testTag("webview_error_back"),
+          ) {
+            Text(text = stringResource(R.string.cd_back))
+          }
+        }
+      }
+    }
   }
 }

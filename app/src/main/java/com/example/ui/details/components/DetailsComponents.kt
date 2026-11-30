@@ -421,15 +421,30 @@ fun DetailsSeasonTabsRow(
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center,
           ) {
-            Text(
-              text = seasonLabel,
-              style =
-                MaterialTheme.typography.labelLarge.copy(
-                  fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                ),
-              color = textColor,
-              maxLines = 1,
-            )
+            Column(
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+              Text(
+                text = seasonLabel,
+                style =
+                  MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                  ),
+                color = textColor,
+                maxLines = 1,
+              )
+              // M-P1: show the season's own subtitle (its title) under the label.
+              season.subtitle?.takeIf { it.isNotBlank() }?.let { subtitle ->
+                Text(
+                  text = subtitle,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = textColor.copy(alpha = 0.85f),
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
           }
         }
       }
@@ -456,7 +471,8 @@ fun DetailsEpisodeCard(
         .padding(horizontal = 16.dp)
         .minimumInteractiveComponentSize()
         .clip(cardShape)
-        .clickable(onClick = onPlayEpisode)
+        // M-P4: un-aired episodes are not tappable at all.
+        .clickable(enabled = episode.isAired, onClick = onPlayEpisode)
         .testTag("episode_card_${episode.episodeNumber}"),
     shape = cardShape,
     color = mehrColors.glassSurface,
@@ -504,23 +520,29 @@ fun DetailsEpisodeCard(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          val durationText =
-            stringResource(R.string.details_duration_minutes, toPersianNumber(durationMinutes ?: 24))
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Schedule,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.size(13.dp),
-            )
-            Text(
-              text = durationText,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+          // m-P4: no duration row when the anime has no duration (was: magic 24).
+          if (durationMinutes != null) {
+            val durationText =
+              stringResource(
+                R.string.details_duration_minutes,
+                toPersianNumber(durationMinutes),
+              )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Schedule,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(13.dp),
+              )
+              Text(
+                text = durationText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
           }
 
           if (!episode.isAired) {
@@ -598,7 +620,9 @@ fun DetailsEpisodeCard(
           color = MaterialTheme.colorScheme.primary,
         ) {
           IconButton(
+            // M-P4: the inner play button is disabled for un-aired episodes too.
             onClick = onPlayEpisode,
+            enabled = episode.isAired,
             modifier =
               Modifier.minimumInteractiveComponentSize()
                 .testTag("episode_play_${episode.episodeNumber}"),

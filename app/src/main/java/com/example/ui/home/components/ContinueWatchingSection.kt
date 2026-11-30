@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -129,10 +130,14 @@ private fun ContinueWatchingCard(
             .clip(RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center,
       ) {
+        val posterPlaceholder = rememberPosterPlaceholderPainter()
         AsyncImage(
           model = item.coverImageUrl,
           contentDescription = item.animeTitle,
           contentScale = ContentScale.Crop,
+          placeholder = posterPlaceholder,
+          error = posterPlaceholder,
+          fallback = posterPlaceholder,
           modifier = Modifier.fillMaxSize(),
         )
         Box(
@@ -190,7 +195,8 @@ private fun ContinueWatchingCard(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
-          // Accent Progress Track
+          // Accent Progress Track: 0% draws as 0% — a minimum width is only
+          // applied when there is real progress to show.
           Box(
             modifier =
               Modifier.fillMaxWidth()
@@ -198,9 +204,16 @@ private fun ContinueWatchingCard(
                 .clip(RoundedCornerShape(100.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHighest),
           ) {
+            val progressFraction = item.progressFraction.coerceIn(0f, 1f)
+            val barModifier =
+              if (progressFraction > 0f) {
+                Modifier.fillMaxWidth(progressFraction).widthIn(min = 6.dp)
+              } else {
+                Modifier.fillMaxWidth(0f)
+              }
             Box(
               modifier =
-                Modifier.fillMaxWidth(item.progressFraction.coerceAtLeast(0.05f))
+                barModifier
                   .fillMaxHeight()
                   .clip(RoundedCornerShape(100.dp))
                   .background(MaterialTheme.colorScheme.primary)

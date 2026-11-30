@@ -65,4 +65,7 @@ data class UserSettings(
   val dataSaverEnabled: Boolean = false,
   val notificationsEnabled: Boolean = true,
   val subtitleFontSizeSp: Float = 18f,
+  val playbackSpeed: Float = 1.0f,
+  val subtitleTextColorName: String = "WHITE",
+  val subtitleBackgroundName: String = "TRANSLUCENT",
 )

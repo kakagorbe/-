@@ -56,7 +56,7 @@ class HomeViewModel(
     feedsJob?.cancel()
     feedsJob =
       viewModelScope.launch {
-        _uiState.update { it.copy(isInitialLoading = true, errorMessage = null) }
+        _uiState.update { it.copy(isInitialLoading = true, feedErrorMessage = null) }
 
         coroutineScope {
           val trendingDeferred =
@@ -79,12 +79,18 @@ class HomeViewModel(
           val airingResult = airingDeferred.await()
           val completedResult = completedDeferred.await()
 
-          val trending = (trendingResult as? NetworkResult.Success)?.data?.items.orEmpty()
-          val latest = (latestResult as? NetworkResult.Success)?.data?.items.orEmpty()
-          val topRated = (topRatedResult as? NetworkResult.Success)?.data?.items.orEmpty()
-          val weekly = (weeklyResult as? NetworkResult.Success)?.data?.items.orEmpty()
-          val airing = (airingResult as? NetworkResult.Success)?.data?.items.orEmpty()
-          val completed = (completedResult as? NetworkResult.Success)?.data?.items.orEmpty()
+          // A failed section keeps the previously loaded items (if any) and is
+          // recorded in failedSections so the UI can offer a per-section retry
+          // instead of silently dropping the section.
+          val failedSections =
+            buildSet {
+              if (trendingResult is NetworkResult.Error) add("trending")
+              if (latestResult is NetworkResult.Error) add("latest")
+              if (topRatedResult is NetworkResult.Error) add("top_rated")
+              if (weeklyResult is NetworkResult.Error) add("weekly_release")
+              if (airingResult is NetworkResult.Error) add("airing")
+              if (completedResult is NetworkResult.Error) add("completed")
+            }
 
           val firstError =
             listOf(
@@ -100,26 +106,51 @@ class HomeViewModel(
               ?.failure
               ?.persianMessage
 
-          val hasAnyContent =
-            trending.isNotEmpty() ||
-              latest.isNotEmpty() ||
-              topRated.isNotEmpty() ||
-              weekly.isNotEmpty() ||
-              airing.isNotEmpty() ||
-              completed.isNotEmpty()
-
           _uiState.update { state ->
+            val trending =
+              (trendingResult as? NetworkResult.Success)?.data?.items?.distinctBy { it.id }
+                ?: state.trendingItems
+            val latest =
+              (latestResult as? NetworkResult.Success)?.data?.items?.distinctBy { it.id }
+                ?: state.latestItems
+            val topRated =
+              (topRatedResult as? NetworkResult.Success)?.data?.items?.distinctBy { it.id }
+                ?: state.topRatedItems
+            val weekly =
+              (weeklyResult as? NetworkResult.Success)?.data?.items?.distinctBy { it.id }
+                ?: state.weeklyReleaseItems
+            val airing =
+              (airingResult as? NetworkResult.Success)?.data?.items?.distinctBy { it.id }
+                ?: state.airingItems
+            val completed =
+              (completedResult as? NetworkResult.Success)?.data?.items?.distinctBy { it.id }
+                ?: state.completedItems
+
+            val hasAnyContent =
+              trending.isNotEmpty() ||
+                latest.isNotEmpty() ||
+                topRated.isNotEmpty() ||
+                weekly.isNotEmpty() ||
+                airing.isNotEmpty() ||
+                completed.isNotEmpty()
+
+            val newHeroItems = trending.take(6)
             state.copy(
               isInitialLoading = false,
-              heroItems = trending.take(6),
-              activeHeroIndex = 0,
+              heroItems = newHeroItems,
+              // Do not reset the hero pager on a silent refresh: keep the
+              // active index unless it is now out of range of the new list.
+              activeHeroIndex =
+                if (newHeroItems.isEmpty()) 0
+                else state.activeHeroIndex.coerceIn(0, newHeroItems.lastIndex),
               trendingItems = trending,
               latestItems = latest,
               topRatedItems = topRated,
               weeklyReleaseItems = weekly,
               airingItems = airing,
               completedItems = completed,
-              errorMessage = if (!hasAnyContent) firstError else null,
+              failedSections = failedSections,
+              feedErrorMessage = if (!hasAnyContent) firstError else null,
             )
           }
         }
@@ -130,9 +161,9 @@ class HomeViewModel(
     _uiState.update { it.copy(activeHeroIndex = index.coerceAtLeast(0)) }
   }
 
-  fun selectGenre(genre: AnimeGenreOption) {
-    if (genre == _uiState.value.selectedGenre) return
-    _uiState.update { it.copy(selectedGenre = genre, errorMessage = null) }
+  fun selectGenre(genre: AnimeGenreOption, forceRefresh: Boolean = false) {
+    if (genre == _uiState.value.selectedGenre && !forceRefresh) return
+    _uiState.update { it.copy(selectedGenre = genre, genreErrorMessage = null) }
 
     genreJob?.cancel()
     val aniListGenre = genre.aniListGenre
@@ -149,16 +180,17 @@ class HomeViewModel(
             _uiState.update {
               it.copy(
                 isGenreLoading = false,
-                genreFilteredItems = result.data.items,
+                genreFilteredItems = result.data.items.distinctBy { item -> item.id },
+                genreErrorMessage = null,
               )
             }
           }
           is NetworkResult.Error -> {
+            // Keep the previously loaded genre items: only the error is set.
             _uiState.update {
               it.copy(
                 isGenreLoading = false,
-                genreFilteredItems = emptyList(),
-                errorMessage = result.failure.persianMessage,
+                genreErrorMessage = result.failure.persianMessage,
               )
             }
           }

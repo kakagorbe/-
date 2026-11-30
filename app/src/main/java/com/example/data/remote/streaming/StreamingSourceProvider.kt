@@ -2,6 +2,7 @@ package com.example.data.remote.streaming
 
 import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
+import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 
 /**
@@ -119,7 +120,15 @@ class StreamingFallbackResolver(
 
   companion object {
     fun defaultProviders(
-      okHttpClient: OkHttpClient = OkHttpClient(),
+      // Never use a bare OkHttpClient() here: its defaults (10s/10s, no call
+      // timeout) can leave a search hanging. Explicit timeouts keep a slow or
+      // dead source from stalling the whole fallback chain.
+      okHttpClient: OkHttpClient =
+        OkHttpClient.Builder()
+          .connectTimeout(15, TimeUnit.SECONDS)
+          .readTimeout(30, TimeUnit.SECONDS)
+          .callTimeout(60, TimeUnit.SECONDS)
+          .build(),
     ): List<StreamingSourceProvider> {
       val scraper = JsoupStreamingScraper(okHttpClient)
       return listOf(

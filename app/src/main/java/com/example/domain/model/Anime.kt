@@ -48,7 +48,8 @@ enum class AnimeSeason(val raw: String, @StringRes val labelRes: Int) {
 data class NextAiringInfo(
   val episode: Int,
   val airingAtEpochSec: Long,
-  val timeUntilAiringSec: Long,
+  // m-D6: null means "unknown", never "airing now" (the old ?: 0L default lied).
+  val timeUntilAiringSec: Long?,
 )
 
 data class Episode(
@@ -103,6 +104,8 @@ data class Anime(
       buildList {
         englishTitle?.takeIf { it.isNotBlank() }?.let(::add)
         romajiTitle.takeIf { it.isNotBlank() }?.let(::add)
+        // m-D11: the native title is a valid search/streaming candidate too.
+        nativeTitle?.takeIf { it.isNotBlank() }?.let(::add)
         addAll(synonyms.filter { it.isNotBlank() })
       }.distinct()
 }

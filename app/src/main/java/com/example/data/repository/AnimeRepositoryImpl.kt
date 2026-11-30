@@ -11,6 +11,7 @@ import com.example.data.remote.streaming.StreamingFallbackResolver
 import com.example.domain.model.Anime
 import com.example.domain.model.PagedAnimeResult
 import com.example.domain.repository.AnimeRepository
+import kotlinx.coroutines.flow.first
 
 class AnimeRepositoryImpl(
   private val remoteDataSource: AniListRemoteDataSource,
@@ -80,6 +81,7 @@ class AnimeRepositoryImpl(
     status: String?,
     format: String?,
     seasonYear: Int?,
+    season: String?,
     genre: String?,
     page: Int,
     forceRefresh: Boolean,
@@ -90,6 +92,7 @@ class AnimeRepositoryImpl(
         status = status,
         format = format,
         seasonYear = seasonYear,
+        season = season,
         genre = genre,
         page = page,
         forceRefresh = forceRefresh,
@@ -104,18 +107,41 @@ class AnimeRepositoryImpl(
     seasonYear: Int?,
     sort: List<String>?,
     page: Int,
+    forceRefresh: Boolean,
   ): NetworkResult<PagedAnimeResult> =
     remoteDataSource
       .searchAnime(
-        query = query,
+        query = resolvePersianQuery(query),
         genre = genre,
         format = format,
         status = status,
         seasonYear = seasonYear,
         sort = sort,
         page = page,
+        forceRefresh = forceRefresh,
       )
       .map(AniListMapper::toPagedDomain)
+
+  /**
+   * M-D6: AniList cannot search Persian titles, so a query containing Persian
+   * characters (U+0600–U+06FF) is first resolved through the user's own title
+   * mappings to its English/Romaji title. No DAO change: searchByPersianTitle
+   * returns a Flow, so the first emission is collected here. Any DAO failure or
+   * no match falls back to the raw query.
+   */
+  private suspend fun resolvePersianQuery(query: String): String {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty() || trimmed.none { it in '\u0600'..'\u06FF' }) return query
+    val mappings =
+      runCatching { titleMappingDao.searchByPersianTitle(trimmed).first() }.getOrNull()
+        .orEmpty()
+    val resolved =
+      mappings.firstNotNullOfOrNull { mapping ->
+        mapping.englishTitle?.takeIf { it.isNotBlank() }
+          ?: mapping.romajiTitle?.takeIf { it.isNotBlank() }
+      }
+    return resolved ?: query
+  }
 
   override suspend fun getAnimeDetails(
     animeId: Int,

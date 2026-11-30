@@ -49,6 +49,7 @@ interface AnimeRepository {
     status: String? = null,
     format: String? = null,
     seasonYear: Int? = null,
+    season: String? = null,
     genre: String? = null,
     page: Int = 1,
     forceRefresh: Boolean = false,
@@ -62,6 +63,7 @@ interface AnimeRepository {
     seasonYear: Int? = null,
     sort: List<String>? = null,
     page: Int = 1,
+    forceRefresh: Boolean = false,
   ): NetworkResult<PagedAnimeResult>
 
   suspend fun getAnimeDetails(

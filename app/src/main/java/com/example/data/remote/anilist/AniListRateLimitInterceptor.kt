@@ -47,7 +47,7 @@ class AniListRateLimitInterceptor : Interceptor {
   }
 
   private companion object {
-    const val MIN_REQUEST_INTERVAL_MS = 180L
-    const val MAX_COOLDOWN_SLEEP_MS = 10_000L
+    const val MIN_REQUEST_INTERVAL_MS = 667L
+    const val MAX_COOLDOWN_SLEEP_MS = 120_000L
   }
 }

@@ -34,7 +34,7 @@ data class AniListMediaData(
 @JsonClass(generateAdapter = true)
 data class AniListPage(
   @Json(name = "pageInfo") val pageInfo: AniListPageInfo? = null,
-  @Json(name = "media") val media: List<AniListMedia> = emptyList(),
+  @Json(name = "media") val media: List<AniListMedia>? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -51,7 +51,7 @@ data class AniListMedia(
   @Json(name = "id") val id: Int,
   @Json(name = "idMal") val idMal: Int? = null,
   @Json(name = "title") val title: AniListTitle? = null,
-  @Json(name = "synonyms") val synonyms: List<String> = emptyList(),
+  @Json(name = "synonyms") val synonyms: List<String>? = null,
   @Json(name = "description") val description: String? = null,
   @Json(name = "format") val format: String? = null,
   @Json(name = "status") val status: String? = null,
@@ -61,13 +61,13 @@ data class AniListMedia(
   @Json(name = "seasonYear") val seasonYear: Int? = null,
   @Json(name = "averageScore") val averageScore: Int? = null,
   @Json(name = "popularity") val popularity: Int? = null,
-  @Json(name = "genres") val genres: List<String> = emptyList(),
+  @Json(name = "genres") val genres: List<String>? = null,
   @Json(name = "coverImage") val coverImage: AniListCoverImage? = null,
   @Json(name = "bannerImage") val bannerImage: String? = null,
   @Json(name = "startDate") val startDate: AniListFuzzyDate? = null,
   @Json(name = "nextAiringEpisode") val nextAiringEpisode: AniListNextAiringEpisode? = null,
   @Json(name = "airingSchedule") val airingSchedule: AniListAiringScheduleConnection? = null,
-  @Json(name = "streamingEpisodes") val streamingEpisodes: List<AniListStreamingEpisode> = emptyList(),
+  @Json(name = "streamingEpisodes") val streamingEpisodes: List<AniListStreamingEpisode>? = null,
   @Json(name = "studios") val studios: AniListStudioConnection? = null,
   @Json(name = "relations") val relations: AniListMediaRelationConnection? = null,
 )
@@ -103,7 +103,7 @@ data class AniListNextAiringEpisode(
 
 @JsonClass(generateAdapter = true)
 data class AniListAiringScheduleConnection(
-  @Json(name = "nodes") val nodes: List<AniListAiringScheduleNode> = emptyList(),
+  @Json(name = "nodes") val nodes: List<AniListAiringScheduleNode>? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -123,7 +123,7 @@ data class AniListStreamingEpisode(
 
 @JsonClass(generateAdapter = true)
 data class AniListStudioConnection(
-  @Json(name = "nodes") val nodes: List<AniListStudioNode> = emptyList(),
+  @Json(name = "nodes") val nodes: List<AniListStudioNode>? = null,
 )
 
 @JsonClass(generateAdapter = true)

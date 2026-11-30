@@ -3,6 +3,7 @@ package com.example.data.mapper
 import com.example.R
 import com.example.data.remote.anilist.AniListMedia
 import com.example.data.remote.anilist.AniListPage
+import com.example.data.remote.anilist.AniListStreamingEpisode
 import com.example.domain.model.Anime
 import com.example.domain.model.AnimeFormat
 import com.example.domain.model.AnimeSeason
@@ -16,11 +17,15 @@ object AniListMapper {
 
   private val htmlTagRegex = Regex("<[^>]*>")
   private val multiNewlineRegex = Regex("\n{3,}")
+  private val numericEntityRegex = Regex("&#(\\d+);")
+  private val hexEntityRegex = Regex("&#[xX]([0-9a-fA-F]+);")
 
   fun toPagedDomain(page: AniListPage): PagedAnimeResult {
     val pageInfo = page.pageInfo
     return PagedAnimeResult(
-      items = page.media.map(::toDomain),
+      // M-D4: an explicit JSON null for media is now a nullable list.
+      // m-D5: de-duplicate across pages — the same id must not appear twice.
+      items = page.media.orEmpty().map(::toDomain).distinctBy { it.id },
       currentPage = pageInfo?.currentPage ?: 1,
       lastPage = pageInfo?.lastPage ?: 1,
       hasNextPage = pageInfo?.hasNextPage ?: false,
@@ -31,7 +36,8 @@ object AniListMapper {
     val romaji = media.title?.romaji?.takeIf { it.isNotBlank() }.orEmpty()
     val english = media.title?.english?.takeIf { it.isNotBlank() }
     val nativeTitle = media.title?.native?.takeIf { it.isNotBlank() }
-    val displayTitle = english ?: romaji
+    // M-D8: fall back to the native title (parsed but never used before "Untitled").
+    val displayTitle = english ?: romaji.takeIf { it.isNotBlank() } ?: nativeTitle ?: "Untitled"
 
     val nextAiring =
       media.nextAiringEpisode?.let { next ->
@@ -40,7 +46,8 @@ object AniListMapper {
         NextAiringInfo(
           episode = ep,
           airingAtEpochSec = at,
-          timeUntilAiringSec = next.timeUntilAiring ?: 0L,
+          // m-D6: null stays null — a missing value is "unknown", never "airing now".
+          timeUntilAiringSec = next.timeUntilAiring,
         )
       }
 
@@ -53,9 +60,11 @@ object AniListMapper {
         ?.mapNotNull { edge ->
           val node = edge.node ?: return@mapNotNull null
           if (!node.type.equals("ANIME", ignoreCase = true)) return@mapNotNull null
+          // m-D11: native title is a valid fallback before giving up on the relation.
           val relTitle =
             node.title?.english?.takeIf { it.isNotBlank() }
               ?: node.title?.romaji?.takeIf { it.isNotBlank() }
+              ?: node.title?.native?.takeIf { it.isNotBlank() }
               ?: return@mapNotNull null
           RelatedAnime(
             id = node.id,
@@ -77,7 +86,7 @@ object AniListMapper {
       englishTitle = english,
       nativeTitle = nativeTitle,
       displayTitle = displayTitle,
-      synonyms = media.synonyms,
+      synonyms = media.synonyms.orEmpty(),
       description = cleanDescription(media.description),
       format = AnimeFormat.fromRaw(media.format),
       status = AnimeStatus.fromRaw(media.status),
@@ -87,7 +96,7 @@ object AniListMapper {
       seasonYear = media.seasonYear,
       averageScore = media.averageScore,
       popularity = media.popularity ?: 0,
-      genres = media.genres,
+      genres = media.genres.orEmpty(),
       coverImageUrl =
         media.coverImage?.extraLarge ?: media.coverImage?.large ?: media.coverImage?.medium,
       bannerImageUrl = media.bannerImage,
@@ -101,19 +110,20 @@ object AniListMapper {
 
   private fun buildEpisodes(media: AniListMedia, nextAiring: NextAiringInfo?): List<Episode> {
     val scheduleMap =
-      media.airingSchedule?.nodes
-        ?.mapNotNull { node ->
+      (media.airingSchedule?.nodes).orEmpty()
+        .mapNotNull { node ->
           val ep = node.episode ?: return@mapNotNull null
           ep to node.airingAt
         }
-        ?.toMap()
-        .orEmpty()
+        .toMap()
 
-    val streamingByNumber =
-      media.streamingEpisodes.mapIndexed { idx, ep ->
-        val parsedNumber = parseEpisodeNumber(ep.title) ?: (idx + 1)
-        parsedNumber to ep
-      }.toMap()
+    // M-D5: never invent an episode number — only titles that actually parse to a
+    // number are kept. putIfAbsent keeps the FIRST entry on duplicate keys.
+    val streamingByNumber = LinkedHashMap<Int, AniListStreamingEpisode>()
+    for (ep in media.streamingEpisodes.orEmpty()) {
+      val parsedNumber = parseEpisodeNumber(ep.title) ?: continue
+      streamingByNumber.putIfAbsent(parsedNumber, ep)
+    }
 
     val maxScheduledEp = scheduleMap.keys.maxOrNull() ?: 0
     val airedFromNext = nextAiring?.let { (it.episode - 1).coerceAtLeast(0) } ?: 0
@@ -135,7 +145,8 @@ object AniListMapper {
         when {
           airingAt != null -> airingAt <= nowEpochSec
           nextAiring != null -> number < nextAiring.episode
-          else -> true
+          // m-D7: with no schedule and no next-airing info, only FINISHED means aired.
+          else -> media.status == "FINISHED"
         }
       val rawTitle = streaming?.title?.takeIf { it.isNotBlank() }
       Episode(
@@ -167,8 +178,27 @@ object AniListMapper {
       .replace("&amp;", "&")
       .replace("&lt;", "<")
       .replace("&gt;", ">")
+      // m-D10: entities the old version left visible in the UI.
+      .replace("&nbsp;", " ")
+      .replace("&#39;", "'")
+      .replace("&apos;", "'")
+      .replace(numericEntityRegex) { match ->
+        val code = match.groupValues[1].toIntOrNull()
+        decodeCodePoint(code) ?: match.value
+      }
+      .replace(hexEntityRegex) { match ->
+        val code = match.groupValues[1].toIntOrNull(16)
+        decodeCodePoint(code) ?: match.value
+      }
       .replace(multiNewlineRegex, "\n\n")
       .trim()
+  }
+
+  private fun decodeCodePoint(code: Int?): String? {
+    // Surrogates (0xD800–0xDFFF) are not valid code points: Character.toChars
+    // throws on them, so they must be rejected, not decoded.
+    if (code == null || code !in 0..0x10FFFF || code in 0xD800..0xDFFF) return null
+    return String(Character.toChars(code))
   }
 
   private fun relationToLabelRes(relationType: String?): Int =

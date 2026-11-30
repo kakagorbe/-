@@ -1,6 +1,7 @@
 package com.example.data.download
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -10,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
+import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.example.R
@@ -20,6 +22,7 @@ import com.example.domain.model.DownloadStatus
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -44,82 +47,141 @@ class EpisodeDownloadWorker(
       val downloadId = inputData.getString(KEY_DOWNLOAD_ID) ?: return@withContext Result.failure()
       val entity = downloadDao.getById(downloadId) ?: return@withContext Result.failure()
 
+      // Guard against stale or replayed runs: never (re)download a row that
+      // is already PAUSED (user paused it, or a previous attempt stopped) or
+      // COMPLETED. Without this, a WorkManager retry after a pause would
+      // silently resume the download the user just paused.
+      if (
+        entity.status == DownloadStatus.PAUSED.raw ||
+          entity.status == DownloadStatus.COMPLETED.raw
+      ) {
+        return@withContext Result.success()
+      }
+
       val downloadsDir = File(applicationContext.filesDir, "downloads").apply { mkdirs() }
       val isHls = entity.streamUrl.contains(".m3u8", ignoreCase = true)
-      val extension = if (isHls) "ts" else "mp4"
-      val targetFile =
-        entity.localFilePath?.let(::File)
-          ?: File(downloadsDir, "${downloadId.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.$extension")
-
-      downloadDao.updateProgress(
-        id = downloadId,
-        downloadedBytes = entity.downloadedBytes,
-        totalBytes = entity.totalBytes,
-        progressPercent = entity.progressPercent,
-        status = DownloadStatus.DOWNLOADING.raw,
-        localFilePath = targetFile.absolutePath,
-      )
+      val userAgent =
+        entity.userAgent.ifBlank { JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT }
+      var targetFile: File? = null
 
       try {
+        // For a fresh HLS download, resolve the media playlist first: the
+        // presence of an #EXT-X-MAP init segment decides the container
+        // (fMP4 -> .mp4, plain TS segments -> .ts). A resumed download keeps
+        // its existing file and extension.
+        val hlsMedia =
+          if (isHls && entity.localFilePath == null) {
+            resolveMediaPlaylist(
+              playlistUrl = entity.streamUrl,
+              referer = entity.referer,
+              userAgent = userAgent,
+              qualityLabel = entity.qualityLabel,
+            )
+          } else {
+            null
+          }
+        val extension =
+          if (!isHls) {
+            "mp4"
+          } else if (hlsMedia != null && hasInitSegment(hlsMedia.second)) {
+            "mp4"
+          } else {
+            "ts"
+          }
+        val target =
+          entity.localFilePath?.let(::File)
+            ?: File(downloadsDir, "${downloadId.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.$extension")
+        targetFile = target
+
+        trySetForeground(downloadId, entity.animeTitle, entity.episodeTitle)
+
+        downloadDao.updateProgress(
+          id = downloadId,
+          downloadedBytes = entity.downloadedBytes,
+          totalBytes = entity.totalBytes,
+          progressPercent = entity.progressPercent,
+          status = DownloadStatus.DOWNLOADING.raw,
+          localFilePath = target.absolutePath,
+        )
+
         if (isHls) {
+          val (mediaPlaylistUrl, mediaText) =
+            hlsMedia
+              ?: resolveMediaPlaylist(
+                playlistUrl = entity.streamUrl,
+                referer = entity.referer,
+                userAgent = userAgent,
+                qualityLabel = entity.qualityLabel,
+              )
           downloadHlsStream(
             downloadId = downloadId,
-            playlistUrl = entity.streamUrl,
+            mediaPlaylistUrl = mediaPlaylistUrl,
+            mediaText = mediaText,
             referer = entity.referer,
-            userAgent = entity.userAgent.ifBlank { JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT },
-            outputFile = targetFile,
-            metaFile = File(downloadsDir, "${targetFile.name}.seg"),
+            userAgent = userAgent,
+            outputFile = target,
+            metaFile = File(downloadsDir, "${target.name}.seg"),
+            animeTitle = entity.animeTitle,
+            episodeTitle = entity.episodeTitle,
           )
         } else {
           downloadDirectVideo(
             downloadId = downloadId,
             videoUrl = entity.streamUrl,
             referer = entity.referer,
-            userAgent = entity.userAgent.ifBlank { JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT },
-            outputFile = targetFile,
+            userAgent = userAgent,
+            outputFile = target,
+            animeTitle = entity.animeTitle,
+            episodeTitle = entity.episodeTitle,
           )
         }
 
-        val finalSize = targetFile.length().coerceAtLeast(1L)
+        val finalSize = target.length().coerceAtLeast(1L)
         downloadDao.updateProgress(
           id = downloadId,
           downloadedBytes = finalSize,
           totalBytes = finalSize,
           progressPercent = 100,
           status = DownloadStatus.COMPLETED.raw,
-          localFilePath = targetFile.absolutePath,
+          localFilePath = target.absolutePath,
         )
         showCompletedNotification(entity.animeTitle, entity.episodeTitle, downloadId.hashCode())
         Result.success()
       } catch (cancelled: CancellationException) {
+        cancelProgressNotification(downloadId)
         // Worker cancelled due to Pause or Delete; leave existing status intact unless still DOWNLOADING
         val latest = downloadDao.getById(downloadId)
         if (latest != null && latest.status == DownloadStatus.DOWNLOADING.raw) {
           downloadDao.updateStatus(
             id = downloadId,
             status = DownloadStatus.PAUSED.raw,
-            localFilePath = targetFile.absolutePath,
+            localFilePath = targetFile?.absolutePath,
             errorMessage = null,
           )
         }
         throw cancelled
       } catch (e: Exception) {
+        cancelProgressNotification(downloadId)
         if (isStopped) {
           val latest = downloadDao.getById(downloadId)
           if (latest != null && latest.status == DownloadStatus.DOWNLOADING.raw) {
             downloadDao.updateStatus(
               id = downloadId,
               status = DownloadStatus.PAUSED.raw,
-              localFilePath = targetFile.absolutePath,
+              localFilePath = targetFile?.absolutePath,
               errorMessage = null,
             )
           }
-          return@withContext Result.success()
+          // Stopped (not failed): ask WorkManager to retry with backoff
+          // instead of reporting success, so an interrupted download is not
+          // silently marked done. The PAUSED guard at the top of doWork()
+          // keeps a retry after a user pause from re-downloading.
+          return@withContext Result.retry()
         }
         downloadDao.updateStatus(
           id = downloadId,
           status = DownloadStatus.FAILED.raw,
-          localFilePath = targetFile.absolutePath,
+          localFilePath = targetFile?.absolutePath,
           errorMessage = e.localizedMessage ?: applicationContext.getString(R.string.download_err_generic),
         )
         Result.failure()
@@ -132,113 +194,163 @@ class EpisodeDownloadWorker(
     referer: String,
     userAgent: String,
     outputFile: File,
+    animeTitle: String,
+    episodeTitle: String,
   ) {
-    val existingBytes = if (outputFile.exists()) outputFile.length().coerceAtLeast(0L) else 0L
-    val requestBuilder =
-      Request.Builder()
-        .url(videoUrl)
-        .header("User-Agent", userAgent)
-        .apply {
-          if (referer.isNotBlank()) header("Referer", referer)
-          if (existingBytes > 0L) header("Range", "bytes=$existingBytes-")
-        }
+    var startOffset = if (outputFile.exists()) outputFile.length().coerceAtLeast(0L) else 0L
+    var retriedAfter416 = false
 
-    okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
-      if (!response.isSuccessful && response.code != 206) {
-        throw IllegalStateException("HTTP ${response.code}")
-      }
-      val body =
-        response.body
-          ?: throw IllegalStateException(applicationContext.getString(R.string.download_err_empty_body))
-      val isPartialResume = response.code == 206 && existingBytes > 0L
-      val appendMode = isPartialResume
-      val startOffset = if (isPartialResume) existingBytes else 0L
-      val contentLen = body.contentLength().coerceAtLeast(0L)
-      val totalBytes = if (contentLen > 0L) startOffset + contentLen else 0L
-
-      body.byteStream().use { input ->
-        FileOutputStream(outputFile, appendMode).use { output ->
-          val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-          var downloaded = startOffset
-          var lastDbUpdateMs = 0L
-
-          while (true) {
-            if (isStopped) {
-              throw CancellationException("Download paused")
-            }
-            val read = input.read(buffer)
-            if (read == -1) break
-            output.write(buffer, 0, read)
-            downloaded += read
-
-            val now = System.currentTimeMillis()
-            if (now - lastDbUpdateMs >= 350L) {
-              lastDbUpdateMs = now
-              val percent =
-                if (totalBytes > 0L) ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 99)
-                else 0
-              setProgress(workDataOf(KEY_PROGRESS to percent))
-              downloadDao.updateProgress(
-                id = downloadId,
-                downloadedBytes = downloaded,
-                totalBytes = totalBytes,
-                progressPercent = percent,
-                status = DownloadStatus.DOWNLOADING.raw,
-                localFilePath = outputFile.absolutePath,
-              )
-            }
+    // HTTP 416 (Range Not Satisfiable) means the saved offset is no longer
+    // valid for this URL: delete the partial file and retry once from byte 0
+    // without a Range header, instead of failing or appending garbage.
+    while (true) {
+      var retryFromZero = false
+      val requestBuilder =
+        Request.Builder()
+          .url(videoUrl)
+          .header("User-Agent", userAgent)
+          .apply {
+            if (referer.isNotBlank()) header("Referer", referer)
+            if (startOffset > 0L) header("Range", "bytes=$startOffset-")
           }
-          output.flush()
+
+      okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
+        if (response.code == 416 && !retriedAfter416) {
+          retriedAfter416 = true
+          outputFile.delete()
+          startOffset = 0L
+          retryFromZero = true
+          return@use
+        }
+        if (!response.isSuccessful && response.code != 206) {
+          throw IllegalStateException("HTTP ${response.code}")
+        }
+        val body =
+          response.body
+            ?: throw IllegalStateException(applicationContext.getString(R.string.download_err_empty_body))
+        val isPartialResume = response.code == 206 && startOffset > 0L
+        val appendMode = isPartialResume
+        val downloadStart = if (isPartialResume) startOffset else 0L
+        val contentLen = body.contentLength().coerceAtLeast(0L)
+        val totalBytes = if (contentLen > 0L) downloadStart + contentLen else 0L
+
+        body.byteStream().use { input ->
+          FileOutputStream(outputFile, appendMode).use { output ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            var downloaded = downloadStart
+            var lastDbUpdateMs = 0L
+
+            while (true) {
+              if (isStopped) {
+                throw CancellationException("Download paused")
+              }
+              val read = input.read(buffer)
+              if (read == -1) break
+              output.write(buffer, 0, read)
+              downloaded += read
+
+              val now = System.currentTimeMillis()
+              if (now - lastDbUpdateMs >= 350L) {
+                lastDbUpdateMs = now
+                val percent =
+                  if (totalBytes > 0L) ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 99)
+                  else 0
+                setProgress(workDataOf(KEY_PROGRESS to percent))
+                downloadDao.updateProgress(
+                  id = downloadId,
+                  downloadedBytes = downloaded,
+                  totalBytes = totalBytes,
+                  progressPercent = percent,
+                  status = DownloadStatus.DOWNLOADING.raw,
+                  localFilePath = outputFile.absolutePath,
+                )
+                showProgressNotification(
+                  downloadId = downloadId,
+                  animeTitle = animeTitle,
+                  episodeTitle = episodeTitle,
+                  // Unknown total: indeterminate, never a fake 0%.
+                  percent = if (totalBytes > 0L) percent else null,
+                )
+              }
+            }
+            output.flush()
+          }
         }
       }
+      if (!retryFromZero) return
     }
   }
 
   private suspend fun downloadHlsStream(
     downloadId: String,
-    playlistUrl: String,
+    mediaPlaylistUrl: String,
+    mediaText: String,
     referer: String,
     userAgent: String,
     outputFile: File,
     metaFile: File,
+    animeTitle: String,
+    episodeTitle: String,
   ) {
-    val mediaPlaylistUrl = resolveMediaPlaylistUrl(playlistUrl, referer, userAgent)
-    val mediaText = fetchText(mediaPlaylistUrl, referer, userAgent)
-    val base = URL(mediaPlaylistUrl)
-    val segments =
-      mediaText
-        .lineSequence()
-        .map { it.trim() }
-        .filter { it.isNotEmpty() && !it.startsWith("#") }
-        .map { line -> URL(base, line).toString() }
-        .toList()
+    // Parse first, before touching the output file: an encrypted playlist
+    // must fail fast instead of writing undecrypted bytes as a "completed"
+    // download. Real AES-128/CBC decryption is deliberately NOT attempted
+    // here — key/IV handling cannot be verified correct without a live
+    // encrypted stream and a device test.
+    val parsed = parseMediaPlaylist(mediaText, mediaPlaylistUrl)
+    val segments = parsed.segments
 
     if (segments.isEmpty()) {
       throw IllegalStateException(applicationContext.getString(R.string.download_err_no_hls_segments))
     }
 
+    val playlistSha = sha256Hex(mediaText)
     val startSegmentIndex =
-      if (metaFile.exists() && outputFile.exists()) {
-        metaFile.readText().trim().toIntOrNull()?.coerceIn(0, segments.size) ?: 0
-      } else {
-        if (outputFile.exists()) outputFile.delete()
-        0
-      }
+      readResumeIndex(
+        metaFile = metaFile,
+        outputFile = outputFile,
+        mediaPlaylistUrl = mediaPlaylistUrl,
+        playlistSha = playlistSha,
+        segmentCount = segments.size,
+      )
 
     var downloadedBytes = if (outputFile.exists()) outputFile.length() else 0L
+    // Next byte offset per URL for #EXT-X-BYTERANGE entries without an
+    // explicit offset (they continue where the previous range for that URL ended).
+    val byteRangeOffsets = mutableMapOf<String, Long>()
+    var lastWrittenInitUri: String? = null
 
     FileOutputStream(outputFile, startSegmentIndex > 0).use { output ->
       for (index in startSegmentIndex until segments.size) {
         if (isStopped) {
-          metaFile.writeText(index.toString())
+          writeResumeMeta(metaFile, mediaPlaylistUrl, playlistSha, index)
           throw CancellationException("HLS download paused")
         }
 
-        val segmentBytes = fetchBytes(segments[index], referer, userAgent)
+        val segment = segments[index]
+
+        // #EXT-X-MAP init segment: fetch (once, or again after a
+        // discontinuity, when the map changes) before the media it prefixes.
+        if (
+          parsed.initSegmentUri != null &&
+            (lastWrittenInitUri != parsed.initSegmentUri || segment.discontinuityBefore)
+        ) {
+          val initRange =
+            parsed.initSegmentByteRange?.let { rangeHeaderFor(it, parsed.initSegmentUri, byteRangeOffsets) }
+          val initBytes = fetchBytes(parsed.initSegmentUri, referer, userAgent, initRange)
+          output.write(initBytes)
+          output.flush()
+          downloadedBytes += initBytes.size
+          lastWrittenInitUri = parsed.initSegmentUri
+        }
+
+        val segmentRange =
+          segment.byteRange?.let { rangeHeaderFor(it, segment.url, byteRangeOffsets) }
+        val segmentBytes = fetchBytes(segment.url, referer, userAgent, segmentRange)
         output.write(segmentBytes)
         output.flush()
         downloadedBytes += segmentBytes.size
-        metaFile.writeText((index + 1).toString())
+        writeResumeMeta(metaFile, mediaPlaylistUrl, playlistSha, index + 1)
 
         val percent = (((index + 1) * 100) / segments.size).coerceIn(0, 99)
         val estimatedTotal =
@@ -252,33 +364,224 @@ class EpisodeDownloadWorker(
           status = DownloadStatus.DOWNLOADING.raw,
           localFilePath = outputFile.absolutePath,
         )
+        showProgressNotification(
+          downloadId = downloadId,
+          animeTitle = animeTitle,
+          episodeTitle = episodeTitle,
+          percent = percent,
+        )
       }
     }
 
     if (metaFile.exists()) metaFile.delete()
   }
 
-  private fun resolveMediaPlaylistUrl(
-    playlistUrl: String,
-    referer: String,
-    userAgent: String,
-  ): String {
-    val text = fetchText(playlistUrl, referer, userAgent)
-    val lines = text.lineSequence().map { it.trim() }.toList()
-    if (lines.none { it.startsWith("#EXT-X-STREAM-INF") }) {
-      return playlistUrl
-    }
-    val base = URL(playlistUrl)
-    val variantPaths = mutableListOf<String>()
-    for (i in lines.indices) {
-      if (lines[i].startsWith("#EXT-X-STREAM-INF") && i + 1 < lines.size) {
-        val next = lines[i + 1]
-        if (next.isNotEmpty() && !next.startsWith("#")) {
-          variantPaths.add(URL(base, next).toString())
+  private data class HlsSegment(
+    val url: String,
+    /** Raw "#EXT-X-BYTERANGE" value ("n" or "n@offset"), or null. */
+    val byteRange: String?,
+    /** True when an #EXT-X-DISCONTINUITY tag preceded this segment. */
+    val discontinuityBefore: Boolean,
+  )
+
+  private data class ParsedMediaPlaylist(
+    val segments: List<HlsSegment>,
+    /** Resolved absolute URL of the #EXT-X-MAP init segment, or null. */
+    val initSegmentUri: String?,
+    /** Raw BYTERANGE value of the #EXT-X-MAP tag, or null. */
+    val initSegmentByteRange: String?,
+  )
+
+  /**
+   * Parses a media playlist. Throws [IllegalStateException] with a dedicated
+   * message when an #EXT-X-KEY tag requests encryption (anything other than
+   * METHOD=NONE) — undecrypted bytes must never be saved as a finished file.
+   * Discontinuity and byterange markers are preserved on the segments so the
+   * download loop can honour them.
+   */
+  private fun parseMediaPlaylist(mediaText: String, baseUrl: String): ParsedMediaPlaylist {
+    val base = URL(baseUrl)
+    var initUri: String? = null
+    var initByteRange: String? = null
+    val segments = mutableListOf<HlsSegment>()
+    var pendingByteRange: String? = null
+    var pendingDiscontinuity = false
+
+    for (rawLine in mediaText.lineSequence()) {
+      val line = rawLine.trim()
+      if (line.isEmpty()) continue
+      when {
+        line.startsWith("#EXT-X-KEY") -> {
+          val method =
+            Regex("""METHOD=([^,\s]+)""").find(line)?.groupValues?.getOrNull(1)?.uppercase()
+          if (method != null && method != "NONE") {
+            throw IllegalStateException(applicationContext.getString(R.string.download_err_hls_encrypted))
+          }
+        }
+        line.startsWith("#EXT-X-MAP") -> {
+          val uri = Regex("""URI="([^"]+)"""").find(line)?.groupValues?.getOrNull(1)
+          if (!uri.isNullOrBlank()) {
+            initUri = URL(base, uri).toString()
+            initByteRange =
+              Regex("""BYTERANGE="([^"]+)"""").find(line)?.groupValues?.getOrNull(1)
+          }
+        }
+        line.startsWith("#EXT-X-DISCONTINUITY") -> {
+          pendingDiscontinuity = true
+        }
+        line.startsWith("#EXT-X-BYTERANGE") -> {
+          pendingByteRange = line.substringAfter(":", "").trim().takeIf { it.isNotEmpty() }
+        }
+        line.startsWith("#") -> {
+          // Other playlist tags are ignored.
+        }
+        else -> {
+          segments.add(
+            HlsSegment(
+              url = URL(base, line).toString(),
+              byteRange = pendingByteRange,
+              discontinuityBefore = pendingDiscontinuity,
+            )
+          )
+          pendingByteRange = null
+          pendingDiscontinuity = false
         }
       }
     }
-    return variantPaths.firstOrNull() ?: playlistUrl
+    return ParsedMediaPlaylist(segments, initUri, initByteRange)
+  }
+
+  private fun hasInitSegment(mediaText: String): Boolean =
+    mediaText.lineSequence().any { it.trim().startsWith("#EXT-X-MAP") }
+
+  /**
+   * Resolves a (possibly master) playlist to its media playlist, picking the
+   * variant that matches the requested quality: the highest-bandwidth variant
+   * at or below the requested height (RESOLUTION), falling back to the lowest
+   * available height when nothing fits, and to the highest BANDWIDTH when no
+   * quality was requested ("auto"/"standard"). Returns the media playlist URL
+   * together with its text. A playlist without #EXT-X-STREAM-INF is returned
+   * as-is (it already is a media playlist).
+   */
+  private fun resolveMediaPlaylist(
+    playlistUrl: String,
+    referer: String,
+    userAgent: String,
+    qualityLabel: String,
+  ): Pair<String, String> {
+    val masterText = fetchText(playlistUrl, referer, userAgent)
+    val lines = masterText.lineSequence().map { it.trim() }.toList()
+    val base = URL(playlistUrl)
+    val variants = mutableListOf<VariantPlaylist>()
+    for (i in lines.indices) {
+      if (!lines[i].startsWith("#EXT-X-STREAM-INF")) continue
+      val attrs = lines[i]
+      val bandwidth =
+        Regex("""BANDWIDTH=(\d+)""").find(attrs)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+      val height =
+        Regex("""RESOLUTION=\d+x(\d+)""").find(attrs)?.groupValues?.getOrNull(1)?.toIntOrNull()
+      val next = lines.getOrNull(i + 1)
+      if (!next.isNullOrBlank() && !next.startsWith("#")) {
+        variants.add(
+          VariantPlaylist(url = URL(base, next).toString(), height = height, bandwidth = bandwidth)
+        )
+      }
+    }
+    if (variants.isEmpty()) return playlistUrl to masterText
+    val chosen = selectVariant(variants, requestedHeightFromLabel(qualityLabel))
+    return chosen.url to fetchText(chosen.url, referer, userAgent)
+  }
+
+  private data class VariantPlaylist(val url: String, val height: Int?, val bandwidth: Long)
+
+  private fun requestedHeightFromLabel(qualityLabel: String): Int? {
+    if (qualityLabel.contains("2160") || qualityLabel.contains("4k", ignoreCase = true)) return 2160
+    return Regex("""(\d{3,4})""").find(qualityLabel)?.groupValues?.getOrNull(1)?.toIntOrNull()
+  }
+
+  private fun selectVariant(
+    variants: List<VariantPlaylist>,
+    requestedHeight: Int?,
+  ): VariantPlaylist {
+    if (requestedHeight == null) {
+      return variants.maxByOrNull { it.bandwidth } ?: variants.first()
+    }
+    val atOrBelow = variants.filter { it.height != null && it.height <= requestedHeight }
+    if (atOrBelow.isNotEmpty()) {
+      return atOrBelow
+        .sortedWith(
+          compareByDescending<VariantPlaylist> { it.height }.thenByDescending { it.bandwidth }
+        )
+        .first()
+    }
+    return variants.filter { it.height != null }.minByOrNull { it.height ?: Int.MAX_VALUE }
+      ?: variants.maxByOrNull { it.bandwidth }
+      ?: variants.first()
+  }
+
+  /**
+   * Reads the resume index from the `.seg` meta file. The meta stores the
+   * playlist identity together with the index:
+   * `"<mediaPlaylistUrl>\n<mediaPlaylistSha256>\n<nextIndex>"`.
+   * When the URL or the playlist hash differs (playlist changed, or a legacy
+   * single-number meta file), resuming would append segments from a different
+   * playlist onto the old bytes and corrupt the file — so the partial file
+   * and the meta are deleted and the download restarts at segment 0.
+   */
+  private fun readResumeIndex(
+    metaFile: File,
+    outputFile: File,
+    mediaPlaylistUrl: String,
+    playlistSha: String,
+    segmentCount: Int,
+  ): Int {
+    if (!metaFile.exists() || !outputFile.exists()) {
+      if (outputFile.exists()) outputFile.delete()
+      if (metaFile.exists()) metaFile.delete()
+      return 0
+    }
+    val lines = metaFile.readText().lines()
+    val savedUrl = lines.getOrNull(0)
+    val savedSha = lines.getOrNull(1)
+    val savedIndex = lines.getOrNull(2)?.trim()?.toIntOrNull()
+    if (savedUrl != mediaPlaylistUrl || savedSha != playlistSha || savedIndex == null) {
+      outputFile.delete()
+      metaFile.delete()
+      return 0
+    }
+    return savedIndex.coerceIn(0, segmentCount)
+  }
+
+  private fun writeResumeMeta(
+    metaFile: File,
+    mediaPlaylistUrl: String,
+    playlistSha: String,
+    nextIndex: Int,
+  ) {
+    metaFile.writeText("$mediaPlaylistUrl\n$playlistSha\n$nextIndex")
+  }
+
+  private fun sha256Hex(text: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+  }
+
+  /**
+   * Builds a `Range` header value for an #EXT-X-BYTERANGE entry ("n" or
+   * "n@offset"). An entry without an offset continues where the previous
+   * range for the same URL ended; returns null for a malformed value (the
+   * caller then fetches without Range).
+   */
+  private fun rangeHeaderFor(
+    byteRange: String,
+    url: String,
+    offsets: MutableMap<String, Long>,
+  ): String? {
+    val parts = byteRange.split("@")
+    val length = parts.getOrNull(0)?.toLongOrNull()?.takeIf { it > 0L } ?: return null
+    val start = parts.getOrNull(1)?.toLongOrNull() ?: offsets.getOrDefault(url, 0L)
+    offsets[url] = start + length
+    return "bytes=$start-${start + length - 1}"
   }
 
   private fun fetchText(url: String, referer: String, userAgent: String): String {
@@ -290,21 +593,119 @@ class EpisodeDownloadWorker(
         .build()
     okHttpClient.newCall(req).execute().use { resp ->
       if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-      return resp.body?.string().orEmpty()
+      val text = resp.body?.string().orEmpty()
+      if (text.isBlank()) throw IllegalStateException("پاسخ خالی از سرور پخش دریافت شد.")
+      return text
     }
   }
 
-  private fun fetchBytes(url: String, referer: String, userAgent: String): ByteArray {
+  private fun fetchBytes(
+    url: String,
+    referer: String,
+    userAgent: String,
+    range: String? = null,
+  ): ByteArray {
     val req =
       Request.Builder()
         .url(url)
         .header("User-Agent", userAgent)
-        .apply { if (referer.isNotBlank()) header("Referer", referer) }
+        .apply {
+          if (referer.isNotBlank()) header("Referer", referer)
+          if (!range.isNullOrBlank()) header("Range", range)
+        }
         .build()
     okHttpClient.newCall(req).execute().use { resp ->
       if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
       return resp.body?.bytes() ?: ByteArray(0)
     }
+  }
+
+  /**
+   * Foreground progress notification. Best effort by design: if the platform
+   * refuses foreground (missing service type/permission on this device) the
+   * download continues without the persistent notification. Needs a device
+   * check to confirm on targetSdk 36 — see the fix report.
+   */
+  private suspend fun trySetForeground(
+    downloadId: String,
+    animeTitle: String,
+    episodeTitle: String,
+  ) {
+    try {
+      setForeground(
+        ForegroundInfo(
+          downloadId.hashCode(),
+          buildProgressNotification(animeTitle, episodeTitle, 0),
+        )
+      )
+    } catch (e: Exception) {
+      // Foreground unavailable: keep downloading without it.
+    }
+  }
+
+  private fun showProgressNotification(
+    downloadId: String,
+    animeTitle: String,
+    episodeTitle: String,
+    /** Null = unknown total -> indeterminate progress. */
+    percent: Int?,
+  ) {
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val granted =
+          ContextCompat.checkSelfPermission(
+            applicationContext,
+            Manifest.permission.POST_NOTIFICATIONS,
+          ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) return
+      }
+      NotificationManagerCompat.from(applicationContext).notify(
+        downloadId.hashCode(),
+        buildProgressNotification(animeTitle, episodeTitle, percent),
+      )
+    } catch (e: Exception) {
+      // Progress notification is best effort only.
+    }
+  }
+
+  private fun cancelProgressNotification(downloadId: String) {
+    try {
+      NotificationManagerCompat.from(applicationContext).cancel(downloadId.hashCode())
+    } catch (e: Exception) {
+      // Best effort only.
+    }
+  }
+
+  private fun buildProgressNotification(
+    animeTitle: String,
+    episodeTitle: String,
+    percent: Int?,
+  ): Notification {
+    val manager =
+      applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val channel =
+        NotificationChannel(
+          CHANNEL_ID,
+          applicationContext.getString(R.string.downloads_title),
+          NotificationManager.IMPORTANCE_LOW,
+        )
+      manager.createNotificationChannel(channel)
+    }
+    val text =
+      if (percent != null) {
+        "$episodeTitle • ${applicationContext.getString(R.string.percent_format, percent.toString())}"
+      } else {
+        episodeTitle
+      }
+    return NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+      .setSmallIcon(R.mipmap.ic_launcher)
+      .setContentTitle(animeTitle)
+      .setContentText(text)
+      .setProgress(100, percent ?: 0, percent == null)
+      .setOngoing(true)
+      .setOnlyAlertOnce(true)
+      .build()
   }
 
   private fun showCompletedNotification(
@@ -348,5 +749,11 @@ class EpisodeDownloadWorker(
     const val KEY_DOWNLOAD_ID = "key_download_id"
     const val KEY_PROGRESS = "key_progress"
     private const val CHANNEL_ID = "mehr_anime_downloads"
+
+    // Fail-fast error for encrypted HLS playlists (see
+    // R.string.download_err_hls_encrypted): real AES-128/CBC decryption is
+    // NOT implemented — key/IV handling cannot be verified correct without a
+    // live encrypted stream and a device test, and writing undecrypted bytes
+    // as a finished file would be worse than failing.
   }
 }

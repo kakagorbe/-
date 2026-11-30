@@ -5,12 +5,12 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.remote.common.NetworkResult
 import com.example.domain.model.Anime
-import com.example.domain.model.AnimeFormat
 import com.example.domain.model.AnimeStatus
 import com.example.domain.repository.AnimeRepository
 import com.example.ui.home.AnimeGenreOption
 import com.example.ui.search.SearchFilterChip
 import com.example.ui.search.SearchViewMode
+import com.example.ui.search.currentSeasonAndYear
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +27,7 @@ class BrowseViewModel(
 
   private var rawFetchedItems: List<Anime> = emptyList()
   private var loadJob: Job? = null
+  private var nextPageJob: Job? = null
 
   init {
     loadFirstPage(forceRefresh = false)
@@ -44,10 +45,10 @@ class BrowseViewModel(
     loadFirstPage(forceRefresh = false)
   }
 
-  fun selectGenre(genre: AnimeGenreOption) {
-    if (_uiState.value.selectedGenre == genre) return
+  fun selectGenre(genre: AnimeGenreOption, forceRefresh: Boolean = false) {
+    if (_uiState.value.selectedGenre == genre && !forceRefresh) return
     _uiState.update { it.copy(selectedGenre = genre) }
-    loadFirstPage(forceRefresh = false)
+    loadFirstPage(forceRefresh = forceRefresh)
   }
 
   fun toggleViewMode() {
@@ -66,6 +67,7 @@ class BrowseViewModel(
 
   private fun loadFirstPage(forceRefresh: Boolean) {
     loadJob?.cancel()
+    nextPageJob?.cancel()
     loadJob =
       viewModelScope.launch {
         val state = _uiState.value
@@ -82,7 +84,7 @@ class BrowseViewModel(
 
         when (result) {
           is NetworkResult.Success -> {
-            rawFetchedItems = result.data.items
+            rawFetchedItems = result.data.items.distinctBy { it.id }
             val filtered = applyClientFilter(rawFetchedItems, _uiState.value.selectedFilter)
             _uiState.update {
               it.copy(
@@ -95,11 +97,12 @@ class BrowseViewModel(
             }
           }
           is NetworkResult.Error -> {
+            // Keep the previous items on error: only the message is set.
+            // When this was the initial load there is nothing to keep, so
+            // the error state still shows.
             _uiState.update {
               it.copy(
                 isLoading = false,
-                items = emptyList(),
-                hasNextPage = false,
                 errorMessage = result.failure.persianMessage,
               )
             }
@@ -113,35 +116,52 @@ class BrowseViewModel(
     if (state.isLoading || state.isLoadingMore || !state.hasNextPage) return
 
     val nextPage = state.currentPage + 1
-    viewModelScope.launch {
-      _uiState.update { it.copy(isLoadingMore = true) }
-      val result =
-        fetchPage(
-          sort = state.selectedSort,
-          filter = state.selectedFilter,
-          genre = state.selectedGenre,
-          page = nextPage,
-          forceRefresh = false,
-        )
+    // Capture the sort/filter/genre the fetch starts with; if any changed
+    // while the page was in flight, the result is stale and must be dropped.
+    val capturedSort = state.selectedSort
+    val capturedFilter = state.selectedFilter
+    val capturedGenre = state.selectedGenre
+    nextPageJob?.cancel()
+    nextPageJob =
+      viewModelScope.launch {
+        _uiState.update { it.copy(isLoadingMore = true) }
+        val result =
+          fetchPage(
+            sort = capturedSort,
+            filter = capturedFilter,
+            genre = capturedGenre,
+            page = nextPage,
+            forceRefresh = false,
+          )
 
-      when (result) {
-        is NetworkResult.Success -> {
-          rawFetchedItems = (rawFetchedItems + result.data.items).distinctBy { it.id }
-          val filtered = applyClientFilter(rawFetchedItems, _uiState.value.selectedFilter)
-          _uiState.update {
-            it.copy(
-              isLoadingMore = false,
-              items = filtered,
-              currentPage = result.data.currentPage,
-              hasNextPage = result.data.hasNextPage,
-            )
+        val current = _uiState.value
+        val stillCurrent =
+          current.selectedSort == capturedSort &&
+            current.selectedFilter == capturedFilter &&
+            current.selectedGenre == capturedGenre
+        if (!stillCurrent) {
+          _uiState.update { it.copy(isLoadingMore = false) }
+          return@launch
+        }
+
+        when (result) {
+          is NetworkResult.Success -> {
+            rawFetchedItems = (rawFetchedItems + result.data.items).distinctBy { it.id }
+            val filtered = applyClientFilter(rawFetchedItems, _uiState.value.selectedFilter)
+            _uiState.update {
+              it.copy(
+                isLoadingMore = false,
+                items = filtered,
+                currentPage = result.data.currentPage,
+                hasNextPage = result.data.hasNextPage,
+              )
+            }
+          }
+          is NetworkResult.Error -> {
+            _uiState.update { it.copy(isLoadingMore = false) }
           }
         }
-        is NetworkResult.Error -> {
-          _uiState.update { it.copy(isLoadingMore = false) }
-        }
       }
-    }
   }
 
   private suspend fun fetchPage(
@@ -150,8 +170,15 @@ class BrowseViewModel(
     genre: AnimeGenreOption,
     page: Int,
     forceRefresh: Boolean,
-  ) =
-    animeRepository.browseAnime(
+  ): NetworkResult<com.example.domain.model.PagedAnimeResult> {
+    // "Current season" is a real season, not a status: pass the season and
+    // year computed from the device date. AIRING stays status-only.
+    // NOTE: the `season` parameter is added by the data worker (contract);
+    // it does not exist on browseAnime in this base commit yet.
+    val (currentSeason, currentYear) =
+      if (filter == SearchFilterChip.CURRENT_SEASON) currentSeasonAndYear()
+      else null to null
+    return animeRepository.browseAnime(
       sort =
         if (sort == BrowseSortOption.POPULARITY_DESC) listOf(sort.aniListSort)
         else listOf(sort.aniListSort, "POPULARITY_DESC"),
@@ -162,10 +189,13 @@ class BrowseViewModel(
           SearchFilterChip.COMPLETED -> "FINISHED"
           else -> null
         },
+      season = currentSeason,
+      seasonYear = currentYear,
       genre = genre.aniListGenre,
       page = page,
       forceRefresh = forceRefresh,
     )
+  }
 
   private fun applyClientFilter(items: List<Anime>, filter: SearchFilterChip): List<Anime> =
     when (filter) {
@@ -173,14 +203,6 @@ class BrowseViewModel(
       SearchFilterChip.CURRENT_SEASON,
       SearchFilterChip.AIRING -> items.filter { it.status == AnimeStatus.RELEASING }
       SearchFilterChip.COMPLETED -> items.filter { it.status == AnimeStatus.FINISHED }
-      SearchFilterChip.PERSIAN_DUB ->
-        items.filter {
-          it.format == AnimeFormat.TV ||
-            it.format == AnimeFormat.MOVIE ||
-            it.popularity >= 15_000
-        }
-      SearchFilterChip.PERSIAN_SUB ->
-        items.filter { it.status != AnimeStatus.NOT_YET_RELEASED }
     }
 
   class Factory(

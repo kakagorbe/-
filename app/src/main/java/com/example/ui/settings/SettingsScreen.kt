@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.DataSaverOn
@@ -91,6 +92,7 @@ fun SettingsScreen(
   val toastState = rememberMehrToastState()
   var activeLegalDialog by remember { mutableStateOf<SettingsLegalDialog?>(null) }
   var showClearDownloadsDialog by remember { mutableStateOf(false) }
+  var showClearHistoryDialog by remember { mutableStateOf(false) }
   val unitMb = stringResource(R.string.unit_mb)
   val unitKb = stringResource(R.string.unit_kb)
 
@@ -236,6 +238,18 @@ fun SettingsScreen(
               onCheckedChange = viewModel::setDataSaverEnabled,
               testTag = "settings_toggle_data_saver",
             )
+
+            SettingsGroupDivider()
+
+            // M-P12: the notifications setting finally has a toggle wired to it.
+            SettingsToggleRow(
+              icon = Icons.Outlined.Notifications,
+              title = stringResource(R.string.settings_notifications),
+              subtitle = stringResource(R.string.settings_notifications_desc),
+              checked = settings.notificationsEnabled,
+              onCheckedChange = viewModel::setNotificationsEnabled,
+              testTag = "settings_toggle_notifications",
+            )
           }
         }
       }
@@ -266,7 +280,8 @@ fun SettingsScreen(
               icon = Icons.Outlined.DeleteSweep,
               title = stringResource(R.string.settings_clear_history),
               subtitle = stringResource(R.string.settings_clear_history_desc),
-              onClick = viewModel::clearWatchHistory,
+              // M-P13: confirm first, like clearing downloads.
+              onClick = { showClearHistoryDialog = true },
               testTag = "settings_action_clear_history",
             )
 
@@ -410,6 +425,55 @@ fun SettingsScreen(
             modifier = Modifier.minimumInteractiveComponentSize().testTag("settings_dialog_close"),
           ) {
             Text(text = stringResource(R.string.action_close))
+          }
+        },
+      )
+    }
+
+    if (showClearHistoryDialog) {
+      AlertDialog(
+        onDismissRequest = { showClearHistoryDialog = false },
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        title = {
+          Text(
+            text = stringResource(R.string.settings_clear_history),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+          )
+        },
+        text = {
+          Text(
+            text = stringResource(R.string.settings_clear_history_desc),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        },
+        confirmButton = {
+          Button(
+            onClick = {
+              showClearHistoryDialog = false
+              viewModel.clearWatchHistory()
+            },
+            shape = RoundedCornerShape(100.dp),
+            colors =
+              ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.error,
+                contentColor = MaterialTheme.colorScheme.onError,
+              ),
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("settings_clear_history_confirm"),
+          ) {
+            Text(text = stringResource(R.string.downloads_clear_all))
+          }
+        },
+        dismissButton = {
+          TextButton(
+            onClick = { showClearHistoryDialog = false },
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("settings_clear_history_cancel"),
+          ) {
+            Text(text = stringResource(R.string.action_cancel))
           }
         },
       )

@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import com.example.R
+import com.example.data.remote.common.NetworkResult
 import com.example.domain.model.AppFontStyle
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
@@ -17,6 +18,7 @@ import com.example.domain.repository.AnimeRepository
 import com.example.domain.repository.DownloadRepository
 import com.example.domain.repository.LibraryRepository
 import com.example.domain.repository.SettingsRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -55,7 +57,9 @@ class SettingsViewModel(
   private val _isRefreshingIndex = MutableStateFlow(false)
   val isRefreshingIndex: StateFlow<Boolean> = _isRefreshingIndex.asStateFlow()
 
-  private val _events = MutableSharedFlow<String>()
+  // M-P11: one slot of buffer so an event emitted before the screen starts
+  // collecting (e.g. right after a rotation) is not lost.
+  private val _events = MutableSharedFlow<String>(extraBufferCapacity = 1)
   val events: SharedFlow<String> = _events.asSharedFlow()
 
   init {
@@ -103,6 +107,11 @@ class SettingsViewModel(
     viewModelScope.launch { settingsRepository.updateDataSaverEnabled(enabled) }
   }
 
+  // M-P12: the notifications setting now has a real toggle wired to it.
+  fun setNotificationsEnabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.updateNotificationsEnabled(enabled) }
+  }
+
   @OptIn(ExperimentalCoilApi::class)
   fun clearImageCache() {
     viewModelScope.launch {
@@ -128,13 +137,23 @@ class SettingsViewModel(
     viewModelScope.launch {
       _isRefreshingIndex.value = true
       try {
-        listOf(
-            async { animeRepository.getTrendingAnime(page = 1, forceRefresh = true) },
-            async { animeRepository.getLatestUpdatingAnime(page = 1, forceRefresh = true) },
-            async { animeRepository.getTopRatedAnime(page = 1, forceRefresh = true) },
-          )
-          .awaitAll()
-        _events.emit(appContext.getString(R.string.settings_msg_index_refreshed))
+        // M-P17: a failed list (or a throw) must report failure, not success.
+        val results =
+          listOf(
+              async { animeRepository.getTrendingAnime(page = 1, forceRefresh = true) },
+              async { animeRepository.getLatestUpdatingAnime(page = 1, forceRefresh = true) },
+              async { animeRepository.getTopRatedAnime(page = 1, forceRefresh = true) },
+            )
+            .awaitAll()
+        if (results.all { it is NetworkResult.Success }) {
+          _events.emit(appContext.getString(R.string.settings_msg_index_refreshed))
+        } else {
+          _events.emit(appContext.getString(R.string.settings_msg_index_refresh_failed))
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _events.emit(appContext.getString(R.string.settings_msg_index_refresh_failed))
       } finally {
         _isRefreshingIndex.value = false
       }

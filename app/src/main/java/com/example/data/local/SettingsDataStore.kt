@@ -16,7 +16,6 @@ import com.example.domain.model.DefaultStreamQuality
 import com.example.domain.model.NumberFormatMode
 import com.example.domain.model.UserSettings
 import com.example.domain.repository.SettingsRepository
-import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -37,16 +36,17 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
     val DATA_SAVER = booleanPreferencesKey("data_saver_enabled")
     val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
     val SUBTITLE_FONT_SIZE = floatPreferencesKey("subtitle_font_size")
+    val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
+    val SUBTITLE_TEXT_COLOR = stringPreferencesKey("subtitle_text_color")
+    val SUBTITLE_BACKGROUND = stringPreferencesKey("subtitle_background")
   }
 
   override val settingsFlow: Flow<UserSettings> =
     context.settingsDataStore.data
-      .catch { exception ->
-        if (exception is IOException) {
-          emit(emptyPreferences())
-        } else {
-          throw exception
-        }
+      .catch {
+        // m-P14: a corrupt/odd DataStore read must not crash the app; fall back to defaults
+        // for any failure, not only IOException.
+        emit(emptyPreferences())
       }
       .map { prefs ->
         UserSettings(
@@ -59,7 +59,11 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
           enableSubtitlesByDefault = prefs[Keys.ENABLE_SUBTITLES_BY_DEFAULT] ?: true,
           dataSaverEnabled = prefs[Keys.DATA_SAVER] ?: false,
           notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
-          subtitleFontSizeSp = prefs[Keys.SUBTITLE_FONT_SIZE] ?: 18f,
+          // m-P12: clamp the persisted font size into the supported range on load.
+          subtitleFontSizeSp = (prefs[Keys.SUBTITLE_FONT_SIZE] ?: 18f).coerceIn(14f, 28f),
+          playbackSpeed = (prefs[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.0f),
+          subtitleTextColorName = prefs[Keys.SUBTITLE_TEXT_COLOR] ?: "WHITE",
+          subtitleBackgroundName = prefs[Keys.SUBTITLE_BACKGROUND] ?: "TRANSLUCENT",
         )
       }
 
@@ -100,6 +104,22 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
   }
 
   override suspend fun updateSubtitleFontSize(sizeSp: Float) {
-    context.settingsDataStore.edit { prefs -> prefs[Keys.SUBTITLE_FONT_SIZE] = sizeSp }
+    context.settingsDataStore.edit { prefs ->
+      prefs[Keys.SUBTITLE_FONT_SIZE] = sizeSp.coerceIn(14f, 28f)
+    }
+  }
+
+  override suspend fun updatePlaybackSpeed(speed: Float) {
+    context.settingsDataStore.edit { prefs ->
+      prefs[Keys.PLAYBACK_SPEED] = speed.coerceIn(0.5f, 2.0f)
+    }
+  }
+
+  override suspend fun updateSubtitleTextColor(colorName: String) {
+    context.settingsDataStore.edit { prefs -> prefs[Keys.SUBTITLE_TEXT_COLOR] = colorName }
+  }
+
+  override suspend fun updateSubtitleBackground(backgroundName: String) {
+    context.settingsDataStore.edit { prefs -> prefs[Keys.SUBTITLE_BACKGROUND] = backgroundName }
   }
 }

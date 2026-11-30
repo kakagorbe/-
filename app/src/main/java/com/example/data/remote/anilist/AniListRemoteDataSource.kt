@@ -6,6 +6,9 @@ import com.example.data.remote.common.safeNetworkCall
 import com.squareup.moshi.Moshi
 import java.io.File
 import java.security.MessageDigest
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -25,6 +28,14 @@ class AniListRemoteDataSource(
   private val mediaAdapter = moshi.adapter(AniListMedia::class.java)
 
   private val cacheMutex = Mutex()
+
+  // In-flight de-duplication (M-D9): one shared Deferred per page cache key, guarded by a
+  // plain synchronized lock (never a suspending Mutex) so cleanup in finally/cancellation
+  // paths cannot suspend or deadlock. Awaiters share the owner's result; if the owner is
+  // cancelled they observe the same CancellationException.
+  private val inFlightLock = Any()
+  private val inFlightPages =
+    mutableMapOf<String, CompletableDeferred<NetworkResult<AniListPage>>>()
   private val pageCache =
     object : LinkedHashMap<String, CacheEntry<AniListPage>>(MAX_PAGE_CACHE_ENTRIES, 0.75f, true) {
       override fun removeEldestEntry(
@@ -96,49 +107,41 @@ class AniListRemoteDataSource(
     page: Int = 1,
     perPage: Int = DEFAULT_PAGE_SIZE,
     forceRefresh: Boolean = false,
-  ): NetworkResult<AniListPage> =
-    executePageQuery(
-      cacheKey = "genre:${genre.lowercase()}:$page:$perPage",
+  ): NetworkResult<AniListPage> {
+    val normalisedGenre = normaliseGenre(genre)
+    return executePageQuery(
+      cacheKey = "genre:${normalisedGenre.orEmpty()}:$page:$perPage",
       query = AniListQueries.FEED_QUERY,
       variables =
-        mapOf(
-          "page" to page,
-          "perPage" to perPage,
-          "genre" to genre,
-          "sort" to listOf("POPULARITY_DESC"),
-        ),
+        buildMap {
+          put("page", page)
+          put("perPage", perPage)
+          if (normalisedGenre != null) put("genre", normalisedGenre)
+          put("sort", listOf("POPULARITY_DESC"))
+        },
       forceRefresh = forceRefresh,
     )
+  }
 
   suspend fun fetchWeeklyReleaseAnime(
     page: Int = 1,
     perPage: Int = DEFAULT_PAGE_SIZE,
     forceRefresh: Boolean = false,
-  ): NetworkResult<AniListPage> {
-    val result =
-      executePageQuery(
-        cacheKey = "weekly_release:$page:$perPage",
-        query = AniListQueries.FEED_QUERY,
-        variables =
-          mapOf(
-            "page" to page,
-            "perPage" to perPage,
-            "status" to "RELEASING",
-            "sort" to listOf("POPULARITY_DESC"),
-          ),
-        forceRefresh = forceRefresh,
-      )
-    return when (result) {
-      is NetworkResult.Success -> {
-        val scheduledOnly = result.data.media.filter { it.nextAiringEpisode != null }
-        val baseList = scheduledOnly.ifEmpty { result.data.media }
-        val sorted =
-          baseList.sortedBy { it.nextAiringEpisode?.timeUntilAiring ?: Long.MAX_VALUE }
-        NetworkResult.Success(result.data.copy(media = sorted), result.fromCache)
-      }
-      is NetworkResult.Error -> result
-    }
-  }
+  ): NetworkResult<AniListPage> =
+    // M-D2: return the page exactly as fetched. Re-sorting by timeUntilAiring used to
+    // destroy the server's pagination order (and the filter dropped unscheduled items).
+    executePageQuery(
+      cacheKey = "weekly_release:$page:$perPage",
+      query = AniListQueries.FEED_QUERY,
+      variables =
+        mapOf(
+          "page" to page,
+          "perPage" to perPage,
+          "status" to "RELEASING",
+          "sort" to listOf("POPULARITY_DESC"),
+        ),
+      forceRefresh = forceRefresh,
+    )
 
   suspend fun fetchAiringAnime(
     page: Int = 1,
@@ -181,11 +184,16 @@ class AniListRemoteDataSource(
     status: String? = null,
     format: String? = null,
     seasonYear: Int? = null,
+    season: String? = null,
     genre: String? = null,
     page: Int = 1,
     perPage: Int = DEFAULT_PAGE_SIZE,
     forceRefresh: Boolean = false,
   ): NetworkResult<AniListPage> {
+    // M-D7: $season is a MediaSeason enum on the server; only a canonical value is sent.
+    val normalisedSeason =
+      season?.trim()?.uppercase(Locale.ROOT)?.takeIf { it in CANONICAL_SEASONS }
+    val normalisedGenre = normaliseGenre(genre)
     val variables = buildMap<String, Any?> {
       put("page", page)
       put("perPage", perPage)
@@ -193,10 +201,11 @@ class AniListRemoteDataSource(
       if (!status.isNullOrBlank()) put("status", status)
       if (!format.isNullOrBlank()) put("format", format)
       if (seasonYear != null) put("seasonYear", seasonYear)
-      if (!genre.isNullOrBlank()) put("genre", genre)
+      if (normalisedSeason != null) put("season", normalisedSeason)
+      if (normalisedGenre != null) put("genre", normalisedGenre)
     }
     val key =
-      "browse:${sort.joinToString(",")}:${status.orEmpty()}:${format.orEmpty()}:${seasonYear ?: ""}:${genre.orEmpty()}:$page:$perPage"
+      "browse:${sort.joinToString(",")}:${status.orEmpty()}:${format.orEmpty()}:${seasonYear ?: ""}:${normalisedSeason.orEmpty()}:${normalisedGenre.orEmpty()}:$page:$perPage"
     return executePageQuery(
       cacheKey = key,
       query = AniListQueries.FEED_QUERY,
@@ -217,6 +226,7 @@ class AniListRemoteDataSource(
     forceRefresh: Boolean = false,
   ): NetworkResult<AniListPage> {
     val cleanQuery = query.trim()
+    val normalisedGenre = normaliseGenre(genre)
     val effectiveSort =
       sort ?: if (cleanQuery.isNotEmpty()) {
         listOf("SEARCH_MATCH", "POPULARITY_DESC")
@@ -230,13 +240,13 @@ class AniListRemoteDataSource(
         put("search", cleanQuery)
       }
       put("sort", effectiveSort)
-      if (!genre.isNullOrBlank()) put("genre", genre)
+      if (normalisedGenre != null) put("genre", normalisedGenre)
       if (!format.isNullOrBlank()) put("format", format)
       if (!status.isNullOrBlank()) put("status", status)
       if (seasonYear != null) put("seasonYear", seasonYear)
     }
     val cacheKey =
-      "search:${cleanQuery.lowercase()}:${genre.orEmpty().lowercase()}:${format.orEmpty()}:${status.orEmpty()}:${seasonYear ?: ""}:${effectiveSort.joinToString(",")}:$page:$perPage"
+      "search:${cleanQuery.lowercase()}:${normalisedGenre.orEmpty()}:${format.orEmpty()}:${status.orEmpty()}:${seasonYear ?: ""}:${effectiveSort.joinToString(",")}:$page:$perPage"
     return executePageQuery(
       cacheKey = cacheKey,
       query = AniListQueries.SEARCH_ANIME_QUERY,
@@ -271,11 +281,17 @@ class AniListRemoteDataSource(
 
     return when (responseResult) {
       is NetworkResult.Error -> {
-        val offlineFallback =
-          cacheMutex.withLock { detailsCache[animeId]?.value }
-            ?: readMediaFromDisk(animeId)
-        if (offlineFallback != null) {
-          NetworkResult.Success(offlineFallback, fromCache = true)
+        // M-D3: stale cache is a fallback only for connectivity failures, never for a
+        // server-side rejection (GraphQL error / not found / parse failure).
+        if (responseResult.failure is NetworkFailure.NoInternet ||
+          responseResult.failure is NetworkFailure.Timeout
+        ) {
+          val offlineFallback = readDetailsFallback(animeId)
+          if (offlineFallback != null) {
+            NetworkResult.Success(offlineFallback, fromCache = true)
+          } else {
+            responseResult
+          }
         } else {
           responseResult
         }
@@ -283,13 +299,12 @@ class AniListRemoteDataSource(
       is NetworkResult.Success -> {
         val body = responseResult.data
         val graphQlError = body.errors?.firstOrNull()?.message
-        if (graphQlError != null) {
-          NetworkResult.Error(NetworkFailure.GraphQLError(graphQlError))
-        } else {
-          val media = body.data?.media
-          if (media == null) {
-            NetworkResult.Error(NetworkFailure.NotFound())
-          } else {
+        val media = body.data?.media
+        // m-D4: partial data wins — return the media even when errors are present.
+        // A null media with errors is a GraphQL error; null media without errors is
+        // a parsing problem, never a NotFound.
+        when {
+          media != null -> {
             cacheMutex.withLock {
               detailsCache[animeId] =
                 CacheEntry(media, System.currentTimeMillis() + DETAILS_CACHE_TTL_MS)
@@ -297,9 +312,24 @@ class AniListRemoteDataSource(
             writeMediaToDisk(animeId, media)
             NetworkResult.Success(media, fromCache = false)
           }
+          graphQlError != null ->
+            NetworkResult.Error(NetworkFailure.GraphQLError(graphQlError))
+          else -> NetworkResult.Error(NetworkFailure.ParsingError())
         }
       }
     }
+  }
+
+  /** Age-checked offline fallback for details: in-memory entry, then disk (max 24h). */
+  private suspend fun readDetailsFallback(animeId: Int): AniListMedia? {
+    val memoryFallback =
+      cacheMutex.withLock {
+        val entry = detailsCache[animeId] ?: return@withLock null
+        val writtenAtMs = entry.expiresAtMs - DETAILS_CACHE_TTL_MS
+        if (System.currentTimeMillis() - writtenAtMs > DISK_CACHE_MAX_AGE_MS) null
+        else entry.value
+      }
+    return memoryFallback ?: readMediaFromDisk(animeId)
   }
 
   suspend fun clearCache() {
@@ -307,8 +337,17 @@ class AniListRemoteDataSource(
       pageCache.clear()
       detailsCache.clear()
     }
+    synchronized(inFlightLock) {
+      // In-flight fetches keep running, but late joiners must not attach to a fetch
+      // whose result the caller just asked to discard.
+      inFlightPages.clear()
+    }
     withContext(Dispatchers.IO) {
-      offlineCacheDir?.listFiles()?.forEach { it.delete() }
+      // M-D10: delete only our own cache files — never everything in the directory.
+      offlineCacheDir
+        ?.listFiles()
+        ?.filter { it.isFile && (it.name.startsWith("page_") || it.name.startsWith("media_")) }
+        ?.forEach { it.delete() }
     }
   }
 
@@ -318,6 +357,52 @@ class AniListRemoteDataSource(
     variables: Map<String, Any?>,
     forceRefresh: Boolean,
   ): NetworkResult<AniListPage> {
+    // M-D9: concurrent identical fetches share one network call. The owner runs the
+    // fetch; joiners await the same Deferred. Map access is synchronized (never a
+    // suspending lock) and cleanup runs in finally, so a cancelled owner cannot leave
+    // a stale entry behind or deadlock a joiner.
+    val (deferred, isOwner) =
+      synchronized(inFlightLock) {
+        val existing = inFlightPages[cacheKey]
+        if (existing != null) {
+          existing to false
+        } else {
+          val created = CompletableDeferred<NetworkResult<AniListPage>>()
+          inFlightPages[cacheKey] = created
+          created to true
+        }
+      }
+    if (!isOwner) return deferred.await()
+    return try {
+      val result = executePageQueryInternal(cacheKey, query, variables, forceRefresh)
+      deferred.complete(result)
+      result
+    } catch (e: CancellationException) {
+      deferred.completeExceptionally(e)
+      throw e
+    } catch (e: Exception) {
+      // Never leave joiners hanging on an uncompleted Deferred.
+      deferred.completeExceptionally(e)
+      throw e
+    } finally {
+      synchronized(inFlightLock) {
+        if (inFlightPages[cacheKey] === deferred) inFlightPages.remove(cacheKey)
+      }
+    }
+  }
+
+  private suspend fun executePageQueryInternal(
+    cacheKey: String,
+    query: String,
+    variables: Map<String, Any?>,
+    forceRefresh: Boolean,
+  ): NetworkResult<AniListPage> {
+    // m-D1: never send an invalid page/perPage to the server.
+    val safePage = (variables["page"] as? Number)?.toInt()?.coerceAtLeast(1) ?: 1
+    val safePerPage =
+      (variables["perPage"] as? Number)?.toInt()?.coerceIn(1, 50) ?: DEFAULT_PAGE_SIZE
+    val safeVariables = variables + mapOf("page" to safePage, "perPage" to safePerPage)
+
     if (!forceRefresh) {
       val cached =
         cacheMutex.withLock {
@@ -330,16 +415,22 @@ class AniListRemoteDataSource(
     }
 
     val responseResult = safeNetworkCall {
-      apiService.queryPage(AniListGraphQLRequest(query = query, variables = variables))
+      apiService.queryPage(AniListGraphQLRequest(query = query, variables = safeVariables))
     }
 
     return when (responseResult) {
       is NetworkResult.Error -> {
-        val offlineFallback =
-          cacheMutex.withLock { pageCache[cacheKey]?.value }
-            ?: readPageFromDisk(cacheKey)
-        if (offlineFallback != null) {
-          NetworkResult.Success(offlineFallback, fromCache = true)
+        // M-D3: stale cache is a fallback only for connectivity failures, never for
+        // a server-side rejection (GraphQL error / not found / parse failure).
+        if (responseResult.failure is NetworkFailure.NoInternet ||
+          responseResult.failure is NetworkFailure.Timeout
+        ) {
+          val offlineFallback = readPageFallback(cacheKey)
+          if (offlineFallback != null) {
+            NetworkResult.Success(offlineFallback, fromCache = true)
+          } else {
+            responseResult
+          }
         } else {
           responseResult
         }
@@ -347,13 +438,12 @@ class AniListRemoteDataSource(
       is NetworkResult.Success -> {
         val body = responseResult.data
         val graphQlError = body.errors?.firstOrNull()?.message
-        if (graphQlError != null) {
-          NetworkResult.Error(NetworkFailure.GraphQLError(graphQlError))
-        } else {
-          val pageData = body.data?.page
-          if (pageData == null) {
-            NetworkResult.Error(NetworkFailure.NotFound())
-          } else {
+        val pageData = body.data?.page
+        // m-D4: partial data wins — return the page even when errors are present.
+        // A null page with errors is a GraphQL error; null page without errors is
+        // a parsing problem, never a NotFound.
+        when {
+          pageData != null -> {
             cacheMutex.withLock {
               pageCache[cacheKey] =
                 CacheEntry(pageData, System.currentTimeMillis() + PAGE_CACHE_TTL_MS)
@@ -361,9 +451,38 @@ class AniListRemoteDataSource(
             writePageToDisk(cacheKey, pageData)
             NetworkResult.Success(pageData, fromCache = false)
           }
+          graphQlError != null ->
+            NetworkResult.Error(NetworkFailure.GraphQLError(graphQlError))
+          else -> NetworkResult.Error(NetworkFailure.ParsingError())
         }
       }
     }
+  }
+
+  /** Age-checked offline fallback for pages: in-memory entry, then disk (max 24h). */
+  private suspend fun readPageFallback(cacheKey: String): AniListPage? {
+    val memoryFallback =
+      cacheMutex.withLock {
+        val entry = pageCache[cacheKey] ?: return@withLock null
+        val writtenAtMs = entry.expiresAtMs - PAGE_CACHE_TTL_MS
+        if (System.currentTimeMillis() - writtenAtMs > DISK_CACHE_MAX_AGE_MS) null
+        else entry.value
+      }
+    return memoryFallback ?: readPageFromDisk(cacheKey)
+  }
+
+  /**
+   * m-D2: one normalisation for both the cache key and the query — trim + lowercase
+   * (Locale.ROOT) — then map to the canonical AniList spelling when it matches.
+   * Unknown values are passed through lowercased so the server (not the client)
+   * decides; the result surfaces honestly as a GraphQL error instead of silently
+   * returning unfiltered data.
+   */
+  private fun normaliseGenre(genre: String?): String? {
+    val normalised = genre?.trim()?.lowercase(Locale.ROOT).orEmpty()
+    if (normalised.isBlank()) return null
+    return CANONICAL_GENRES.firstOrNull { it.lowercase(Locale.ROOT) == normalised }
+      ?: normalised
   }
 
   private suspend fun writePageToDisk(cacheKey: String, page: AniListPage) {
@@ -383,6 +502,11 @@ class AniListRemoteDataSource(
       runCatching {
         val file = File(dir, "page_${sha256(cacheKey)}.json")
         if (!file.exists()) return@runCatching null
+        // M-D3: disk cache has no stored timestamp — enforce the 24h max age from
+        // the file's last-modified time.
+        if (System.currentTimeMillis() - file.lastModified() > DISK_CACHE_MAX_AGE_MS) {
+          return@runCatching null
+        }
         pageAdapter.fromJson(file.readText())
       }.getOrNull()
     }
@@ -405,6 +529,11 @@ class AniListRemoteDataSource(
       runCatching {
         val file = File(dir, "media_$animeId.json")
         if (!file.exists()) return@runCatching null
+        // M-D3: disk cache has no stored timestamp — enforce the 24h max age from
+        // the file's last-modified time.
+        if (System.currentTimeMillis() - file.lastModified() > DISK_CACHE_MAX_AGE_MS) {
+          return@runCatching null
+        }
         mediaAdapter.fromJson(file.readText())
       }.getOrNull()
     }
@@ -421,5 +550,32 @@ class AniListRemoteDataSource(
     const val MAX_DETAILS_CACHE_ENTRIES = 60
     const val PAGE_CACHE_TTL_MS = 5 * 60 * 1000L
     const val DETAILS_CACHE_TTL_MS = 15 * 60 * 1000L
+    // M-D3: offline disk cache is never served older than 24h.
+    const val DISK_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000L
+    // M-D7: canonical AniList MediaSeason values.
+    val CANONICAL_SEASONS = setOf("WINTER", "SPRING", "SUMMER", "FALL")
+    // m-D2: canonical AniList genre spellings.
+    val CANONICAL_GENRES =
+      setOf(
+        "Action",
+        "Adventure",
+        "Animation",
+        "Comedy",
+        "Drama",
+        "Ecchi",
+        "Fantasy",
+        "Horror",
+        "Mahou Shoujo",
+        "Mecha",
+        "Music",
+        "Mystery",
+        "Psychological",
+        "Romance",
+        "Sci-Fi",
+        "Slice of Life",
+        "Sports",
+        "Supernatural",
+        "Thriller",
+      )
   }
 }

@@ -19,8 +19,12 @@ interface TitleMappingDao {
   @Query("SELECT * FROM title_mappings WHERE animeId = :animeId ORDER BY updatedAtEpochMs DESC")
   suspend fun getForAnime(animeId: Int): List<TitleMappingEntity>
 
+  // LIKE wildcards in the query are escaped (\, %, _) with ESCAPE '\', so a
+  // user query can never act as a wildcard; a blank query matches nothing
+  // (never the whole table). Escaping is done in SQL (replace, innermost
+  // first) so callers keep passing the raw query text.
   @Query(
-    "SELECT * FROM title_mappings WHERE persianTitle LIKE '%' || :query || '%' ORDER BY updatedAtEpochMs DESC"
+    "SELECT * FROM title_mappings WHERE length(trim(:query)) > 0 AND persianTitle LIKE '%' || replace(replace(replace(:query, '\\', '\\\\'), '%', '\\%'), '_', '\\_') || '%' ESCAPE '\\' ORDER BY updatedAtEpochMs DESC"
   )
   fun searchByPersianTitle(query: String): Flow<List<TitleMappingEntity>>
 

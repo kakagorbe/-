@@ -1,6 +1,6 @@
 package com.example.ui.downloads
 
-import android.net.Uri
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -52,6 +53,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
@@ -83,14 +85,25 @@ fun DownloadsScreen(
   val unitMb = stringResource(R.string.unit_mb)
   val unitKb = stringResource(R.string.unit_kb)
   var showClearAllDialog by remember { mutableStateOf(false) }
+  var pendingDeleteItem by remember { mutableStateOf<DownloadItem?>(null) }
+  var missingFileItem by remember { mutableStateOf<DownloadItem?>(null) }
 
   fun playDownloadedItem(item: DownloadItem) {
     val file = item.localFilePath?.let(::File)?.takeIf { it.exists() }
     if (file == null) {
-      toastState.show(missingFileMsg, isError = true)
+      // Missing file: do not just toast and leave a stale COMPLETED row —
+      // offer to re-download it or delete the entry.
+      missingFileItem = item
       return
     }
-    val localUri = Uri.fromFile(file).toString()
+    // FileProvider content:// URI, not Uri.fromFile(): file:// URIs must not
+    // be handed to another component, and the player reads content URIs
+    // through its ExoPlayer data source. The grant flag is set even though
+    // the player runs in-process, so the URI stays valid if playback ever
+    // moves out of process.
+    val localUri =
+      FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        .toString()
     context.startActivity(
       PlayerActivity.createIntent(
         context = context,
@@ -111,12 +124,25 @@ fun DownloadsScreen(
               userAgent = item.userAgent,
             )
           ),
-      )
+      ).apply { addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
     )
   }
 
   Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-    if (uiState.isEmpty) {
+    if (uiState.isLoading) {
+      Column(
+        modifier = Modifier.align(Alignment.Center),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        CircularProgressIndicator()
+        Text(
+          text = stringResource(R.string.loading_lottie_label),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    } else if (uiState.isEmpty) {
       MehrLottieEmptyState(
         title = stringResource(R.string.downloads_empty_title),
         subtitle = stringResource(R.string.empty_state_discover_message),
@@ -203,7 +229,7 @@ fun DownloadsScreen(
               item = item,
               onPause = { viewModel.pauseDownload(item.id) },
               onResume = { viewModel.resumeDownload(item.id) },
-              onDelete = { viewModel.deleteDownload(item.id) },
+              onDelete = { pendingDeleteItem = item },
               onPlayCompleted = { playDownloadedItem(item) },
             )
           }
@@ -221,7 +247,25 @@ fun DownloadsScreen(
               item = item,
               onPause = { viewModel.pauseDownload(item.id) },
               onResume = { viewModel.resumeDownload(item.id) },
-              onDelete = { viewModel.deleteDownload(item.id) },
+              onDelete = { pendingDeleteItem = item },
+              onPlayCompleted = { playDownloadedItem(item) },
+            )
+          }
+        }
+
+        if (uiState.failed.isNotEmpty()) {
+          item(key = "header_failed") {
+            HomeSectionHeader(
+              title = stringResource(R.string.downloads_section_failed),
+              showSeeAll = false,
+            )
+          }
+          items(items = uiState.failed, key = { it.id }) { item ->
+            DownloadItemCard(
+              item = item,
+              onPause = { viewModel.pauseDownload(item.id) },
+              onResume = { viewModel.resumeDownload(item.id) },
+              onDelete = { pendingDeleteItem = item },
               onPlayCompleted = { playDownloadedItem(item) },
             )
           }
@@ -239,7 +283,7 @@ fun DownloadsScreen(
               item = item,
               onPause = { viewModel.pauseDownload(item.id) },
               onResume = { viewModel.resumeDownload(item.id) },
-              onDelete = { viewModel.deleteDownload(item.id) },
+              onDelete = { pendingDeleteItem = item },
               onPlayCompleted = { playDownloadedItem(item) },
             )
           }
@@ -297,6 +341,111 @@ fun DownloadsScreen(
                 .testTag("downloads_clear_all_cancel"),
           ) {
             Text(text = stringResource(R.string.action_cancel))
+          }
+        },
+      )
+    }
+
+    // Single-item delete confirmation, like clear-all: deleting removes the
+    // downloaded file, so it asks first instead of deleting on one tap.
+    pendingDeleteItem?.let { item ->
+      AlertDialog(
+        onDismissRequest = { pendingDeleteItem = null },
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        title = {
+          Text(
+            text = stringResource(R.string.cd_delete_download),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+          )
+        },
+        text = {
+          Text(
+            text = stringResource(R.string.downloads_delete_confirm_msg, item.animeTitle),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        },
+        confirmButton = {
+          Button(
+            onClick = {
+              pendingDeleteItem = null
+              viewModel.deleteDownload(item.id)
+            },
+            shape = RoundedCornerShape(100.dp),
+            colors =
+              ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.error,
+                contentColor = MaterialTheme.colorScheme.onError,
+              ),
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("download_delete_confirm_${item.id}"),
+          ) {
+            Text(text = stringResource(R.string.library_action_remove))
+          }
+        },
+        dismissButton = {
+          TextButton(
+            onClick = { pendingDeleteItem = null },
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("download_delete_cancel_${item.id}"),
+          ) {
+            Text(text = stringResource(R.string.action_cancel))
+          }
+        },
+      )
+    }
+
+    // The row says COMPLETED but the file is gone: offer to download it
+    // again or delete the stale entry, instead of only showing a toast.
+    // (Marking the row FAILED here needs a repository method that does not
+    // exist yet — see fix report.)
+    missingFileItem?.let { item ->
+      AlertDialog(
+        onDismissRequest = { missingFileItem = null },
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        title = {
+          Text(
+            text = stringResource(R.string.downloads_status_failed),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+          )
+        },
+        text = {
+          Text(
+            text = missingFileMsg,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        },
+        confirmButton = {
+          Button(
+            onClick = {
+              missingFileItem = null
+              viewModel.resumeDownload(item.id)
+            },
+            shape = RoundedCornerShape(100.dp),
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("download_missing_file_retry_${item.id}"),
+          ) {
+            Text(text = stringResource(R.string.action_retry))
+          }
+        },
+        dismissButton = {
+          TextButton(
+            onClick = {
+              missingFileItem = null
+              viewModel.deleteDownload(item.id)
+            },
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("download_missing_file_delete_${item.id}"),
+          ) {
+            Text(
+              text = stringResource(R.string.library_action_remove),
+              color = MaterialTheme.colorScheme.error,
+            )
           }
         },
       )
@@ -391,20 +540,34 @@ private fun DownloadItemCard(
           overflow = TextOverflow.Ellipsis,
         )
 
+        // Unknown total (contentLength == -1): show an indeterminate bar and
+        // bytes-downloaded only — never a fake 0% that later jumps to 100%.
+        val hasKnownTotal = isCompleted || item.totalBytes > 0L
         val progressFraction =
           if (isCompleted) 1f else (item.progressPercent.coerceIn(0, 100) / 100f)
 
-        LinearProgressIndicator(
-          progress = { progressFraction },
-          modifier =
-            Modifier.fillMaxWidth()
-              .height(6.dp)
-              .clip(RoundedCornerShape(100.dp)),
-          color =
-            if (item.status == DownloadStatus.FAILED) MaterialTheme.colorScheme.error
-            else MaterialTheme.colorScheme.primary,
-          trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        )
+        if (hasKnownTotal) {
+          LinearProgressIndicator(
+            progress = { progressFraction },
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(100.dp)),
+            color =
+              if (item.status == DownloadStatus.FAILED) MaterialTheme.colorScheme.error
+              else MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+          )
+        } else {
+          LinearProgressIndicator(
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(100.dp)),
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+          )
+        }
 
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -427,16 +590,31 @@ private fun DownloadItemCard(
             text =
               if (item.status == DownloadStatus.FAILED) {
                 stringResource(R.string.downloads_status_failed)
-              } else {
+              } else if (isCompleted) {
+                stringResource(R.string.percent_format, toPersianNumber(100))
+              } else if (hasKnownTotal) {
                 stringResource(
                   R.string.percent_format,
-                  toPersianNumber(if (isCompleted) 100 else item.progressPercent),
+                  toPersianNumber(item.progressPercent),
                 )
+              } else {
+                ""
               },
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
             color =
               if (item.status == DownloadStatus.FAILED) MaterialTheme.colorScheme.error
               else MaterialTheme.colorScheme.primary,
+          )
+        }
+
+        // Failed cards show why: the stored error message, at most 2 lines.
+        if (item.status == DownloadStatus.FAILED && !item.errorMessage.isNullOrBlank()) {
+          Text(
+            text = item.errorMessage,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
           )
         }
       }

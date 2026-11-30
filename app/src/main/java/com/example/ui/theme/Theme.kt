@@ -39,8 +39,14 @@ fun MehrAnimeTheme(
   language: AppLanguage = AppLanguage.PERSIAN,
   content: @Composable () -> Unit,
 ) {
-  NumberFormatConfig.mode = numberFormatMode
-  NumberFormatConfig.language = language
+  // The NumberFormatConfig global must not be mutated during composition
+  // (it ran on every recomposition). It is set in a SideEffect instead, so
+  // the write happens once per committed composition. LocalNumberFormatMode
+  // above keeps being provided for composables that read the mode directly.
+  SideEffect {
+    NumberFormatConfig.mode = numberFormatMode
+    NumberFormatConfig.language = language
+  }
 
   val colorScheme =
     when (themeMode) {

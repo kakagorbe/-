@@ -42,6 +42,7 @@ object AniListQueries {
       ${'$'}status: MediaStatus,
       ${'$'}format: MediaFormat,
       ${'$'}seasonYear: Int,
+      ${'$'}season: MediaSeason,
       ${'$'}genre: String
     ) {
       Page(page: ${'$'}page, perPage: ${'$'}perPage) {
@@ -58,6 +59,7 @@ object AniListQueries {
           status: ${'$'}status,
           format: ${'$'}format,
           seasonYear: ${'$'}seasonYear,
+          season: ${'$'}season,
           genre: ${'$'}genre
         ) {
           $MEDIA_CARD_FIELDS

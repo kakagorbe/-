@@ -1,4 +1,7 @@
-@file:OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+@file:OptIn(
+  androidx.compose.animation.ExperimentalSharedTransitionApi::class,
+  androidx.compose.material3.ExperimentalMaterial3Api::class,
+)
 
 package com.example.ui.browse
 
@@ -40,7 +43,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,6 +74,7 @@ import com.example.ui.home.components.diagonalGlassShimmer
 import com.example.ui.home.components.formatScorePersian
 import com.example.ui.home.components.liquidMorphPoster
 import com.example.ui.home.components.rememberGyroscopeParallaxOffset
+import com.example.ui.home.components.rememberPosterPlaceholderPainter
 import com.example.ui.home.components.toPersianNumber
 import com.example.ui.search.SearchFilterChip
 import com.example.ui.search.SearchViewMode
@@ -177,7 +183,11 @@ fun BrowseScreen(
       val listState = rememberLazyListState()
       val parallaxOffset = rememberGyroscopeParallaxOffset()
 
-      LaunchedEffect(listState, uiState.items.size, uiState.hasNextPage, uiState.isLoadingMore) {
+      // The scroll watcher is keyed only on listState: keying it on item
+      // size / paging flags restarted it on every page load. Live state is
+      // read from the ViewModel inside the collector instead of a stale
+      // composition capture.
+      LaunchedEffect(listState) {
         snapshotFlow {
           val layoutInfo = listState.layoutInfo
           val totalItems = layoutInfo.totalItemsCount
@@ -186,115 +196,180 @@ fun BrowseScreen(
         }
           .distinctUntilChanged()
           .collect { (lastVisible, totalItems) ->
+            val state = viewModel.uiState.value
             if (
               totalItems > 0 &&
                 lastVisible >= totalItems - 3 &&
-                uiState.hasNextPage &&
-                !uiState.isLoading &&
-                !uiState.isLoadingMore
+                state.hasNextPage &&
+                !state.isLoading &&
+                !state.isLoadingMore
             ) {
               viewModel.loadNextPage()
             }
           }
       }
 
-      LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp).testTag("browse_results_list"),
-        contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+      // Scroll back to the top when the user commits a sort/filter/genre change.
+      LaunchedEffect(
+        uiState.selectedSort,
+        uiState.selectedGenre,
+        uiState.selectedFilter,
       ) {
-        when {
-          uiState.isLoading -> {
-            item(key = "browse_lottie_loading") { MehrLottieLoadingBadge() }
-            item(key = "browse_shimmer") { PosterGridShimmerSkeleton(rows = 3) }
-          }
+        listState.scrollToItem(0)
+      }
 
-          uiState.errorMessage != null -> {
-            item(key = "browse_error") {
-              BrowseErrorCard(
-                message = uiState.errorMessage.orEmpty(),
-                onRetry = viewModel::retry,
-              )
+      PullToRefreshBox(
+        isRefreshing = uiState.isLoading && uiState.items.isNotEmpty(),
+        onRefresh = viewModel::retry,
+        modifier = Modifier.fillMaxSize(),
+      ) {
+        LazyColumn(
+          state = listState,
+          modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp).testTag("browse_results_list"),
+          contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
+          verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+          when {
+            uiState.isLoading && uiState.items.isEmpty() -> {
+              item(key = "browse_lottie_loading") { MehrLottieLoadingBadge() }
+              item(key = "browse_shimmer") { PosterGridShimmerSkeleton(rows = 3) }
             }
-          }
 
-          uiState.items.isEmpty() -> {
-            item(key = "browse_empty") {
-              MehrLottieEmptyState(
-                title = stringResource(R.string.home_empty_title),
-                subtitle = stringResource(R.string.home_empty_message),
-                ctaLabel = stringResource(R.string.search_filter_reset),
-                onCtaClick = {
-                  viewModel.selectFilter(SearchFilterChip.ALL)
-                  viewModel.selectGenre(AnimeGenreOption.defaultGenres.first())
-                },
-              )
-            }
-          }
-
-          else -> {
-            if (uiState.viewMode == SearchViewMode.GRID) {
-              val rows = uiState.items.chunked(3)
-              itemsIndexed(
-                items = rows,
-                key = { _, row -> "browse_grid_${row.first().id}" },
-              ) { _, rowItems ->
-                Row(
-                  modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                  horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                  rowItems.forEach { anime ->
-                    val sharedKey = "browse_grid_poster_${anime.id}"
-                    AnimePosterGridCard(
-                      anime = anime,
-                      showEpisodeBadge = false,
-                      sharedKey = sharedKey,
-                      sharedTransitionScope = sharedTransitionScope,
-                      animatedVisibilityScope = animatedVisibilityScope,
-                      parallaxOffset = parallaxOffset,
-                      onClick = { onOpenAnimeDetails(anime, sharedKey) },
-                      modifier = Modifier.weight(1f),
-                    )
-                  }
-                  repeat(3 - rowItems.size) {
-                    Spacer(modifier = Modifier.weight(1f))
-                  }
-                }
-              }
-            } else {
-              itemsIndexed(
-                items = uiState.items,
-                key = { _, anime -> "browse_list_${anime.id}" },
-              ) { _, anime ->
-                val sharedKey = "browse_list_poster_${anime.id}"
-                BrowseAnimeListCard(
-                  anime = anime,
-                  sharedKey = sharedKey,
-                  sharedTransitionScope = sharedTransitionScope,
-                  animatedVisibilityScope = animatedVisibilityScope,
-                  onClick = { onOpenAnimeDetails(anime, sharedKey) },
+            uiState.errorMessage != null && uiState.items.isEmpty() -> {
+              item(key = "browse_error") {
+                BrowseErrorCard(
+                  message = uiState.errorMessage.orEmpty(),
+                  onRetry = viewModel::retry,
                 )
               }
             }
 
-            if (uiState.isLoadingMore) {
-              item(key = "browse_loading_more") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                  MehrLottieLoadingBadge()
-                  Box(
-                    modifier =
-                      Modifier.fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .height(72.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .diagonalGlassShimmer()
+            uiState.items.isEmpty() -> {
+              item(key = "browse_empty") {
+                MehrLottieEmptyState(
+                  title = stringResource(R.string.home_empty_title),
+                  subtitle = stringResource(R.string.home_empty_message),
+                  ctaLabel = stringResource(R.string.search_filter_reset),
+                  onCtaClick = {
+                    viewModel.selectFilter(SearchFilterChip.ALL)
+                    viewModel.selectGenre(AnimeGenreOption.defaultGenres.first())
+                  },
+                )
+              }
+            }
+
+            else -> {
+              // A failed refresh keeps the previous items: surface the error
+              // as a compact inline row instead of wiping the list.
+              if (uiState.errorMessage != null) {
+                item(key = "browse_inline_error") {
+                  BrowseInlineErrorRow(
+                    message = uiState.errorMessage.orEmpty(),
+                    onRetry = viewModel::retry,
                   )
+                }
+              }
+              if (uiState.viewMode == SearchViewMode.GRID) {
+                val rows = uiState.items.chunked(3)
+                itemsIndexed(
+                  items = rows,
+                  key = { _, row -> "browse_grid_${row.first().id}_${row.sumOf { it.id }}" },
+                ) { _, rowItems ->
+                  Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                  ) {
+                    rowItems.forEach { anime ->
+                      val sharedKey = "browse_grid_poster_${anime.id}"
+                      AnimePosterGridCard(
+                        anime = anime,
+                        showEpisodeBadge = false,
+                        sharedKey = sharedKey,
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedVisibilityScope = animatedVisibilityScope,
+                        parallaxOffset = parallaxOffset,
+                        onClick = { onOpenAnimeDetails(anime, sharedKey) },
+                        modifier = Modifier.weight(1f),
+                      )
+                    }
+                    repeat(3 - rowItems.size) {
+                      Spacer(modifier = Modifier.weight(1f))
+                    }
+                  }
+                }
+              } else {
+                itemsIndexed(
+                  items = uiState.items,
+                  key = { index, anime -> "browse_list_${index}_${anime.id}" },
+                ) { _, anime ->
+                  val sharedKey = "browse_list_poster_${anime.id}"
+                  BrowseAnimeListCard(
+                    anime = anime,
+                    sharedKey = sharedKey,
+                    sharedTransitionScope = sharedTransitionScope,
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    onClick = { onOpenAnimeDetails(anime, sharedKey) },
+                  )
+                }
+              }
+
+              if (uiState.isLoadingMore) {
+                item(key = "browse_loading_more") {
+                  Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MehrLottieLoadingBadge()
+                    Box(
+                      modifier =
+                        Modifier.fillMaxWidth()
+                          .padding(horizontal = 16.dp)
+                          .height(72.dp)
+                          .clip(RoundedCornerShape(16.dp))
+                          .diagonalGlassShimmer()
+                    )
+                  }
                 }
               }
             }
           }
         }
+      }
+    }
+  }
+}
+
+@Composable
+private fun BrowseInlineErrorRow(
+  message: String,
+  onRetry: () -> Unit,
+) {
+  val mehrColors = LocalMehrColors.current
+  Surface(
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    shape = RoundedCornerShape(16.dp),
+    color = mehrColors.glassSurface,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = message,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f).padding(end = 8.dp),
+      )
+      TextButton(
+        onClick = onRetry,
+        modifier = Modifier.minimumInteractiveComponentSize().testTag("browse_inline_retry"),
+      ) {
+        Text(
+          text = stringResource(R.string.action_retry),
+          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+          color = MaterialTheme.colorScheme.error,
+        )
       }
     }
   }
@@ -379,6 +454,7 @@ private fun BrowseAnimeListCard(
 ) {
   val mehrColors = LocalMehrColors.current
   val cardShape = RoundedCornerShape(20.dp)
+  val posterPlaceholder = rememberPosterPlaceholderPainter()
 
   Surface(
     modifier =
@@ -402,6 +478,9 @@ private fun BrowseAnimeListCard(
         model = anime.coverImageUrl,
         contentDescription = anime.displayTitle,
         contentScale = ContentScale.Crop,
+        placeholder = posterPlaceholder,
+        error = posterPlaceholder,
+        fallback = posterPlaceholder,
         modifier =
           Modifier.fillMaxHeight()
             .aspectRatio(2f / 3f, matchHeightConstraintsFirst = true)

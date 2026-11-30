@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -68,6 +69,8 @@ fun DetailsHeroHeader(
   val bgColor = MaterialTheme.colorScheme.background
   val accentColor = parseHexColorOrNull(anime.accentColorHex) ?: MaterialTheme.colorScheme.primary
   val posterShape = RoundedCornerShape(20.dp)
+  // m-P13: shared placeholder/error/fallback paint for banner and poster.
+  val imageFallback = ColorPainter(MaterialTheme.colorScheme.surfaceContainerLow)
 
   Box(modifier = modifier.fillMaxWidth()) {
     // Banner Image with atmospheric fade to background color
@@ -86,6 +89,10 @@ fun DetailsHeroHeader(
         model = anime.bannerImageUrl ?: anime.coverImageUrl,
         contentDescription = safeTitle,
         contentScale = ContentScale.Crop,
+        // m-P13: never show a blank hole while loading or when the URL fails.
+        placeholder = imageFallback,
+        error = imageFallback,
+        fallback = imageFallback,
         modifier = Modifier.fillMaxSize(),
       )
 
@@ -137,6 +144,11 @@ fun DetailsHeroHeader(
         model = anime.coverImageUrl,
         contentDescription = safeTitle,
         contentScale = ContentScale.Crop,
+        // m-P13: placeholder/error/fallback so a missing poster is a tinted
+        // surface, not an empty gap.
+        placeholder = imageFallback,
+        error = imageFallback,
+        fallback = imageFallback,
         modifier =
           Modifier.width(118.dp)
             .aspectRatio(2f / 3f)

@@ -5,13 +5,13 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.remote.common.NetworkResult
 import com.example.domain.model.Anime
-import com.example.domain.model.AnimeFormat
 import com.example.domain.model.AnimeStatus
 import com.example.domain.repository.AnimeRepository
 import com.example.domain.repository.LibraryRepository
 import com.example.ui.navigation.SearchPreset
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,6 +55,7 @@ class SearchViewModel(
   private val retryTriggerFlow = MutableStateFlow(0)
 
   private var rawFetchedItems: List<Anime> = emptyList()
+  private var nextPageJob: Job? = null
 
   init {
     observeDebouncedSearch()
@@ -93,7 +94,9 @@ class SearchViewModel(
         .collect { (criteria, result) ->
           when (result) {
             is NetworkResult.Success -> {
-              rawFetchedItems = result.data.items
+              // Page 1 replaces the list; drop duplicate ids so Lazy lists
+              // can never see the same Anime.id twice.
+              rawFetchedItems = result.data.items.distinctBy { it.id }
               val filtered = applyFilter(rawFetchedItems, criteria.chip)
               _uiState.update {
                 it.copy(
@@ -106,11 +109,12 @@ class SearchViewModel(
               }
             }
             is NetworkResult.Error -> {
+              // Keep the previous results on error: only the message is set.
+              // When this was the initial load there is nothing to keep, so
+              // the error state still shows.
               _uiState.update {
                 it.copy(
                   isLoading = false,
-                  results = emptyList(),
-                  hasNextPage = false,
                   errorMessage = result.failure.persianMessage,
                 )
               }
@@ -121,6 +125,7 @@ class SearchViewModel(
   }
 
   fun onQueryChange(newQuery: String) {
+    nextPageJob?.cancel()
     _uiState.update { it.copy(query = newQuery) }
     searchQueryFlow.value = newQuery
   }
@@ -131,24 +136,28 @@ class SearchViewModel(
 
   fun selectFilter(filter: SearchFilterChip) {
     if (_uiState.value.selectedFilter == filter) return
+    nextPageJob?.cancel()
     _uiState.update { it.copy(selectedFilter = filter) }
     criteriaFlow.update { it.copy(chip = filter) }
   }
 
   fun selectFormat(format: SearchFormatFilter) {
     if (_uiState.value.selectedFormat == format) return
+    nextPageJob?.cancel()
     _uiState.update { it.copy(selectedFormat = format) }
     criteriaFlow.update { it.copy(format = format) }
   }
 
   fun selectStatus(status: SearchStatusFilter) {
     if (_uiState.value.selectedStatus == status) return
+    nextPageJob?.cancel()
     _uiState.update { it.copy(selectedStatus = status) }
     criteriaFlow.update { it.copy(status = status) }
   }
 
   fun selectYear(year: Int?) {
     if (_uiState.value.selectedYear == year) return
+    nextPageJob?.cancel()
     _uiState.update { it.copy(selectedYear = year) }
     criteriaFlow.update { it.copy(year = year) }
   }
@@ -158,6 +167,7 @@ class SearchViewModel(
   }
 
   fun resetAdvancedFilters() {
+    nextPageJob?.cancel()
     _uiState.update {
       it.copy(
         selectedFormat = SearchFormatFilter.ALL,
@@ -185,6 +195,7 @@ class SearchViewModel(
   }
 
   fun retry() {
+    nextPageJob?.cancel()
     retryTriggerFlow.update { it + 1 }
   }
 
@@ -193,41 +204,59 @@ class SearchViewModel(
     if (state.isLoading || state.isLoadingMore || !state.hasNextPage) return
 
     val nextPage = state.currentPage + 1
-    viewModelScope.launch {
-      _uiState.update { it.copy(isLoadingMore = true) }
-      val resolvedQuery = resolvePersianQueryIfMapped(state.query.trim())
-      val criteria =
-        FilterCriteria(
-          chip = state.selectedFilter,
-          format = state.selectedFormat,
-          status = state.selectedStatus,
-          year = state.selectedYear,
-        )
-      val result =
-        fetchPageForState(
-          resolvedQuery = resolvedQuery,
-          criteria = criteria,
-          page = nextPage,
-        )
+    // Capture the query + criteria the fetch starts with; if either changed
+    // while the page was in flight, the result is stale and must be dropped.
+    val capturedQuery = state.query
+    val capturedCriteria =
+      FilterCriteria(
+        chip = state.selectedFilter,
+        format = state.selectedFormat,
+        status = state.selectedStatus,
+        year = state.selectedYear,
+      )
+    nextPageJob?.cancel()
+    nextPageJob =
+      viewModelScope.launch {
+        _uiState.update { it.copy(isLoadingMore = true) }
+        val resolvedQuery = resolvePersianQueryIfMapped(capturedQuery.trim())
+        val result =
+          fetchPageForState(
+            resolvedQuery = resolvedQuery,
+            criteria = capturedCriteria,
+            page = nextPage,
+          )
 
-      when (result) {
-        is NetworkResult.Success -> {
-          rawFetchedItems = (rawFetchedItems + result.data.items).distinctBy { it.id }
-          val filtered = applyFilter(rawFetchedItems, _uiState.value.selectedFilter)
-          _uiState.update {
-            it.copy(
-              isLoadingMore = false,
-              results = filtered,
-              currentPage = result.data.currentPage,
-              hasNextPage = result.data.hasNextPage,
-            )
+        // Drop the result if the query or any criterion changed meanwhile.
+        val current = _uiState.value
+        val stillCurrent =
+          current.query == capturedQuery &&
+            current.selectedFilter == capturedCriteria.chip &&
+            current.selectedFormat == capturedCriteria.format &&
+            current.selectedStatus == capturedCriteria.status &&
+            current.selectedYear == capturedCriteria.year
+        if (!stillCurrent) {
+          _uiState.update { it.copy(isLoadingMore = false) }
+          return@launch
+        }
+
+        when (result) {
+          is NetworkResult.Success -> {
+            rawFetchedItems = (rawFetchedItems + result.data.items).distinctBy { it.id }
+            val filtered = applyFilter(rawFetchedItems, _uiState.value.selectedFilter)
+            _uiState.update {
+              it.copy(
+                isLoadingMore = false,
+                results = filtered,
+                currentPage = result.data.currentPage,
+                hasNextPage = result.data.hasNextPage,
+              )
+            }
+          }
+          is NetworkResult.Error -> {
+            _uiState.update { it.copy(isLoadingMore = false) }
           }
         }
-        is NetworkResult.Error -> {
-          _uiState.update { it.copy(isLoadingMore = false) }
-        }
       }
-    }
   }
 
   private suspend fun resolvePersianQueryIfMapped(query: String): String {
@@ -250,14 +279,6 @@ class SearchViewModel(
         items.filter { it.status == AnimeStatus.RELEASING }
       SearchFilterChip.COMPLETED ->
         items.filter { it.status == AnimeStatus.FINISHED }
-      SearchFilterChip.PERSIAN_DUB ->
-        items.filter {
-          it.format == AnimeFormat.TV ||
-            it.format == AnimeFormat.MOVIE ||
-            it.popularity >= 15_000
-        }
-      SearchFilterChip.PERSIAN_SUB ->
-        items.filter { it.status != AnimeStatus.NOT_YET_RELEASED }
     }
 
   private suspend fun fetchPageForState(
@@ -297,11 +318,19 @@ class SearchViewModel(
             initialPreset == SearchPreset.LATEST -> listOf("UPDATED_AT_DESC")
             else -> listOf("POPULARITY_DESC")
           }
+        // "Current season" is a real season, not a status: pass the season
+        // and year computed from the device date. AIRING stays status-only.
+        // NOTE: the `season` parameter is added by the data worker (contract);
+        // it does not exist on browseAnime in this base commit yet.
+        val (currentSeason, currentYear) =
+          if (criteria.chip == SearchFilterChip.CURRENT_SEASON) currentSeasonAndYear()
+          else null to null
         animeRepository.browseAnime(
           sort = sort,
           status = effectiveStatus,
           format = effectiveFormat,
-          seasonYear = effectiveYear,
+          season = currentSeason,
+          seasonYear = currentYear ?: effectiveYear,
           genre = genreFilter,
           page = page,
         )

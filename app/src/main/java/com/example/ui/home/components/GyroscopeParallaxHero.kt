@@ -75,13 +75,22 @@ fun GyroscopeParallaxHero(
   onToggleWatchlist: (Anime) -> Unit,
   sharedTransitionScope: SharedTransitionScope? = null,
   animatedVisibilityScope: AnimatedVisibilityScope? = null,
+  // Single gyroscope listener lives in HomeScreen; the offset is passed in so
+  // this hero does not register a second sensor listener.
+  parallaxOffset: ParallaxOffset = ParallaxOffset(),
   modifier: Modifier = Modifier,
 ) {
   if (items.isEmpty()) return
 
   val pagerState = rememberPagerState(pageCount = { items.size })
-  val parallaxOffset = rememberGyroscopeParallaxOffset()
   val pulseAlpha = rememberNeonPulseAlpha()
+
+  // If the hero list identity changes (e.g. a refresh returns a shorter list)
+  // and the current page no longer exists, go back to the first page instead
+  // of leaving the pager on an out-of-range page.
+  LaunchedEffect(items) {
+    if (pagerState.currentPage >= items.size) pagerState.scrollToPage(0)
+  }
 
   LaunchedEffect(pagerState.currentPage) {
     onActivePageChanged(pagerState.currentPage)
@@ -167,11 +176,15 @@ private fun HeroGlassCard(
         .clickable(onClick = onCardClick)
         .testTag("hero_card_${anime.id}"),
   ) {
+    val posterPlaceholder = rememberPosterPlaceholderPainter()
     // Layer 1 (Slowest): Atmospheric blurred/tinted backdrop + ambient light behind card
     AsyncImage(
       model = anime.bannerImageUrl ?: anime.coverImageUrl,
       contentDescription = null,
       contentScale = ContentScale.Crop,
+      placeholder = posterPlaceholder,
+      error = posterPlaceholder,
+      fallback = posterPlaceholder,
       modifier =
         Modifier.fillMaxSize()
           .graphicsLayer {
@@ -220,6 +233,9 @@ private fun HeroGlassCard(
           model = anime.coverImageUrl,
           contentDescription = anime.displayTitle,
           contentScale = ContentScale.Crop,
+          placeholder = posterPlaceholder,
+          error = posterPlaceholder,
+          fallback = posterPlaceholder,
           modifier =
             Modifier.fillMaxHeight()
               .aspectRatio(2f / 3f, matchHeightConstraintsFirst = true)
