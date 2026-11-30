@@ -1,0 +1,77 @@
+package com.example.domain.repository
+
+import com.example.data.remote.common.NetworkResult
+import com.example.data.remote.streaming.ResolvedStreamsResult
+import com.example.data.remote.streaming.StreamAudioType
+import com.example.domain.model.Anime
+import com.example.domain.model.PagedAnimeResult
+
+interface AnimeRepository {
+
+  suspend fun getTrendingAnime(
+    page: Int = 1,
+    forceRefresh: Boolean = false,
+  ): NetworkResult<PagedAnimeResult>
+
+  suspend fun getLatestUpdatingAnime(
+    page: Int = 1,
+    forceRefresh: Boolean = false,
+  ): NetworkResult<PagedAnimeResult>
+
+  suspend fun getTopRatedAnime(
+    page: Int = 1,
+    forceRefresh: Boolean = false,
+  ): NetworkResult<PagedAnimeResult>
+
+  suspend fun getAnimeByGenre(
+    genre: String,
+    page: Int = 1,
+    forceRefresh: Boolean = false,
+  ): NetworkResult<PagedAnimeResult>
+
+  suspend fun getWeeklyReleaseAnime(
+    page: Int = 1,
+    forceRefresh: Boolean = false,
+  ): NetworkResult<PagedAnimeResult>
+
+  suspend fun getAiringAnime(
+    page: Int = 1,
+    forceRefresh: Boolean = false,
+  ): NetworkResult<PagedAnimeResult>
+
+  suspend fun getCompletedAnime(
+    page: Int = 1,
+    forceRefresh: Boolean = false,
+  ): NetworkResult<PagedAnimeResult>
+
+  suspend fun browseAnime(
+    sort: List<String> = listOf("POPULARITY_DESC"),
+    status: String? = null,
+    format: String? = null,
+    seasonYear: Int? = null,
+    genre: String? = null,
+    page: Int = 1,
+    forceRefresh: Boolean = false,
+  ): NetworkResult<PagedAnimeResult>
+
+  suspend fun searchAnime(
+    query: String,
+    genre: String? = null,
+    format: String? = null,
+    status: String? = null,
+    seasonYear: Int? = null,
+    sort: List<String>? = null,
+    page: Int = 1,
+  ): NetworkResult<PagedAnimeResult>
+
+  suspend fun getAnimeDetails(
+    animeId: Int,
+    forceRefresh: Boolean = false,
+  ): NetworkResult<Anime>
+
+  suspend fun resolveEpisodeStreams(
+    anime: Anime,
+    episodeNumber: Int,
+    audioType: StreamAudioType,
+  ): NetworkResult<ResolvedStreamsResult>
+}

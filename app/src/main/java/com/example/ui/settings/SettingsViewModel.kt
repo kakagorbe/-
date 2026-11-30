@@ -1,0 +1,189 @@
+package com.example.ui.settings
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import coil.annotation.ExperimentalCoilApi
+import coil.imageLoader
+import com.example.R
+import com.example.domain.model.AppFontStyle
+import com.example.domain.model.AppLanguage
+import com.example.domain.model.AppThemeMode
+import com.example.domain.model.DefaultStreamQuality
+import com.example.domain.model.NumberFormatMode
+import com.example.domain.model.UserSettings
+import com.example.domain.repository.AnimeRepository
+import com.example.domain.repository.DownloadRepository
+import com.example.domain.repository.LibraryRepository
+import com.example.domain.repository.SettingsRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class SettingsViewModel(
+  private val appContext: Context,
+  private val settingsRepository: SettingsRepository,
+  private val libraryRepository: LibraryRepository,
+  private val animeRepository: AnimeRepository,
+  private val downloadRepository: DownloadRepository? = null,
+) : ViewModel() {
+
+  val settings: StateFlow<UserSettings> =
+    settingsRepository.settingsFlow.stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.WhileSubscribed(5_000),
+      initialValue = UserSettings(),
+    )
+
+  private val _imageCacheSizeBytes = MutableStateFlow(0L)
+  val imageCacheSizeBytes: StateFlow<Long> = _imageCacheSizeBytes.asStateFlow()
+
+  private val _downloadedStorageBytes = MutableStateFlow(0L)
+  val downloadedStorageBytes: StateFlow<Long> = _downloadedStorageBytes.asStateFlow()
+
+  private val _isRefreshingIndex = MutableStateFlow(false)
+  val isRefreshingIndex: StateFlow<Boolean> = _isRefreshingIndex.asStateFlow()
+
+  private val _events = MutableSharedFlow<String>()
+  val events: SharedFlow<String> = _events.asSharedFlow()
+
+  init {
+    refreshImageCacheSize()
+    refreshDownloadedStorageSize()
+    downloadRepository?.let { repo ->
+      viewModelScope.launch {
+        repo.observeAllDownloads().collect {
+          _downloadedStorageBytes.value =
+            withContext(Dispatchers.IO) { repo.getTotalDownloadedBytes() }
+        }
+      }
+    }
+  }
+
+  fun setThemeMode(mode: AppThemeMode) {
+    viewModelScope.launch { settingsRepository.updateThemeMode(mode) }
+  }
+
+  fun setFontStyle(style: AppFontStyle) {
+    viewModelScope.launch { settingsRepository.updateFontStyle(style) }
+  }
+
+  fun setLanguage(language: AppLanguage) {
+    viewModelScope.launch { settingsRepository.updateLanguage(language) }
+  }
+
+  fun setNumberFormatMode(mode: NumberFormatMode) {
+    viewModelScope.launch { settingsRepository.updateNumberFormatMode(mode) }
+  }
+
+  fun setDefaultQuality(quality: DefaultStreamQuality) {
+    viewModelScope.launch { settingsRepository.updateDefaultQuality(quality) }
+  }
+
+  fun setAutoPlayNextEpisode(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.updateAutoPlayNextEpisode(enabled) }
+  }
+
+  fun setEnableSubtitlesByDefault(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.updateEnableSubtitlesByDefault(enabled) }
+  }
+
+  fun setDataSaverEnabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.updateDataSaverEnabled(enabled) }
+  }
+
+  @OptIn(ExperimentalCoilApi::class)
+  fun clearImageCache() {
+    viewModelScope.launch {
+      withContext(Dispatchers.IO) {
+        val loader = appContext.imageLoader
+        loader.memoryCache?.clear()
+        loader.diskCache?.clear()
+      }
+      refreshImageCacheSize()
+      _events.emit(appContext.getString(R.string.settings_msg_image_cache_cleared))
+    }
+  }
+
+  fun clearWatchHistory() {
+    viewModelScope.launch {
+      libraryRepository.clearContinueWatching()
+      _events.emit(appContext.getString(R.string.settings_msg_history_cleared))
+    }
+  }
+
+  fun refreshAnimeIndex() {
+    if (_isRefreshingIndex.value) return
+    viewModelScope.launch {
+      _isRefreshingIndex.value = true
+      try {
+        listOf(
+            async { animeRepository.getTrendingAnime(page = 1, forceRefresh = true) },
+            async { animeRepository.getLatestUpdatingAnime(page = 1, forceRefresh = true) },
+            async { animeRepository.getTopRatedAnime(page = 1, forceRefresh = true) },
+          )
+          .awaitAll()
+        _events.emit(appContext.getString(R.string.settings_msg_index_refreshed))
+      } finally {
+        _isRefreshingIndex.value = false
+      }
+    }
+  }
+
+  @OptIn(ExperimentalCoilApi::class)
+  fun refreshImageCacheSize() {
+    viewModelScope.launch(Dispatchers.IO) {
+      val size = appContext.imageLoader.diskCache?.size ?: 0L
+      _imageCacheSizeBytes.value = size
+    }
+  }
+
+  fun refreshDownloadedStorageSize() {
+    val repo = downloadRepository ?: return
+    viewModelScope.launch(Dispatchers.IO) {
+      _downloadedStorageBytes.value = repo.getTotalDownloadedBytes()
+    }
+  }
+
+  fun clearAllDownloads() {
+    val repo = downloadRepository ?: return
+    viewModelScope.launch {
+      withContext(Dispatchers.IO) { repo.clearAllDownloads() }
+      refreshDownloadedStorageSize()
+      _events.emit(appContext.getString(R.string.settings_msg_downloads_cleared))
+    }
+  }
+
+  class Factory(
+    private val appContext: Context,
+    private val settingsRepository: SettingsRepository,
+    private val libraryRepository: LibraryRepository,
+    private val animeRepository: AnimeRepository,
+    private val downloadRepository: DownloadRepository? = null,
+  ) : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+      if (modelClass.isAssignableFrom(SettingsViewModel::class.java)) {
+        return SettingsViewModel(
+          appContext.applicationContext,
+          settingsRepository,
+          libraryRepository,
+          animeRepository,
+          downloadRepository,
+        ) as T
+      }
+      throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
+    }
+  }
+}

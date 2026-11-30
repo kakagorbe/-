@@ -1,0 +1,461 @@
+@file:OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+
+package com.example.ui.navigation
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.data.local.SettingsDataStoreRepository
+import com.example.data.local.db.MehrAnimeDatabase
+import com.example.data.remote.anilist.AniListRemoteDataSource
+import com.example.data.remote.anilist.NetworkModule
+import com.example.data.remote.streaming.StreamingFallbackResolver
+import com.example.data.repository.AnimeRepositoryImpl
+import com.example.data.repository.DownloadRepositoryImpl
+import com.example.data.repository.LibraryRepositoryImpl
+import com.example.domain.model.AppThemeMode
+import com.example.domain.model.UserSettings
+import com.example.ui.browse.BrowseScreen
+import com.example.ui.browse.BrowseViewModel
+import com.example.ui.components.MehrAnimeLogo
+import com.example.ui.components.MehrAnimeLogoSize
+import com.example.ui.components.MehrBottomNavBar
+import com.example.ui.details.DetailsScreen
+import com.example.ui.details.DetailsViewModel
+import com.example.ui.downloads.DownloadsScreen
+import com.example.ui.downloads.DownloadsViewModel
+import com.example.ui.home.HomeScreen
+import com.example.ui.home.HomeViewModel
+import com.example.ui.library.LibraryScreen
+import com.example.ui.library.LibraryViewModel
+import com.example.ui.search.SearchScreen
+import com.example.ui.search.SearchViewModel
+import com.example.ui.settings.SettingsScreen
+import com.example.ui.settings.SettingsViewModel
+import com.example.ui.theme.LocalMehrColors
+import kotlinx.coroutines.delay
+
+@Composable
+fun MainShell(
+  settings: UserSettings,
+  onSelectTheme: (AppThemeMode) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val context = LocalContext.current
+  val appContext = context.applicationContext
+
+  val splashTransitionState = remember { MutableTransitionState(false) }
+  var splashFinished by rememberSaveable { mutableStateOf(false) }
+  var splashGlowExpanded by remember { mutableStateOf(false) }
+  LaunchedEffect(splashFinished) {
+    if (!splashFinished) {
+      splashTransitionState.targetState = true
+      splashGlowExpanded = true
+      delay(1_550L)
+      splashTransitionState.targetState = false
+      delay(450L)
+      splashFinished = true
+    }
+  }
+
+  val database = remember(appContext) { MehrAnimeDatabase.getInstance(appContext) }
+  val settingsRepository = remember(appContext) { SettingsDataStoreRepository(appContext) }
+  val animeRepository =
+    remember(appContext, database) {
+      val okHttp = NetworkModule.provideOkHttpClient(appContext)
+      val moshi = NetworkModule.provideMoshi()
+      val apiService = NetworkModule.provideAniListApiService(okHttp, moshi)
+      val offlineCacheDir = java.io.File(appContext.cacheDir, "anilist_offline_cache")
+      AnimeRepositoryImpl(
+        remoteDataSource =
+          AniListRemoteDataSource(
+            apiService = apiService,
+            offlineCacheDir = offlineCacheDir,
+            moshi = moshi,
+          ),
+        titleMappingDao = database.titleMappingDao(),
+        streamingFallbackResolver =
+          StreamingFallbackResolver(StreamingFallbackResolver.defaultProviders(okHttp)),
+      )
+    }
+  val libraryRepository =
+    remember(database) {
+      LibraryRepositoryImpl(
+        watchlistDao = database.watchlistDao(),
+        continueWatchingDao = database.continueWatchingDao(),
+        titleMappingDao = database.titleMappingDao(),
+      )
+    }
+  val downloadRepository =
+    remember(appContext, database) {
+      DownloadRepositoryImpl(
+        appContext = appContext,
+        downloadDao = database.downloadDao(),
+      )
+    }
+
+  val navController = rememberNavController()
+  val navBackStackEntry by navController.currentBackStackEntryAsState()
+  val currentRoute = navBackStackEntry?.destination?.route
+
+  fun navigateToTab(route: String) {
+    navController.navigate(route) {
+      popUpTo(navController.graph.findStartDestination().id) {
+        saveState = true
+      }
+      launchSingleTop = true
+      restoreState = true
+    }
+  }
+
+  fun openDetails(animeId: Int, sharedKey: String) {
+    navController.navigate(MehrRoutes.detailsRoute(animeId, sharedKey)) {
+      launchSingleTop = true
+    }
+  }
+
+  val showBottomBar =
+    currentRoute?.startsWith(MehrRoutes.SEARCH_BASE) != true &&
+      currentRoute?.startsWith("details/") != true
+
+  val mehrColors = LocalMehrColors.current
+  val primaryAmbient = mehrColors.heroAmbientPrimary
+  val secondaryAmbient = mehrColors.heroAmbientSecondary
+  val effectiveQualityLabel =
+    if (settings.dataSaverEnabled) "480p" else settings.defaultQuality.label
+
+  Box(modifier = modifier.fillMaxSize()) {
+    Scaffold(
+      modifier =
+        Modifier.fillMaxSize().drawBehind {
+          drawRect(
+            brush =
+              Brush.radialGradient(
+                colors = listOf(primaryAmbient, Color.Transparent),
+                center = Offset(size.width * 0.82f, size.height * 0.08f),
+                radius = size.maxDimension * 0.65f,
+              )
+          )
+          drawRect(
+            brush =
+              Brush.radialGradient(
+                colors = listOf(secondaryAmbient, Color.Transparent),
+                center = Offset(size.width * 0.14f, size.height * 0.68f),
+                radius = size.maxDimension * 0.55f,
+              )
+          )
+        },
+      containerColor = Color.Transparent,
+      contentWindowInsets = WindowInsets.statusBars,
+      bottomBar = {
+        if (showBottomBar) {
+          MehrBottomNavBar(
+            currentRoute = currentRoute,
+            onNavigate = { destination ->
+              val targetRoute =
+                if (destination == MehrTopLevelDestination.LIBRARY) {
+                  MehrRoutes.libraryRoute(LibraryTab.WATCHLIST)
+                } else {
+                  destination.route
+                }
+              navigateToTab(targetRoute)
+            },
+          )
+        }
+      },
+    ) { innerPadding ->
+      SharedTransitionLayout(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+        NavHost(
+          navController = navController,
+          startDestination = MehrRoutes.HOME,
+          modifier = Modifier.fillMaxSize(),
+          enterTransition = { fadeIn(animationSpec = tween(260)) },
+          exitTransition = { fadeOut(animationSpec = tween(220)) },
+          popEnterTransition = { EnterTransition.None },
+          popExitTransition = { ExitTransition.None },
+        ) {
+          composable(MehrRoutes.HOME) {
+            val homeViewModel: HomeViewModel =
+              viewModel(factory = HomeViewModel.Factory(animeRepository, libraryRepository))
+            HomeScreen(
+              viewModel = homeViewModel,
+              onNavigateToSearch = { preset, genre, genreLabel ->
+                navController.navigate(MehrRoutes.searchRoute(preset, genre, genreLabel)) {
+                  launchSingleTop = true
+                }
+              },
+              onNavigateToHistory = {
+                navigateToTab(MehrRoutes.libraryRoute(LibraryTab.HISTORY))
+              },
+              onNavigateToSettings = { navigateToTab(MehrRoutes.SETTINGS) },
+              onOpenAnimeDetails = { anime, sharedKey -> openDetails(anime.id, sharedKey) },
+              onPlayAnime = { anime, sharedKey -> openDetails(anime.id, sharedKey) },
+              onResumeWatching = { progress ->
+                openDetails(progress.animeId, "continue_poster_${progress.animeId}")
+              },
+              sharedTransitionScope = this@SharedTransitionLayout,
+              animatedVisibilityScope = this@composable,
+            )
+          }
+          composable(MehrRoutes.ANIME) {
+            val browseViewModel: BrowseViewModel =
+              viewModel(factory = BrowseViewModel.Factory(animeRepository))
+            BrowseScreen(
+              viewModel = browseViewModel,
+              onNavigateToSearch = {
+                navController.navigate(MehrRoutes.searchRoute()) { launchSingleTop = true }
+              },
+              onOpenAnimeDetails = { anime, sharedKey -> openDetails(anime.id, sharedKey) },
+              sharedTransitionScope = this@SharedTransitionLayout,
+              animatedVisibilityScope = this@composable,
+            )
+          }
+          composable(
+            route = MehrRoutes.SEARCH,
+            arguments =
+              listOf(
+                navArgument(MehrRoutes.SEARCH_ARG_PRESET) {
+                  type = NavType.StringType
+                  defaultValue = SearchPreset.TRENDING.name
+                },
+                navArgument(MehrRoutes.SEARCH_ARG_GENRE) {
+                  type = NavType.StringType
+                  defaultValue = ""
+                },
+                navArgument(MehrRoutes.SEARCH_ARG_GENRE_LABEL) {
+                  type = NavType.StringType
+                  defaultValue = ""
+                },
+              ),
+          ) { backStackEntry ->
+            val presetName =
+              backStackEntry.arguments?.getString(MehrRoutes.SEARCH_ARG_PRESET).orEmpty()
+            val preset =
+              runCatching { SearchPreset.valueOf(presetName) }.getOrDefault(SearchPreset.TRENDING)
+            val genre = backStackEntry.arguments?.getString(MehrRoutes.SEARCH_ARG_GENRE).orEmpty()
+            val genreLabel =
+              backStackEntry.arguments?.getString(MehrRoutes.SEARCH_ARG_GENRE_LABEL).orEmpty()
+
+            val searchViewModel: SearchViewModel =
+              viewModel(
+                key = "search_vm_${preset.name}_$genre",
+                factory =
+                  SearchViewModel.Factory(
+                    animeRepository = animeRepository,
+                    libraryRepository = libraryRepository,
+                    initialPreset = preset,
+                    initialGenre = genre,
+                    initialGenreLabel = genreLabel,
+                  ),
+              )
+            SearchScreen(
+              viewModel = searchViewModel,
+              onBackClick = { navController.popBackStack() },
+              onOpenAnimeDetails = { anime, sharedKey -> openDetails(anime.id, sharedKey) },
+              sharedTransitionScope = this@SharedTransitionLayout,
+              animatedVisibilityScope = this@composable,
+            )
+          }
+          composable(
+            route = MehrRoutes.DETAILS,
+            arguments =
+              listOf(
+                navArgument(MehrRoutes.DETAILS_ARG_ANIME_ID) { type = NavType.IntType },
+                navArgument(MehrRoutes.DETAILS_ARG_SHARED_KEY) {
+                  type = NavType.StringType
+                  defaultValue = ""
+                },
+              ),
+          ) { backStackEntry ->
+            val animeId = backStackEntry.arguments?.getInt(MehrRoutes.DETAILS_ARG_ANIME_ID) ?: 0
+            val sharedKey =
+              backStackEntry.arguments?.getString(MehrRoutes.DETAILS_ARG_SHARED_KEY).orEmpty()
+                .ifBlank { "poster_$animeId" }
+            val detailsViewModel: DetailsViewModel =
+              viewModel(
+                key = "details_vm_$animeId",
+                factory =
+                  DetailsViewModel.Factory(
+                    animeId = animeId,
+                    animeRepository = animeRepository,
+                    libraryRepository = libraryRepository,
+                    downloadRepository = downloadRepository,
+                  ),
+              )
+            DetailsScreen(
+              viewModel = detailsViewModel,
+              sharedKey = sharedKey,
+              sharedTransitionScope = this@SharedTransitionLayout,
+              animatedVisibilityScope = this@composable,
+              preferredQualityLabel = effectiveQualityLabel,
+              autoPlayNextEpisode = settings.autoPlayNextEpisode,
+              enableSubtitlesByDefault = settings.enableSubtitlesByDefault,
+              dataSaverEnabled = settings.dataSaverEnabled,
+              onBackClick = { navController.popBackStack() },
+              onOpenRelatedAnime = { relatedAnimeId, relatedSharedKey ->
+                openDetails(relatedAnimeId, relatedSharedKey)
+              },
+            )
+          }
+          composable(MehrRoutes.DOWNLOADS) {
+            val downloadsViewModel: DownloadsViewModel =
+              viewModel(factory = DownloadsViewModel.Factory(downloadRepository))
+            DownloadsScreen(
+              viewModel = downloadsViewModel,
+              onDiscoverAnimeClick = { navigateToTab(MehrRoutes.ANIME) },
+            )
+          }
+          composable(
+            route = MehrRoutes.LIBRARY,
+            arguments =
+              listOf(
+                navArgument(MehrRoutes.LIBRARY_ARG_TAB) {
+                  type = NavType.StringType
+                  defaultValue = LibraryTab.WATCHLIST.name
+                }
+              ),
+          ) { backStackEntry ->
+            val tabName = backStackEntry.arguments?.getString(MehrRoutes.LIBRARY_ARG_TAB).orEmpty()
+            val initialTab =
+              runCatching { LibraryTab.valueOf(tabName) }.getOrDefault(LibraryTab.WATCHLIST)
+            val libraryViewModel: LibraryViewModel =
+              viewModel(factory = LibraryViewModel.Factory(libraryRepository))
+            LibraryScreen(
+              viewModel = libraryViewModel,
+              initialTab = initialTab,
+              onOpenAnimeDetails = { animeId, sharedKey -> openDetails(animeId, sharedKey) },
+              onDiscoverAnimeClick = { navigateToTab(MehrRoutes.ANIME) },
+              sharedTransitionScope = this@SharedTransitionLayout,
+              animatedVisibilityScope = this@composable,
+            )
+          }
+          composable(MehrRoutes.SETTINGS) {
+            val settingsViewModel: SettingsViewModel =
+              viewModel(
+                factory =
+                  SettingsViewModel.Factory(
+                    appContext = appContext,
+                    settingsRepository = settingsRepository,
+                    libraryRepository = libraryRepository,
+                    animeRepository = animeRepository,
+                    downloadRepository = downloadRepository,
+                  )
+              )
+            SettingsScreen(viewModel = settingsViewModel)
+          }
+        }
+      }
+    }
+
+    // Cinematic 2-second Launch Splash Overlay: glows from center then slides up to reveal Home
+    if (!splashFinished) {
+      val logoScale by
+        animateFloatAsState(
+          targetValue = if (splashGlowExpanded) 1f else 0.84f,
+          animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+          label = "splash_logo_scale",
+        )
+      val haloScale by
+        animateFloatAsState(
+          targetValue = if (splashGlowExpanded) 1.3f else 0.55f,
+          animationSpec = tween(durationMillis = 1_100, easing = FastOutSlowInEasing),
+          label = "splash_halo_scale",
+        )
+      val haloAlpha by
+        animateFloatAsState(
+          targetValue = if (splashGlowExpanded) 0.42f else 0f,
+          animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+          label = "splash_halo_alpha",
+        )
+
+      AnimatedVisibility(
+        visibleState = splashTransitionState,
+        enter = fadeIn(animationSpec = tween(durationMillis = 420)),
+        exit =
+          slideOutVertically(
+            animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+            targetOffsetY = { -it },
+          ) + fadeOut(animationSpec = tween(durationMillis = 420)),
+        modifier = Modifier.fillMaxSize().testTag("mehr_splash_overlay"),
+      ) {
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .background(
+                Brush.radialGradient(
+                  colors =
+                    listOf(
+                      primaryAmbient.copy(alpha = 0.34f),
+                      MaterialTheme.colorScheme.background,
+                    )
+                )
+              ),
+          contentAlignment = Alignment.Center,
+        ) {
+          Box(
+            modifier =
+              Modifier.size(280.dp)
+                .scale(haloScale)
+                .alpha(haloAlpha)
+                .background(
+                  Brush.radialGradient(
+                    colors =
+                      listOf(
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                        secondaryAmbient.copy(alpha = 0.25f),
+                        Color.Transparent,
+                      )
+                  )
+                )
+          )
+          Box(modifier = Modifier.scale(logoScale)) {
+            MehrAnimeLogo(size = MehrAnimeLogoSize.LARGE, showWordmark = true)
+          }
+        }
+      }
+    }
+  }
+}

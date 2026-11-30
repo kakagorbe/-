@@ -1,0 +1,248 @@
+@file:OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+
+package com.example.ui.details.components
+
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.domain.model.Anime
+import com.example.ui.home.components.formatScorePersian
+import com.example.ui.home.components.liquidMorphPoster
+import com.example.ui.home.components.neonEdgeGlow
+import com.example.ui.home.components.parseHexColorOrNull
+import com.example.ui.home.components.rememberNeonPulseAlpha
+import com.example.ui.home.components.toPersianNumber
+import com.example.ui.theme.LocalMehrColors
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DetailsHeroHeader(
+  anime: Anime,
+  sharedKey: String,
+  sharedTransitionScope: SharedTransitionScope?,
+  animatedVisibilityScope: AnimatedVisibilityScope?,
+  onBackClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val mehrColors = LocalMehrColors.current
+  val pulseAlpha = rememberNeonPulseAlpha()
+  val bgColor = MaterialTheme.colorScheme.background
+  val accentColor = parseHexColorOrNull(anime.accentColorHex) ?: MaterialTheme.colorScheme.primary
+  val posterShape = RoundedCornerShape(20.dp)
+
+  Box(modifier = modifier.fillMaxWidth()) {
+    // Banner Image with atmospheric fade to background color
+    Box(
+      modifier =
+        Modifier.fillMaxWidth()
+          .height(256.dp)
+          .liquidMorphPoster(
+            sharedKey = "${sharedKey}_banner",
+            sharedTransitionScope = sharedTransitionScope,
+            animatedVisibilityScope = animatedVisibilityScope,
+          )
+    ) {
+      val safeTitle = anime.displayTitle.ifBlank { stringResource(R.string.anime_untitled) }
+      AsyncImage(
+        model = anime.bannerImageUrl ?: anime.coverImageUrl,
+        contentDescription = safeTitle,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize(),
+      )
+
+      // Top subtle scrim for back button readability + bottom smooth fade into background
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .background(
+              Brush.verticalGradient(
+                0.0f to Color.Black.copy(alpha = 0.55f),
+                0.40f to accentColor.copy(alpha = 0.14f),
+                0.78f to bgColor.copy(alpha = 0.78f),
+                1.0f to bgColor,
+              )
+            )
+      )
+
+      // Top overlay glassmorphic back button
+      Surface(
+        modifier = Modifier.align(Alignment.TopStart).padding(horizontal = 16.dp, vertical = 12.dp),
+        shape = CircleShape,
+        color = mehrColors.glassSurface.copy(alpha = 0.85f),
+        border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.5f)),
+      ) {
+        IconButton(
+          onClick = onBackClick,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("details_back_button"),
+        ) {
+          Icon(
+            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+            contentDescription = stringResource(R.string.cd_back),
+            tint = MaterialTheme.colorScheme.onSurface,
+          )
+        }
+      }
+    }
+
+    // Overlapping Poster (Right in RTL) + Metadata (Left in RTL)
+    Row(
+      modifier =
+        Modifier.fillMaxWidth()
+          .padding(top = 168.dp, start = 16.dp, end = 16.dp),
+      horizontalArrangement = Arrangement.spacedBy(16.dp),
+      verticalAlignment = Alignment.Bottom,
+    ) {
+      val safeTitle = anime.displayTitle.ifBlank { stringResource(R.string.anime_untitled) }
+      // Overlapping 2:3 Poster receiving Liquid Morph transition
+      AsyncImage(
+        model = anime.coverImageUrl,
+        contentDescription = safeTitle,
+        contentScale = ContentScale.Crop,
+        modifier =
+          Modifier.width(118.dp)
+            .aspectRatio(2f / 3f)
+            .liquidMorphPoster(
+              sharedKey = sharedKey,
+              sharedTransitionScope = sharedTransitionScope,
+              animatedVisibilityScope = animatedVisibilityScope,
+            )
+            .clip(posterShape)
+            .neonEdgeGlow(
+              shape = posterShape,
+              enabled = true,
+              accentColor = MaterialTheme.colorScheme.primary,
+              secondaryAccent = accentColor,
+              pulseAlpha = pulseAlpha,
+              borderWidth = 1.dp,
+            ),
+      )
+
+      Column(
+        modifier = Modifier.weight(1f).padding(bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Text(
+          text = safeTitle,
+          style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+          color = MaterialTheme.colorScheme.onBackground,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+
+        anime.romajiTitle.takeIf { it.isNotBlank() && it != anime.displayTitle }?.let { romaji ->
+          Text(
+            text = romaji,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          anime.averageScore?.let { score ->
+            MetaPill(
+              text = formatScorePersian(score),
+              leadingStar = true,
+              containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
+              contentColor = MaterialTheme.colorScheme.primary,
+            )
+          }
+          anime.seasonYear?.let { year ->
+            MetaPill(
+              text = toPersianNumber(year),
+              containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+              contentColor = MaterialTheme.colorScheme.onSurface,
+            )
+          }
+          MetaPill(
+            text = stringResource(anime.format.labelRes),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+          )
+          MetaPill(
+            text = stringResource(anime.status.labelRes),
+            containerColor = mehrColors.glassSurface,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun MetaPill(
+  text: String,
+  containerColor: Color,
+  contentColor: Color,
+  leadingStar: Boolean = false,
+) {
+  Surface(
+    shape = RoundedCornerShape(100.dp),
+    color = containerColor,
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+      if (leadingStar) {
+        Icon(
+          imageVector = Icons.Rounded.Star,
+          contentDescription = null,
+          tint = contentColor,
+          modifier = Modifier.size(12.dp),
+        )
+      }
+      Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+        color = contentColor,
+        maxLines = 1,
+      )
+    }
+  }
+}

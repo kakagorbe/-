@@ -1,0 +1,478 @@
+@file:OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+
+package com.example.ui.home.components
+
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.R
+import com.example.domain.model.Anime
+import com.example.ui.theme.LocalMehrColors
+
+@Composable
+fun GyroscopeParallaxHero(
+  items: List<Anime>,
+  watchlistIds: Set<Int>,
+  onActivePageChanged: (Int) -> Unit,
+  onAnimeClick: (Anime, String) -> Unit,
+  onPlayClick: (Anime, String) -> Unit,
+  onToggleWatchlist: (Anime) -> Unit,
+  sharedTransitionScope: SharedTransitionScope? = null,
+  animatedVisibilityScope: AnimatedVisibilityScope? = null,
+  modifier: Modifier = Modifier,
+) {
+  if (items.isEmpty()) return
+
+  val pagerState = rememberPagerState(pageCount = { items.size })
+  val parallaxOffset = rememberGyroscopeParallaxOffset()
+  val pulseAlpha = rememberNeonPulseAlpha()
+
+  LaunchedEffect(pagerState.currentPage) {
+    onActivePageChanged(pagerState.currentPage)
+  }
+
+  Column(
+    modifier = modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    HorizontalPager(
+      state = pagerState,
+      contentPadding = PaddingValues(horizontal = 16.dp),
+      pageSpacing = 14.dp,
+      modifier = Modifier.fillMaxWidth().testTag("hero_carousel_pager"),
+    ) { page ->
+      val anime = items[page]
+      val sharedKey = "hero_poster_${anime.id}"
+      val isFocused = page == pagerState.currentPage
+      HeroGlassCard(
+        anime = anime,
+        sharedKey = sharedKey,
+        sharedTransitionScope = sharedTransitionScope,
+        animatedVisibilityScope = animatedVisibilityScope,
+        isInWatchlist = anime.id in watchlistIds,
+        parallaxOffset = if (isFocused) parallaxOffset else ParallaxOffset(),
+        pulseAlpha = if (isFocused) pulseAlpha else 0.35f,
+        onCardClick = { onAnimeClick(anime, sharedKey) },
+        onPlayClick = { onPlayClick(anime, sharedKey) },
+        onToggleWatchlist = { onToggleWatchlist(anime) },
+      )
+    }
+
+    HeroPagerIndicators(
+      pageCount = items.size,
+      currentPage = pagerState.currentPage,
+    )
+  }
+}
+
+@Composable
+private fun HeroGlassCard(
+  anime: Anime,
+  sharedKey: String,
+  sharedTransitionScope: SharedTransitionScope?,
+  animatedVisibilityScope: AnimatedVisibilityScope?,
+  isInWatchlist: Boolean,
+  parallaxOffset: ParallaxOffset,
+  pulseAlpha: Float,
+  onCardClick: () -> Unit,
+  onPlayClick: () -> Unit,
+  onToggleWatchlist: () -> Unit,
+) {
+  val mehrColors = LocalMehrColors.current
+  val cardShape = RoundedCornerShape(24.dp)
+  val density = LocalDensity.current
+
+  val bgShiftX = with(density) { (parallaxOffset.x * 8.dp.toPx()) }
+  val bgShiftY = with(density) { (parallaxOffset.y * 6.dp.toPx()) }
+  val posterShiftX = with(density) { (parallaxOffset.x * 16.dp.toPx()) }
+  val posterShiftY = with(density) { (parallaxOffset.y * 12.dp.toPx()) }
+  val textShiftX = with(density) { (parallaxOffset.x * 22.dp.toPx()) }
+  val textShiftY = with(density) { (parallaxOffset.y * 14.dp.toPx()) }
+
+  val posterDominantColor =
+    remember(anime.accentColorHex) { parseHexColorOrNull(anime.accentColorHex) }
+  val ambientAccent = posterDominantColor ?: MaterialTheme.colorScheme.primary
+
+  Box(
+    modifier =
+      Modifier.fillMaxWidth()
+        .height(238.dp)
+        .clip(cardShape)
+        .background(mehrColors.glassSurface)
+        .neonEdgeGlow(
+          shape = cardShape,
+          enabled = true,
+          accentColor = MaterialTheme.colorScheme.primary,
+          secondaryAccent = ambientAccent,
+          pulseAlpha = pulseAlpha,
+          borderWidth = 1.dp,
+        )
+        .clickable(onClick = onCardClick)
+        .testTag("hero_card_${anime.id}"),
+  ) {
+    // Layer 1 (Slowest): Atmospheric blurred/tinted backdrop + ambient light behind card
+    AsyncImage(
+      model = anime.bannerImageUrl ?: anime.coverImageUrl,
+      contentDescription = null,
+      contentScale = ContentScale.Crop,
+      modifier =
+        Modifier.fillMaxSize()
+          .graphicsLayer {
+            scaleX = 1.12f
+            scaleY = 1.12f
+            translationX = bgShiftX
+            translationY = bgShiftY
+          }
+          .alpha(0.24f),
+    )
+
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .background(
+            Brush.horizontalGradient(
+              colors =
+                listOf(
+                  MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                  mehrColors.glassSurface.copy(alpha = 0.82f),
+                  ambientAccent.copy(alpha = 0.16f),
+                )
+            )
+          )
+    )
+
+    // Content Split: 40% Poster on Right (Start in RTL), 60% Info on Left (End in RTL)
+    Row(
+      modifier = Modifier.fillMaxSize().padding(14.dp),
+      horizontalArrangement = Arrangement.spacedBy(14.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      // Layer 2 (Medium speed): 40% Right-side Poster with 2:3 ratio & Liquid Morph sharedElement
+      Box(
+        modifier =
+          Modifier.weight(0.40f)
+            .fillMaxHeight()
+            .graphicsLayer {
+              translationX = posterShiftX
+              translationY = posterShiftY
+            },
+        contentAlignment = Alignment.Center,
+      ) {
+        val posterShape = RoundedCornerShape(18.dp)
+        AsyncImage(
+          model = anime.coverImageUrl,
+          contentDescription = anime.displayTitle,
+          contentScale = ContentScale.Crop,
+          modifier =
+            Modifier.fillMaxHeight()
+              .aspectRatio(2f / 3f, matchHeightConstraintsFirst = true)
+              .liquidMorphPoster(
+                sharedKey = sharedKey,
+                sharedTransitionScope = sharedTransitionScope,
+                animatedVisibilityScope = animatedVisibilityScope,
+              )
+              .clip(posterShape)
+              .neonEdgeGlow(
+                shape = posterShape,
+                enabled = true,
+                accentColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                secondaryAccent = ambientAccent.copy(alpha = 0.5f),
+                pulseAlpha = pulseAlpha,
+                borderWidth = 1.dp,
+              ),
+        )
+      }
+
+      // Layer 3 (Foreground speed): 60% Left-side Info, Badges, Score, and Pill Play CTA
+      Column(
+        modifier =
+          Modifier.weight(0.60f)
+            .fillMaxHeight()
+            .graphicsLayer {
+              translationX = textShiftX
+              translationY = textShiftY
+            },
+        verticalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Surface(
+              shape = RoundedCornerShape(100.dp),
+              color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+            ) {
+              Text(
+                text = stringResource(R.string.hero_trending_badge),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+              )
+            }
+
+            anime.averageScore?.let { score ->
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Star,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(14.dp),
+                )
+                Text(
+                  text = formatScorePersian(score),
+                  style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+              }
+            }
+          }
+
+          Text(
+            text = anime.displayTitle,
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            AudioGlassBadge(
+              icon = Icons.Rounded.RecordVoiceOver,
+              label = stringResource(R.string.badge_persian_dub),
+              containerColor = mehrColors.dubBadgeContainer,
+              contentColor = mehrColors.dubBadgeContent,
+            )
+            AudioGlassBadge(
+              icon = Icons.Rounded.ClosedCaption,
+              label = stringResource(R.string.badge_persian_sub),
+              containerColor = mehrColors.subBadgeContainer,
+              contentColor = mehrColors.subBadgeContent,
+            )
+          }
+
+          Text(
+            text = buildHeroMetaLine(anime),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Button(
+            onClick = onPlayClick,
+            modifier =
+              Modifier.weight(1f)
+                .minimumInteractiveComponentSize()
+                .testTag("hero_play_${anime.id}"),
+            shape = RoundedCornerShape(100.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            colors =
+              ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+              ),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.PlayArrow,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+              text = stringResource(R.string.hero_play_cta),
+              style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+              maxLines = 1,
+            )
+          }
+
+          Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+          ) {
+            IconButton(
+              onClick = onToggleWatchlist,
+              modifier = Modifier.minimumInteractiveComponentSize().testTag("hero_bookmark_${anime.id}"),
+            ) {
+              Icon(
+                imageVector =
+                  if (isInWatchlist) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                contentDescription = stringResource(R.string.cd_bookmark),
+                tint =
+                  if (isInWatchlist) MaterialTheme.colorScheme.primary
+                  else MaterialTheme.colorScheme.onSurface,
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun AudioGlassBadge(
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  label: String,
+  containerColor: Color,
+  contentColor: Color,
+) {
+  Surface(
+    shape = RoundedCornerShape(8.dp),
+    color = containerColor.copy(alpha = 0.88f),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = contentColor,
+        modifier = Modifier.size(12.dp),
+      )
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = contentColor,
+        maxLines = 1,
+      )
+    }
+  }
+}
+
+@Composable
+private fun HeroPagerIndicators(
+  pageCount: Int,
+  currentPage: Int,
+) {
+  Row(
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    repeat(pageCount) { index ->
+      val selected = index == currentPage
+      val width by
+        animateDpAsState(
+          targetValue = if (selected) 24.dp else 7.dp,
+          animationSpec = spring(),
+          label = "pager_dot_width",
+        )
+      val color by
+        animateColorAsState(
+          targetValue =
+            if (selected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+          label = "pager_dot_color",
+        )
+      Box(
+        modifier =
+          Modifier.height(7.dp)
+            .width(width)
+            .clip(CircleShape)
+            .background(color)
+      )
+    }
+  }
+}
+
+@Composable
+private fun buildHeroMetaLine(anime: Anime): String {
+  val formatLabel = stringResource(anime.format.labelRes)
+  val epUnit = stringResource(R.string.episode_prefix)
+  return buildList {
+    add(formatLabel)
+    anime.seasonYear?.let { add(toPersianNumber(it)) }
+    anime.episodesCount?.let { add("${toPersianNumber(it)} $epUnit") }
+    if (anime.genres.isNotEmpty()) {
+      add(anime.genres.take(2).joinToString("، "))
+    }
+  }.joinToString(" • ")
+}
+
+internal fun formatScorePersian(scorePercent: Int): String {
+  val tenths = (scorePercent / 10.0)
+  val formatted = String.format(java.util.Locale.US, "%.1f", tenths).replace('.', '٫')
+  return toPersianDigitsString(formatted)
+}
+
+internal fun toPersianNumber(value: Int): String = toPersianDigitsString(value.toString())
+
+internal fun toPersianDigitsString(input: String): String {
+  if (!com.example.ui.theme.NumberFormatConfig.shouldUsePersianDigits()) return input
+  val persianDigits = charArrayOf('۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹')
+  return input.map { ch ->
+    if (ch in '0'..'9') persianDigits[ch - '0'] else ch
+  }.joinToString("")
+}

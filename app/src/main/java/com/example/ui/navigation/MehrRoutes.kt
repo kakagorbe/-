@@ -1,0 +1,110 @@
+package com.example.ui.navigation
+
+import androidx.annotation.StringRes
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Bookmarks
+import androidx.compose.material.icons.outlined.DownloadForOffline
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.example.R
+
+import android.net.Uri
+
+enum class SearchPreset {
+  TRENDING,
+  LATEST,
+  TOP_RATED,
+  WEEKLY_RELEASE,
+  AIRING,
+  COMPLETED,
+  GENRE,
+}
+
+enum class LibraryTab {
+  WATCHLIST,
+  HISTORY,
+}
+
+object MehrRoutes {
+  const val HOME = "home"
+  const val ANIME = "anime"
+  const val DOWNLOADS = "downloads"
+  const val LIBRARY_ARG_TAB = "tab"
+  const val LIBRARY = "library?$LIBRARY_ARG_TAB={$LIBRARY_ARG_TAB}"
+  const val LIBRARY_BASE = "library"
+  const val SETTINGS = "settings"
+  const val SEARCH_ARG_PRESET = "preset"
+  const val SEARCH_ARG_GENRE = "genre"
+  const val SEARCH_ARG_GENRE_LABEL = "genreLabel"
+  const val SEARCH =
+    "search?$SEARCH_ARG_PRESET={$SEARCH_ARG_PRESET}&$SEARCH_ARG_GENRE={$SEARCH_ARG_GENRE}&$SEARCH_ARG_GENRE_LABEL={$SEARCH_ARG_GENRE_LABEL}"
+  const val SEARCH_BASE = "search"
+  const val DETAILS_ARG_ANIME_ID = "animeId"
+  const val DETAILS_ARG_SHARED_KEY = "sharedKey"
+  const val DETAILS =
+    "details/{$DETAILS_ARG_ANIME_ID}?$DETAILS_ARG_SHARED_KEY={$DETAILS_ARG_SHARED_KEY}"
+
+  fun detailsRoute(animeId: Int, sharedKey: String = "poster_$animeId"): String =
+    "details/$animeId?$DETAILS_ARG_SHARED_KEY=${Uri.encode(sharedKey)}"
+
+  fun searchRoute(
+    preset: SearchPreset = SearchPreset.TRENDING,
+    genre: String = "",
+    genreLabel: String = "",
+  ): String =
+    "search?$SEARCH_ARG_PRESET=${preset.name}&$SEARCH_ARG_GENRE=${Uri.encode(genre)}&$SEARCH_ARG_GENRE_LABEL=${Uri.encode(genreLabel)}"
+
+  fun libraryRoute(tab: LibraryTab = LibraryTab.WATCHLIST): String =
+    "library?$LIBRARY_ARG_TAB=${tab.name}"
+}
+
+enum class MehrTopLevelDestination(
+  val route: String,
+  @StringRes val labelRes: Int,
+  val selectedIcon: ImageVector,
+  val unselectedIcon: ImageVector,
+) {
+  HOME(
+    route = MehrRoutes.HOME,
+    labelRes = R.string.nav_home,
+    selectedIcon = Icons.Rounded.Home,
+    unselectedIcon = Icons.Outlined.Home,
+  ),
+  ANIME(
+    route = MehrRoutes.ANIME,
+    labelRes = R.string.nav_anime,
+    selectedIcon = Icons.Rounded.Explore,
+    unselectedIcon = Icons.Outlined.Explore,
+  ),
+  DOWNLOADS(
+    route = MehrRoutes.DOWNLOADS,
+    labelRes = R.string.nav_downloads,
+    selectedIcon = Icons.Rounded.DownloadForOffline,
+    unselectedIcon = Icons.Outlined.DownloadForOffline,
+  ),
+  LIBRARY(
+    route = MehrRoutes.LIBRARY,
+    labelRes = R.string.nav_library,
+    selectedIcon = Icons.Rounded.Bookmarks,
+    unselectedIcon = Icons.Outlined.Bookmarks,
+  ),
+  SETTINGS(
+    route = MehrRoutes.SETTINGS,
+    labelRes = R.string.nav_settings,
+    selectedIcon = Icons.Rounded.Settings,
+    unselectedIcon = Icons.Outlined.Settings,
+  );
+
+  companion object {
+    // Explicit RTL visual order (rightmost -> leftmost): خانه، انیمه‌ها، دانلودها، کتابخانه، تنظیمات
+    val rtlOrderedTabs: List<MehrTopLevelDestination> =
+      listOf(HOME, ANIME, DOWNLOADS, LIBRARY, SETTINGS)
+  }
+}

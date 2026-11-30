@@ -1,0 +1,696 @@
+package com.example.ui.settings
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Cached
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.DataSaverOn
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
+import com.example.R
+import com.example.domain.model.AppFontStyle
+import com.example.domain.model.AppLanguage
+import com.example.domain.model.AppThemeMode
+import com.example.domain.model.DefaultStreamQuality
+import com.example.domain.model.NumberFormatMode
+import com.example.ui.components.MehrAnimeLogo
+import com.example.ui.components.MehrAnimeLogoSize
+import com.example.ui.components.MehrToastHost
+import com.example.ui.components.rememberMehrToastState
+import com.example.ui.home.components.HomeSectionHeader
+import com.example.ui.home.components.toPersianDigitsString
+import com.example.ui.theme.LocalMehrColors
+
+private enum class SettingsLegalDialog {
+  ABOUT_US,
+  TERMS,
+}
+
+@Composable
+fun SettingsScreen(
+  viewModel: SettingsViewModel,
+  modifier: Modifier = Modifier,
+) {
+  val settings by viewModel.settings.collectAsStateWithLifecycle()
+  val imageCacheSizeBytes by viewModel.imageCacheSizeBytes.collectAsStateWithLifecycle()
+  val downloadedStorageBytes by viewModel.downloadedStorageBytes.collectAsStateWithLifecycle()
+  val isRefreshingIndex by viewModel.isRefreshingIndex.collectAsStateWithLifecycle()
+  val toastState = rememberMehrToastState()
+  var activeLegalDialog by remember { mutableStateOf<SettingsLegalDialog?>(null) }
+  var showClearDownloadsDialog by remember { mutableStateOf(false) }
+  val unitMb = stringResource(R.string.unit_mb)
+  val unitKb = stringResource(R.string.unit_kb)
+
+  LaunchedEffect(Unit) {
+    viewModel.events.collect { message ->
+      toastState.show(message)
+    }
+  }
+
+  Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    LazyColumn(
+      modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp).testTag("settings_list"),
+      contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
+      verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+      item(key = "settings_page_header") {
+        Text(
+          text = stringResource(R.string.settings_title),
+          style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+          color = MaterialTheme.colorScheme.onBackground,
+          modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+      }
+
+      // 1. Language & Display
+      item(key = "section_language_display") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          HomeSectionHeader(
+            title = stringResource(R.string.settings_section_language_display),
+            showSeeAll = false,
+          )
+          SettingsGroupCard {
+            SettingsSegmentedRow(
+              title = stringResource(R.string.settings_label_theme),
+              options =
+                listOf(
+                  AppThemeMode.EMERALD to stringResource(R.string.settings_theme_emerald),
+                  AppThemeMode.CRIMSON to stringResource(R.string.settings_theme_crimson),
+                  AppThemeMode.BLEND to stringResource(R.string.settings_theme_blend),
+                ),
+              selected = settings.themeMode,
+              onSelect = viewModel::setThemeMode,
+              testTagPrefix = "settings_theme",
+            )
+
+            SettingsGroupDivider()
+
+            SettingsSegmentedRow(
+              title = stringResource(R.string.settings_label_font),
+              options =
+                listOf(
+                  AppFontStyle.VAZIRMATN to stringResource(R.string.font_vazirmatn_title),
+                  AppFontStyle.SHABNAM to stringResource(R.string.font_shabnam_title),
+                  AppFontStyle.YEKAN to stringResource(R.string.font_yekan_title),
+                ),
+              selected = settings.fontStyle,
+              onSelect = viewModel::setFontStyle,
+              testTagPrefix = "settings_font",
+            )
+
+            SettingsGroupDivider()
+
+            SettingsSegmentedRow(
+              title = stringResource(R.string.settings_label_language),
+              options =
+                listOf(
+                  AppLanguage.PERSIAN to stringResource(R.string.settings_lang_persian),
+                  AppLanguage.ENGLISH to stringResource(R.string.settings_lang_english),
+                ),
+              selected = settings.language,
+              onSelect = viewModel::setLanguage,
+              testTagPrefix = "settings_lang",
+            )
+
+            SettingsGroupDivider()
+
+            SettingsSegmentedRow(
+              title = stringResource(R.string.settings_label_numbers),
+              options =
+                listOf(
+                  NumberFormatMode.AUTO to stringResource(R.string.settings_num_auto),
+                  NumberFormatMode.PERSIAN to stringResource(R.string.settings_num_persian),
+                  NumberFormatMode.LATIN to stringResource(R.string.settings_num_latin),
+                ),
+              selected = settings.numberFormatMode,
+              onSelect = viewModel::setNumberFormatMode,
+              testTagPrefix = "settings_numbers",
+            )
+          }
+        }
+      }
+
+      // 2. Playback & Quality
+      item(key = "section_playback_quality") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          HomeSectionHeader(
+            title = stringResource(R.string.settings_section_playback_quality),
+            showSeeAll = false,
+          )
+          SettingsGroupCard {
+            SettingsSegmentedRow(
+              title = stringResource(R.string.settings_label_default_quality),
+              options =
+                listOf(
+                  DefaultStreamQuality.Q480P to stringResource(R.string.settings_quality_480),
+                  DefaultStreamQuality.Q720P to stringResource(R.string.settings_quality_720),
+                  DefaultStreamQuality.Q1080P to stringResource(R.string.settings_quality_1080),
+                ),
+              selected = settings.defaultQuality,
+              onSelect = viewModel::setDefaultQuality,
+              testTagPrefix = "settings_quality",
+            )
+
+            SettingsGroupDivider()
+
+            SettingsToggleRow(
+              icon = Icons.Rounded.FastForward,
+              title = stringResource(R.string.settings_autoplay_next),
+              subtitle = stringResource(R.string.settings_autoplay_next_desc),
+              checked = settings.autoPlayNextEpisode,
+              onCheckedChange = viewModel::setAutoPlayNextEpisode,
+              testTag = "settings_toggle_autoplay",
+            )
+
+            SettingsGroupDivider()
+
+            SettingsToggleRow(
+              icon = Icons.Rounded.ClosedCaption,
+              title = stringResource(R.string.settings_enable_subtitles),
+              subtitle = stringResource(R.string.settings_enable_subtitles_desc),
+              checked = settings.enableSubtitlesByDefault,
+              onCheckedChange = viewModel::setEnableSubtitlesByDefault,
+              testTag = "settings_toggle_subtitles",
+            )
+
+            SettingsGroupDivider()
+
+            SettingsToggleRow(
+              icon = Icons.Rounded.DataSaverOn,
+              title = stringResource(R.string.settings_data_saver),
+              subtitle = stringResource(R.string.settings_data_saver_desc),
+              checked = settings.dataSaverEnabled,
+              onCheckedChange = viewModel::setDataSaverEnabled,
+              testTag = "settings_toggle_data_saver",
+            )
+          }
+        }
+      }
+
+      // 3. Cache & Index
+      item(key = "section_cache_index") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          HomeSectionHeader(
+            title = stringResource(R.string.settings_section_cache_index),
+            showSeeAll = false,
+          )
+          SettingsGroupCard {
+            SettingsActionRow(
+              icon = Icons.Outlined.CleaningServices,
+              title = stringResource(R.string.settings_clear_image_cache),
+              subtitle =
+                stringResource(
+                  R.string.settings_clear_image_cache_desc,
+                  formatBytesPersian(imageCacheSizeBytes, unitMb, unitKb),
+                ),
+              onClick = viewModel::clearImageCache,
+              testTag = "settings_action_clear_cache",
+            )
+
+            SettingsGroupDivider()
+
+            SettingsActionRow(
+              icon = Icons.Outlined.DeleteSweep,
+              title = stringResource(R.string.settings_clear_history),
+              subtitle = stringResource(R.string.settings_clear_history_desc),
+              onClick = viewModel::clearWatchHistory,
+              testTag = "settings_action_clear_history",
+            )
+
+            SettingsGroupDivider()
+
+            SettingsActionRow(
+              icon = Icons.Outlined.DeleteForever,
+              title = stringResource(R.string.settings_clear_all_downloads),
+              subtitle =
+                stringResource(
+                  R.string.settings_clear_all_downloads_desc,
+                  formatBytesPersian(downloadedStorageBytes, unitMb, unitKb),
+                ),
+              onClick = { showClearDownloadsDialog = true },
+              testTag = "settings_action_clear_downloads",
+            )
+
+            SettingsGroupDivider()
+
+            SettingsActionRow(
+              icon = Icons.Outlined.Cached,
+              title = stringResource(R.string.settings_refresh_index),
+              subtitle = stringResource(R.string.settings_refresh_index_desc),
+              isLoading = isRefreshingIndex,
+              onClick = viewModel::refreshAnimeIndex,
+              testTag = "settings_action_refresh_index",
+            )
+          }
+        }
+      }
+
+      // 4. About (with MehrAnimeLogo MEDIUM)
+      item(key = "section_about") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          HomeSectionHeader(
+            title = stringResource(R.string.settings_section_about),
+            showSeeAll = false,
+          )
+          SettingsGroupCard {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+              verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              MehrAnimeLogo(size = MehrAnimeLogoSize.MEDIUM)
+
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Surface(
+                  shape = RoundedCornerShape(100.dp),
+                  color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                  border =
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.AutoAwesome,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                      text =
+                        stringResource(
+                          R.string.settings_about_version,
+                          toPersianDigitsString(BuildConfig.VERSION_NAME),
+                        ),
+                      style =
+                        MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                      color = MaterialTheme.colorScheme.primary,
+                    )
+                  }
+                }
+              }
+
+              Text(
+                text = stringResource(R.string.settings_about_desc),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+
+              SettingsGroupDivider()
+
+              SettingsActionRow(
+                icon = Icons.Outlined.Info,
+                title = stringResource(R.string.settings_about_us_title),
+                subtitle = stringResource(R.string.settings_about_us_subtitle),
+                onClick = { activeLegalDialog = SettingsLegalDialog.ABOUT_US },
+                testTag = "settings_action_about_us",
+              )
+
+              SettingsGroupDivider()
+
+              SettingsActionRow(
+                icon = Icons.Outlined.Description,
+                title = stringResource(R.string.settings_terms_title),
+                subtitle = stringResource(R.string.settings_terms_subtitle),
+                onClick = { activeLegalDialog = SettingsLegalDialog.TERMS },
+                testTag = "settings_action_terms",
+              )
+            }
+          }
+        }
+      }
+    }
+
+    activeLegalDialog?.let { dialogType ->
+      AlertDialog(
+        onDismissRequest = { activeLegalDialog = null },
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        title = {
+          Text(
+            text =
+              when (dialogType) {
+                SettingsLegalDialog.ABOUT_US -> stringResource(R.string.settings_about_us_title)
+                SettingsLegalDialog.TERMS -> stringResource(R.string.settings_terms_title)
+              },
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+          )
+        },
+        text = {
+          Text(
+            text =
+              when (dialogType) {
+                SettingsLegalDialog.ABOUT_US -> stringResource(R.string.settings_about_us_body)
+                SettingsLegalDialog.TERMS -> stringResource(R.string.settings_terms_body)
+              },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        },
+        confirmButton = {
+          Button(
+            onClick = { activeLegalDialog = null },
+            shape = RoundedCornerShape(100.dp),
+            modifier = Modifier.minimumInteractiveComponentSize().testTag("settings_dialog_close"),
+          ) {
+            Text(text = stringResource(R.string.action_close))
+          }
+        },
+      )
+    }
+
+    if (showClearDownloadsDialog) {
+      AlertDialog(
+        onDismissRequest = { showClearDownloadsDialog = false },
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        title = {
+          Text(
+            text = stringResource(R.string.settings_clear_all_downloads_confirm_title),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+          )
+        },
+        text = {
+          Text(
+            text =
+              stringResource(
+                R.string.settings_clear_all_downloads_confirm_msg,
+                formatBytesPersian(downloadedStorageBytes, unitMb, unitKb),
+              ),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        },
+        confirmButton = {
+          Button(
+            onClick = {
+              showClearDownloadsDialog = false
+              viewModel.clearAllDownloads()
+            },
+            shape = RoundedCornerShape(100.dp),
+            colors =
+              ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.error,
+                contentColor = MaterialTheme.colorScheme.onError,
+              ),
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("settings_clear_downloads_confirm"),
+          ) {
+            Text(text = stringResource(R.string.downloads_clear_all))
+          }
+        },
+        dismissButton = {
+          TextButton(
+            onClick = { showClearDownloadsDialog = false },
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("settings_clear_downloads_cancel"),
+          ) {
+            Text(text = stringResource(R.string.action_cancel))
+          }
+        },
+      )
+    }
+
+    MehrToastHost(
+      state = toastState,
+      modifier = Modifier.align(Alignment.TopCenter),
+    )
+  }
+}
+
+@Composable
+private fun SettingsGroupCard(
+  modifier: Modifier = Modifier,
+  content: @Composable ColumnScope.() -> Unit,
+) {
+  val mehrColors = LocalMehrColors.current
+  Surface(
+    modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    shape = RoundedCornerShape(24.dp),
+    color = mehrColors.glassSurface,
+    border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.42f)),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+      content = content,
+    )
+  }
+}
+
+@Composable
+private fun SettingsGroupDivider() {
+  HorizontalDivider(
+    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+    thickness = 1.dp,
+  )
+}
+
+@Composable
+private fun <T> SettingsSegmentedRow(
+  title: String,
+  options: List<Pair<T, String>>,
+  selected: T,
+  onSelect: (T) -> Unit,
+  testTagPrefix: String,
+) {
+  Column(
+    modifier = Modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Text(
+      text = title,
+      style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+      color = MaterialTheme.colorScheme.onSurface,
+    )
+
+    Surface(
+      modifier = Modifier.fillMaxWidth(),
+      shape = RoundedCornerShape(100.dp),
+      color = MaterialTheme.colorScheme.surfaceContainerLow,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        options.forEachIndexed { index, (value, label) ->
+          val isSelected = value == selected
+          val bgColor by
+            animateColorAsState(
+              targetValue =
+                if (isSelected) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0f),
+              label = "segment_bg_$index",
+            )
+          val textColor by
+            animateColorAsState(
+              targetValue =
+                if (isSelected) MaterialTheme.colorScheme.onPrimary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+              label = "segment_text_$index",
+            )
+
+          Box(
+            modifier =
+              Modifier.weight(1f)
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(100.dp))
+                .background(bgColor)
+                .clickable { onSelect(value) }
+                .padding(horizontal = 8.dp, vertical = 10.dp)
+                .testTag("${testTagPrefix}_$index"),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = label,
+              style =
+                MaterialTheme.typography.labelMedium.copy(
+                  fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                ),
+              color = textColor,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun SettingsToggleRow(
+  icon: ImageVector,
+  title: String,
+  subtitle: String,
+  checked: Boolean,
+  onCheckedChange: (Boolean) -> Unit,
+  testTag: String,
+) {
+  Row(
+    modifier =
+      Modifier.fillMaxWidth()
+        .minimumInteractiveComponentSize()
+        .clip(RoundedCornerShape(14.dp))
+        .clickable { onCheckedChange(!checked) }
+        .padding(vertical = 4.dp)
+        .testTag(testTag),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Surface(
+      shape = RoundedCornerShape(12.dp),
+      color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(10.dp).size(20.dp),
+      )
+    }
+
+    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+      Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+
+    Switch(
+      checked = checked,
+      onCheckedChange = onCheckedChange,
+    )
+  }
+}
+
+@Composable
+private fun SettingsActionRow(
+  icon: ImageVector,
+  title: String,
+  subtitle: String,
+  onClick: () -> Unit,
+  testTag: String,
+  isLoading: Boolean = false,
+) {
+  Row(
+    modifier =
+      Modifier.fillMaxWidth()
+        .minimumInteractiveComponentSize()
+        .clip(RoundedCornerShape(14.dp))
+        .clickable(enabled = !isLoading, onClick = onClick)
+        .padding(vertical = 4.dp)
+        .testTag(testTag),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Surface(
+      shape = RoundedCornerShape(12.dp),
+      color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+    ) {
+      if (isLoading) {
+        CircularProgressIndicator(
+          modifier = Modifier.padding(10.dp).size(20.dp),
+          strokeWidth = 2.dp,
+          color = MaterialTheme.colorScheme.primary,
+        )
+      } else {
+        Icon(
+          imageVector = icon,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.padding(10.dp).size(20.dp),
+        )
+      }
+    }
+
+    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+      Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+
+    Spacer(modifier = Modifier.width(4.dp))
+  }
+}
+
+private fun formatBytesPersian(bytes: Long, unitMb: String, unitKb: String): String {
+  if (bytes <= 0L) return toPersianDigitsString("0 $unitMb")
+  val kb = bytes / 1024.0
+  val mb = kb / 1024.0
+  val formatted =
+    if (mb >= 1.0) String.format(java.util.Locale.US, "%.1f %s", mb, unitMb)
+    else String.format(java.util.Locale.US, "%.0f %s", kb.coerceAtLeast(1.0), unitKb)
+  return toPersianDigitsString(formatted)
+}

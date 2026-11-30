@@ -1,0 +1,77 @@
+package com.example.ui.theme
+
+import android.app.Activity
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.core.view.WindowCompat
+import com.example.domain.model.AppFontStyle
+import com.example.domain.model.AppLanguage
+import com.example.domain.model.AppThemeMode
+import com.example.domain.model.NumberFormatMode
+
+object NumberFormatConfig {
+  @Volatile var mode: NumberFormatMode = NumberFormatMode.AUTO
+  @Volatile var language: AppLanguage = AppLanguage.PERSIAN
+
+  fun shouldUsePersianDigits(): Boolean =
+    when (mode) {
+      NumberFormatMode.PERSIAN -> true
+      NumberFormatMode.LATIN -> false
+      NumberFormatMode.AUTO -> language == AppLanguage.PERSIAN
+    }
+}
+
+val LocalNumberFormatMode = staticCompositionLocalOf { NumberFormatMode.AUTO }
+
+@Composable
+fun MehrAnimeTheme(
+  themeMode: AppThemeMode = AppThemeMode.EMERALD,
+  fontStyle: AppFontStyle = AppFontStyle.VAZIRMATN,
+  layoutDirection: LayoutDirection = LayoutDirection.Rtl,
+  numberFormatMode: NumberFormatMode = NumberFormatMode.AUTO,
+  language: AppLanguage = AppLanguage.PERSIAN,
+  content: @Composable () -> Unit,
+) {
+  NumberFormatConfig.mode = numberFormatMode
+  NumberFormatConfig.language = language
+
+  val colorScheme =
+    when (themeMode) {
+      AppThemeMode.EMERALD -> EmeraldDarkColorScheme
+      AppThemeMode.CRIMSON -> CrimsonDarkColorScheme
+      AppThemeMode.BLEND -> BlendDarkColorScheme
+    }
+
+  val extendedColors = remember(themeMode) { extendedColorsFor(themeMode) }
+  val typography = remember(fontStyle) { createMehrTypography(fontStyle) }
+
+  val view = LocalView.current
+  if (!view.isInEditMode) {
+    SideEffect {
+      val window = (view.context as? Activity)?.window ?: return@SideEffect
+      val controller = WindowCompat.getInsetsController(window, view)
+      controller.isAppearanceLightStatusBars = false
+      controller.isAppearanceLightNavigationBars = false
+    }
+  }
+
+  CompositionLocalProvider(
+    LocalLayoutDirection provides layoutDirection,
+    LocalMehrColors provides extendedColors,
+    LocalNumberFormatMode provides numberFormatMode,
+  ) {
+    MaterialTheme(
+      colorScheme = colorScheme,
+      typography = typography,
+      shapes = MehrShapes,
+      content = content,
+    )
+  }
+}
