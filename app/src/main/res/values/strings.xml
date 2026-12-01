@@ -166,6 +166,27 @@
     <string name="settings_section_playback_quality">پخش و کیفیت</string>
     <string name="settings_section_cache_index">کش و ایندکس</string>
     <string name="settings_section_about">درباره</string>
+    <!-- 1.0.4: connectivity test -->
+    <string name="settings_connectivity_title">تست اتصال</string>
+    <string name="settings_connectivity_desc">بررسی می‌کند سرور اطلاعات و سرورهای پخش از اینترنت شما در دسترس‌اند یا نه. اگر پخش گیر می‌کند، اینجا معلوم می‌شود مشکل از اینترنت است یا از برنامه.</string>
+    <string name="settings_connectivity_start">شروع تست</string>
+    <string name="settings_connectivity_retest">تست دوباره</string>
+    <string name="settings_connectivity_testing">در حال بررسی…</string>
+    <string name="settings_connectivity_testing_servers">در حال بررسی سرورها…</string>
+    <string name="settings_connectivity_info_server">سرور اطلاعات</string>
+    <string name="settings_connectivity_stream_1">سرور پخش ۱</string>
+    <string name="settings_connectivity_stream_2">سرور پخش ۲</string>
+    <string name="settings_connectivity_stream_3">سرور پخش ۳</string>
+    <string name="settings_connectivity_server">سرور</string>
+    <string name="settings_connectivity_ok">وصل است</string>
+    <string name="settings_connectivity_err_dns">خطای DNS: نام سرور پیدا نشد</string>
+    <string name="settings_connectivity_err_timeout">تایم‌اوت: سرور در ۱۰ ثانیه جواب نداد</string>
+    <string name="settings_connectivity_err_tls">خطای TLS: اتصال امن برقرار نشد</string>
+    <string name="settings_connectivity_err_http">خطای HTTP</string>
+    <string name="settings_connectivity_err_network">خطای شبکه: اتصال برقرار نشد</string>
+    <string name="settings_connectivity_err_unknown">خطای نامشخص</string>
+    <string name="settings_connectivity_code">کد %1$s</string>
+    <string name="settings_connectivity_duration">%1$s میلی‌ثانیه</string>
 
     <string name="settings_label_theme">تم برنامه</string>
     <string name="settings_theme_emerald">زمردی</string>
@@ -269,6 +290,8 @@
     <string name="unit_kb">کیلوبایت</string>
     <string name="continue_watched_percent">%1$s٪ تماشاشده</string>
     <string name="player_error_default">خطا در بارگذاری جریان ویدئو</string>
+    <string name="player_buffering_timeout">پخش گیر کرده است؛ اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.</string>
+    <string name="player_buffering_timeout_fallback">بارگذاری ویدئو طول کشید؛ در حال تلاش با کیفیت دیگر…</string>
     <string name="player_quality_standard">کیفیت استاندارد</string>
     <string name="downloads_file_missing_msg">فایل ویدئو در حافظه دستگاه یافت نشد؛ می‌توانید دوباره دانلود کنید.</string>
 
