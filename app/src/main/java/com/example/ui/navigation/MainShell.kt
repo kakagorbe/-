@@ -124,6 +124,7 @@ fun MainShell(
               java.io.File(appContext.cacheDir, "streaming"),
             )
           ),
+        brokenLinkReportDao = database.brokenLinkReportDao(),
       )
     }
   val libraryRepository =
@@ -132,6 +133,7 @@ fun MainShell(
         watchlistDao = database.watchlistDao(),
         continueWatchingDao = database.continueWatchingDao(),
         titleMappingDao = database.titleMappingDao(),
+        episodeProgressDao = database.episodeProgressDao(),
       )
     }
   val downloadRepository =
