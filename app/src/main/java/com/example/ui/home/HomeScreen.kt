@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -45,6 +46,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.domain.model.Anime
@@ -87,6 +91,36 @@ fun HomeScreen(
   val genreResultsPrefix = stringResource(R.string.genre_results_prefix)
   val selectedGenreLabel = stringResource(uiState.selectedGenre.labelRes)
 
+  // 1.0.2 — freshness: the ViewModel only loads in init / pull-to-refresh,
+  // so returning to home (e.g. back from details) would otherwise keep a
+  // stale list. Every ON_RESUME refetches the feeds (the data layer always
+  // re-fetches home feeds, including the weekly schedule, on load); the
+  // ViewModel skips the first resume, which fires while the init load runs.
+  val lifecycleOwner = LocalLifecycleOwner.current
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshOnReturn()
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
+  // 1.0.2 — lists exactly per sources: an item is hidden only when its
+  // playability probe explicitly answered `false`. Items whose probe has
+  // not run yet (or failed) stay visible, so the feed never blanks while
+  // probes are in flight. Probes themselves are started lazily, when an
+  // item is composed (see animePosterCarouselSection / GyroscopeParallaxHero).
+  val playability = uiState.playability
+  fun List<Anime>.onlyPlayable(): List<Anime> = filter { playability[it.id] != false }
+  val heroItems = uiState.heroItems.onlyPlayable()
+  val trendingItems = uiState.trendingItems.onlyPlayable()
+  val latestItems = uiState.latestItems.onlyPlayable()
+  val topRatedItems = uiState.topRatedItems.onlyPlayable()
+  val weeklyReleaseItems = uiState.weeklyReleaseItems.onlyPlayable()
+  val airingItems = uiState.airingItems.onlyPlayable()
+  val completedItems = uiState.completedItems.onlyPlayable()
+  val genreFilteredItems = uiState.genreFilteredItems.onlyPlayable()
+
   val listState = rememberLazyListState()
   val density = LocalDensity.current
   // Measured hero height: the top bar fades out over exactly one hero height
@@ -105,29 +139,32 @@ fun HomeScreen(
     }
   }
 
-  val activeHero = uiState.activeHeroAnime
+  // The ambient colour follows the hero actually shown (after playability
+  // filtering), with the active index clamped to the filtered list.
+  val activeHero =
+    heroItems.getOrNull(uiState.activeHeroIndex.coerceIn(0, (heroItems.size - 1).coerceAtLeast(0)))
+      ?: heroItems.firstOrNull()
   val paletteDominantColor =
     rememberPosterDominantColor(
       // The hero shows the banner image as its backdrop, so the ambient colour
       // is extracted from the same URL (banner when present, else cover).
       imageUrl = activeHero?.bannerImageUrl ?: activeHero?.coverImageUrl,
-      fallbackHex = uiState.activeAmbientColorHex,
+      fallbackHex = activeHero?.accentColorHex,
     )
   val parallaxOffset = rememberGyroscopeParallaxOffset()
 
   Column(modifier = modifier.fillMaxSize()) {
     AmbientHomeTopBar(
-      ambientColorHex = uiState.activeAmbientColorHex,
+      ambientColorHex = activeHero?.accentColorHex,
       dominantColor = paletteDominantColor,
       scrollFraction = scrollFraction,
       onSearchClick = { onNavigateToSearch(SearchPreset.TRENDING, "", "") },
-      onHistoryClick = onNavigateToHistory,
       onSettingsClick = onNavigateToSettings,
     )
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
       PullToRefreshBox(
-        isRefreshing = uiState.isInitialLoading && uiState.heroItems.isNotEmpty(),
+        isRefreshing = uiState.isInitialLoading && heroItems.isNotEmpty(),
         onRefresh = { viewModel.loadHomeFeeds(forceRefresh = true) },
         modifier = Modifier.fillMaxSize(),
       ) {
@@ -138,7 +175,7 @@ fun HomeScreen(
           verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
           when {
-            uiState.isInitialLoading && uiState.heroItems.isEmpty() -> {
+            uiState.isInitialLoading && heroItems.isEmpty() -> {
               item(key = "skeleton_lottie") { MehrLottieLoadingBadge() }
               item(key = "skeleton_hero") { HeroShimmerSkeleton() }
               item(key = "skeleton_chips") { GenreChipsShimmerSkeleton() }
@@ -146,7 +183,7 @@ fun HomeScreen(
               item(key = "skeleton_carousel_2") { PosterCarouselShimmerSkeleton() }
             }
 
-            uiState.feedErrorMessage != null && uiState.heroItems.isEmpty() -> {
+            uiState.feedErrorMessage != null && heroItems.isEmpty() -> {
               if (uiState.continueWatching.isNotEmpty()) {
                 item(key = "continue_watching_offline") {
                   ContinueWatchingSection(
@@ -168,12 +205,13 @@ fun HomeScreen(
             else -> {
               item(key = "hero_carousel") {
                 GyroscopeParallaxHero(
-                  items = uiState.heroItems,
+                  items = heroItems,
                   watchlistIds = uiState.watchlistIds,
                   onActivePageChanged = viewModel::onHeroPageChanged,
                   onAnimeClick = onOpenAnimeDetails,
                   onPlayClick = onPlayAnime,
                   onToggleWatchlist = viewModel::toggleWatchlist,
+                  onItemVisible = viewModel::probePlayability,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
                   parallaxOffset = parallaxOffset,
@@ -207,7 +245,7 @@ fun HomeScreen(
                     item(key = "genre_loading_shimmer") { PosterCarouselShimmerSkeleton() }
                   }
 
-                  uiState.genreErrorMessage != null && uiState.genreFilteredItems.isEmpty() -> {
+                  uiState.genreErrorMessage != null && genreFilteredItems.isEmpty() -> {
                     item(key = "genre_error") {
                       HomeErrorCard(
                         message = uiState.genreErrorMessage.orEmpty(),
@@ -218,7 +256,7 @@ fun HomeScreen(
                     }
                   }
 
-                  uiState.genreFilteredItems.isEmpty() -> {
+                  genreFilteredItems.isEmpty() -> {
                     item(key = "genre_empty") {
                       MehrLottieEmptyState(
                         title = stringResource(R.string.home_empty_title),
@@ -233,12 +271,13 @@ fun HomeScreen(
                     animePosterCarouselSection(
                       sectionKey = "genre_${uiState.selectedGenre.aniListGenre}",
                       title = "$genreResultsPrefix $selectedGenreLabel",
-                      items = uiState.genreFilteredItems,
+                      items = genreFilteredItems,
                       maxItems = 18,
                       showEpisodeBadge = false,
                       parallaxOffset = parallaxOffset,
                       sharedTransitionScope = sharedTransitionScope,
                       animatedVisibilityScope = animatedVisibilityScope,
+                      onItemVisible = viewModel::probePlayability,
                       onSeeAllClick = {
                         onNavigateToSearch(
                           SearchPreset.GENRE,
@@ -254,17 +293,18 @@ fun HomeScreen(
                 animePosterCarouselSection(
                   sectionKey = "trending",
                   title = trendingTitle,
-                  items = uiState.trendingItems,
+                  items = trendingItems,
                   maxItems = 14,
                   showEpisodeBadge = false,
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
+                  onItemVisible = viewModel::probePlayability,
                   onSeeAllClick = { onNavigateToSearch(SearchPreset.TRENDING, "", "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
 
-                if ("trending" in uiState.failedSections && uiState.trendingItems.isEmpty()) {
+                if ("trending" in uiState.failedSections && trendingItems.isEmpty()) {
                   item(key = "trending_retry") {
                     HomeSectionRetryRow(
                       title = trendingTitle,
@@ -276,17 +316,18 @@ fun HomeScreen(
                 animePosterCarouselSection(
                   sectionKey = "latest",
                   title = latestTitle,
-                  items = uiState.latestItems,
+                  items = latestItems,
                   maxItems = 14,
                   showEpisodeBadge = true,
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
+                  onItemVisible = viewModel::probePlayability,
                   onSeeAllClick = { onNavigateToSearch(SearchPreset.LATEST, "", "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
 
-                if ("latest" in uiState.failedSections && uiState.latestItems.isEmpty()) {
+                if ("latest" in uiState.failedSections && latestItems.isEmpty()) {
                   item(key = "latest_retry") {
                     HomeSectionRetryRow(
                       title = latestTitle,
@@ -298,17 +339,18 @@ fun HomeScreen(
                 animePosterCarouselSection(
                   sectionKey = "top_rated",
                   title = topRatedTitle,
-                  items = uiState.topRatedItems,
+                  items = topRatedItems,
                   maxItems = 14,
                   showEpisodeBadge = false,
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
+                  onItemVisible = viewModel::probePlayability,
                   onSeeAllClick = { onNavigateToSearch(SearchPreset.TOP_RATED, "", "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
 
-                if ("top_rated" in uiState.failedSections && uiState.topRatedItems.isEmpty()) {
+                if ("top_rated" in uiState.failedSections && topRatedItems.isEmpty()) {
                   item(key = "top_rated_retry") {
                     HomeSectionRetryRow(
                       title = topRatedTitle,
@@ -320,17 +362,18 @@ fun HomeScreen(
                 animePosterCarouselSection(
                   sectionKey = "weekly_release",
                   title = weeklyReleaseTitle,
-                  items = uiState.weeklyReleaseItems,
+                  items = weeklyReleaseItems,
                   maxItems = 14,
                   showEpisodeBadge = true,
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
+                  onItemVisible = viewModel::probePlayability,
                   onSeeAllClick = { onNavigateToSearch(SearchPreset.WEEKLY_RELEASE, "", "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
 
-                if ("weekly_release" in uiState.failedSections && uiState.weeklyReleaseItems.isEmpty()) {
+                if ("weekly_release" in uiState.failedSections && weeklyReleaseItems.isEmpty()) {
                   item(key = "weekly_release_retry") {
                     HomeSectionRetryRow(
                       title = weeklyReleaseTitle,
@@ -342,17 +385,18 @@ fun HomeScreen(
                 animePosterCarouselSection(
                   sectionKey = "airing",
                   title = airingTitle,
-                  items = uiState.airingItems,
+                  items = airingItems,
                   maxItems = 14,
                   showEpisodeBadge = true,
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
+                  onItemVisible = viewModel::probePlayability,
                   onSeeAllClick = { onNavigateToSearch(SearchPreset.AIRING, "", "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
 
-                if ("airing" in uiState.failedSections && uiState.airingItems.isEmpty()) {
+                if ("airing" in uiState.failedSections && airingItems.isEmpty()) {
                   item(key = "airing_retry") {
                     HomeSectionRetryRow(
                       title = airingTitle,
@@ -364,17 +408,18 @@ fun HomeScreen(
                 animePosterCarouselSection(
                   sectionKey = "completed",
                   title = completedTitle,
-                  items = uiState.completedItems,
+                  items = completedItems,
                   maxItems = 14,
                   showEpisodeBadge = false,
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
+                  onItemVisible = viewModel::probePlayability,
                   onSeeAllClick = { onNavigateToSearch(SearchPreset.COMPLETED, "", "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
 
-                if ("completed" in uiState.failedSections && uiState.completedItems.isEmpty()) {
+                if ("completed" in uiState.failedSections && completedItems.isEmpty()) {
                   item(key = "completed_retry") {
                     HomeSectionRetryRow(
                       title = completedTitle,
