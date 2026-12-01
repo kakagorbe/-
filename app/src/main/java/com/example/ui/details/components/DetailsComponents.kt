@@ -558,10 +558,14 @@ fun DetailsEpisodeCard(
               .testTag("episode_report_s${rowSeasonNumber ?: episode.seasonNumber ?: 0}_ep_${episode.episodeNumber}"),
         ) {
           Icon(
-            imageVector = Icons.Rounded.Flag,
+            // 1.0.3: after a report the flag becomes a full-tint check, so
+            // the user can see the report went through (the toast alone
+            // was too easy to miss).
+            imageVector =
+              if (isReportDisabled) Icons.Rounded.CheckCircle else Icons.Rounded.Flag,
             contentDescription = stringResource(R.string.details_report_broken_link),
             tint =
-              if (isReportDisabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+              if (isReportDisabled) MaterialTheme.colorScheme.primary
               else MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
