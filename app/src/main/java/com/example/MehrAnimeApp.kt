@@ -1,8 +1,18 @@
 package com.example
 
 import android.app.Application
+import android.content.Context
 
 class MehrAnimeApp : Application() {
+
+  // Apply the saved language to the application context as well, so strings
+  // read through applicationContext (e.g. the Settings toasts) use the
+  // language the user picked, not the system language. See LocaleHelper
+  // in MainActivity.kt for why this is done without AppCompatDelegate.
+  override fun attachBaseContext(base: Context) {
+    super.attachBaseContext(LocaleHelper.wrap(base))
+  }
+
   override fun onCreate() {
     super.onCreate()
     CrashLogger.install(this)
