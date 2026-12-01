@@ -42,6 +42,13 @@ sealed interface StreamResolutionState {
   ) : StreamResolutionState
 }
 
+/** Shown when an episode has both a sub and a dub link: the user picks one. */
+data class AudioChoiceDialog(
+  val episode: Episode,
+  val subResult: ResolvedStreamsResult,
+  val dubResult: ResolvedStreamsResult,
+)
+
 sealed interface DetailsUiState {
   data object Loading : DetailsUiState
 
@@ -51,9 +58,9 @@ sealed interface DetailsUiState {
     val anime: Anime,
     val isInWatchlist: Boolean = false,
     val continueProgress: ContinueWatchingProgress? = null,
-    val selectedAudioType: StreamAudioType = StreamAudioType.PERSIAN_SUB,
     val seasonTabs: List<SeasonTabOption> = emptyList(),
     val selectedSeasonAnimeId: Int = anime.id,
     val episodeDownloads: Map<Int, DownloadItem> = emptyMap(),
+    val audioChoiceDialog: AudioChoiceDialog? = null,
   ) : DetailsUiState
 }
