@@ -6,6 +6,41 @@ import com.example.domain.model.TitleMapping
 import com.example.domain.model.WatchlistAnime
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * Playback progress of a single episode of an anime.
+ *
+ * 1.0.2: per-episode progress is stored separately from the home screen's
+ * "continue watching" row (one row per anime). The details screen reads
+ * [LibraryRepository.observeEpisodeProgress] to show "ادامه پخش + X٪" next
+ * to each episode and to know up to which episode was last watched, while
+ * the home screen keeps showing one row per anime from
+ * [ContinueWatchingProgress]. [seasonNumber] is 1-based; it comes from the
+ * streaming source at resolve time (or the season-tab position) — episode
+ * numbers repeat across seasons, so the (anime, season, episode) triple is
+ * the identity, never the episode number alone.
+ */
+data class EpisodeProgress(
+  val animeId: Int,
+  val seasonNumber: Int,
+  val episodeNumber: Int,
+  val positionMs: Long,
+  val durationMs: Long,
+  val updatedAtEpochMs: Long = System.currentTimeMillis(),
+) {
+  val progressFraction: Float
+    get() =
+      if (durationMs <= 0L) 0f
+      else (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+
+  /**
+   * "Watched" means at least 90% viewed — the same cut-off the UI uses to
+   * decide whether an episode counts as finished. Kept here (not in the
+   * DAO) so the threshold can change without a migration.
+   */
+  val isCompleted: Boolean
+    get() = durationMs > 0L && positionMs >= (durationMs * 0.9).toLong()
+}
+
 interface LibraryRepository {
 
   // Watchlist
@@ -31,6 +66,33 @@ interface LibraryRepository {
   suspend fun removeContinueWatching(animeId: Int)
 
   suspend fun clearContinueWatching()
+
+  // Episode Progress (1.0.2: per-episode, shown inside the details screen)
+  /** Saves (upserts) the playback position of one episode. */
+  suspend fun saveEpisodeProgress(progress: EpisodeProgress)
+
+  /** All episode progress rows of one anime, ordered by season then episode. */
+  fun observeEpisodeProgress(animeId: Int): Flow<List<EpisodeProgress>>
+
+  /** Progress of a single episode, or null when it was never played. */
+  fun observeEpisodeProgress(
+    animeId: Int,
+    seasonNumber: Int,
+    episodeNumber: Int,
+  ): Flow<EpisodeProgress?>
+
+  /**
+   * The highest (season, episode) with a saved position > 0 — i.e. up to
+   * which episode the user last watched. Null when nothing was watched yet.
+   * "Highest" is by season first, then episode number.
+   */
+  suspend fun getHighestWatchedEpisode(animeId: Int): EpisodeProgress?
+
+  /** Deletes all episode progress rows of one anime. */
+  suspend fun removeEpisodeProgress(animeId: Int)
+
+  /** Deletes every episode progress row (used by "clear history"). */
+  suspend fun clearAllEpisodeProgress()
 
   // Title Mapping (Persian <-> English/Romaji for streaming source matching)
   fun observeAllTitleMappings(): Flow<List<TitleMapping>>
