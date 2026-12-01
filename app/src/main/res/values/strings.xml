@@ -128,7 +128,7 @@
 
     <!-- Phase 8 Video Player, WebView & Streaming Sources -->
     <string name="resolving_stream_title">در حال یافتن لینک پخش...</string>
-    <string name="resolving_stream_subtitle">بررسی خودکار منابع: دلفان انیمه ← بلبل جان ← فیلم‌جو</string>
+    <string name="resolving_stream_subtitle">بررسی خودکار منابع: فیلم‌جو ← بلبل جان ← دلفان انیمه</string>
     <string name="stream_error_title">لینک مستقیم یافت نشد</string>
     <string name="stream_open_adfree_browser">باز کردن در مرورگر بدون تبلیغ</string>
     <string name="stream_add_title_mapping">تنظیم عنوان جستجو برای منابع</string>
@@ -350,6 +350,11 @@
     <string name="relation_other">مرتبط</string>
 
     <string name="audio_raw">نسخه اصلی</string>
+    <string name="audio_choice_title">دوبله می‌خوای یا زیرنویس؟</string>
+    <string name="audio_choice_play_sub">پخش با زیرنویس فارسی</string>
+    <string name="audio_choice_play_dub">پخش با دوبله فارسی</string>
+    <string name="player_audio_label">صدا</string>
+    <string name="audio_switch_not_found">برای این قسمت %1$s پیدا نشد.</string>
     <string name="source_delfan">دلفان انیمه</string>
     <string name="source_bolbol_jan">بلبل جان</string>
     <string name="source_filmjoo">فیلم‌جو</string>
