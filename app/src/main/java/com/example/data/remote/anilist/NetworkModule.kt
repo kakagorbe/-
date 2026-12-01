@@ -27,9 +27,12 @@ object NetworkModule {
   // m-D13: no OkHttp HTTP cache. AniList is a POST-only GraphQL API and OkHttp
   // never serves POST responses from its cache, so the old 10 MB cache was dead
   // weight. Offline caching lives in AniListRemoteDataSource instead.
-  // NOTE: EpisodeDownloadWorker shares this client; it streams download bytes
-  // and never relied on the HTTP cache.
-  fun provideOkHttpClient(context: Context): OkHttpClient {
+  // 1.0.3 (perf): one shared client per kind. MainShell, PlayerActivity
+  // and EpisodeDownloadWorker each built their own OkHttpClient, so the app
+  // ran 3 connection pools / dispatchers for AniList (plus 2 for streaming).
+  // OkHttp clients are meant to be shared; both builders below are pure
+  // configuration with no per-call state.
+  private val okHttpClientInstance: OkHttpClient by lazy {
     val loggingInterceptor =
       HttpLoggingInterceptor().apply {
         level =
@@ -37,7 +40,7 @@ object NetworkModule {
           else HttpLoggingInterceptor.Level.NONE
       }
 
-    return OkHttpClient.Builder()
+    OkHttpClient.Builder()
       .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
       .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
       .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -45,6 +48,10 @@ object NetworkModule {
       .addInterceptor(loggingInterceptor)
       .build()
   }
+
+  // NOTE: EpisodeDownloadWorker shares this client; it streams download bytes
+  // and never relied on the HTTP cache.
+  fun provideOkHttpClient(context: Context): OkHttpClient = okHttpClientInstance
 
   /**
    * 1.0.3: streaming-only client. The AniList client above paces every
@@ -56,13 +63,16 @@ object NetworkModule {
    * interceptor and a 60 s call timeout, so a resolve either returns or
    * fails within a bounded time (the ViewModel adds its own 45 s cap).
    */
-  fun provideStreamingOkHttpClient(): OkHttpClient =
+  private val streamingOkHttpClientInstance: OkHttpClient by lazy {
     OkHttpClient.Builder()
       .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
       .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
       .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
       .callTimeout(60, TimeUnit.SECONDS)
       .build()
+  }
+
+  fun provideStreamingOkHttpClient(): OkHttpClient = streamingOkHttpClientInstance
 
   fun provideAniListApiService(
     okHttpClient: OkHttpClient,
