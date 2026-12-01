@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -81,7 +82,7 @@ class PlayerActivity : ComponentActivity() {
   private var coverImageUrl: String? = null
   private var episodeNumber: Int = 1
   private var episodeTitle by mutableStateOf("")
-  private var audioType: StreamAudioType = StreamAudioType.PERSIAN_SUB
+  private var audioType by mutableStateOf(StreamAudioType.PERSIAN_SUB)
   private var sourceName by mutableStateOf("")
   private var qualityOptions by mutableStateOf<List<PlayerQualityOption>>(emptyList())
   private var preferredQualityLabel: String = "720p"
@@ -103,6 +104,8 @@ class PlayerActivity : ComponentActivity() {
 
   private var upNextCountdownJob: Job? = null
   private var resolveNextJob: Job? = null
+  private var switchAudioJob: Job? = null
+  private var isSwitchingAudioState by mutableStateOf(false)
   // M-P9: quality indices that already failed for this playback session, so the
   // auto-fallback on error never retries the same broken stream in a loop.
   private val failedQualityIndices = mutableSetOf<Int>()
@@ -138,7 +141,12 @@ class PlayerActivity : ComponentActivity() {
           ),
         titleMappingDao = db.titleMappingDao(),
         streamingFallbackResolver =
-          StreamingFallbackResolver(StreamingFallbackResolver.defaultProviders(okHttpClient)),
+          StreamingFallbackResolver(
+            StreamingFallbackResolver.defaultProviders(
+              okHttpClient,
+              File(appContext.cacheDir, "streaming"),
+            )
+          ),
       )
 
     extractArgs(intent, savedInstanceState)
@@ -293,6 +301,8 @@ class PlayerActivity : ComponentActivity() {
           subtitleStyle = subtitleStyleState,
           qualityOptions = qualityOptions,
           selectedQualityIndex = selectedQualityIndexState,
+          audioType = audioType,
+          isSwitchingAudio = isSwitchingAudioState,
           upNextState = upNextState,
           onPlayNextNow = { playNextEpisode() },
           onCancelUpNext = { dismissUpNext() },
@@ -344,6 +354,7 @@ class PlayerActivity : ComponentActivity() {
               loadQualityAtIndex(index, startPositionMs = resumePos)
             }
           },
+          onAudioSelected = { newType -> switchAudioType(newType) },
           onToggleFullscreen = {
             val next = !isFullscreenState
             isFullscreenState = next
@@ -425,6 +436,9 @@ class PlayerActivity : ComponentActivity() {
       episodeNumber = savedInstanceState.getInt(KEY_SAVED_EPISODE_NUMBER, episodeNumber)
       savedInstanceState.getString(KEY_SAVED_EPISODE_TITLE)?.takeIf { it.isNotBlank() }?.let {
         episodeTitle = it
+      }
+      savedInstanceState.getString(KEY_SAVED_AUDIO_TYPE)?.let { name ->
+        runCatching { StreamAudioType.valueOf(name) }.getOrNull()?.let { audioType = it }
       }
       val savedQualityIndex = savedInstanceState.getInt(KEY_SAVED_QUALITY_INDEX, -1)
       if (savedQualityIndex in qualityOptions.indices) {
@@ -622,6 +636,86 @@ class PlayerActivity : ComponentActivity() {
       }
   }
 
+  /**
+   * Mid-playback audio switch: re-resolves the same episode with the other
+   * audio type and resumes from the current position. A single stream URL
+   * has no alternate audio track, so a plain ExoPlayer track switch cannot
+   * do this — the other type's links must be resolved fresh (the source's
+   * in-memory episode cache makes the re-resolve cheap). On failure the
+   * current audio keeps playing and a toast says so.
+   */
+  private fun switchAudioType(newType: StreamAudioType) {
+    if (newType == audioType || isSwitchingAudioState) return
+    switchAudioJob?.cancel()
+    isSwitchingAudioState = true
+    switchAudioJob =
+      lifecycleScope.launch {
+        val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val detailsResult = animeRepository.getAnimeDetails(animeId, forceRefresh = false)
+        val anime = (detailsResult as? NetworkResult.Success)?.data
+        if (anime == null) {
+          isSwitchingAudioState = false
+          Toast.makeText(
+            this@PlayerActivity,
+            getString(R.string.audio_switch_not_found, getString(newType.labelRes)),
+            Toast.LENGTH_SHORT,
+          ).show()
+          return@launch
+        }
+        when (
+          val streamResult =
+            animeRepository.resolveEpisodeStreams(
+              anime = anime,
+              episodeNumber = episodeNumber,
+              audioType = newType,
+            )
+        ) {
+          is NetworkResult.Success -> {
+            val directLinks = streamResult.data.links.filter { it.isDirectHlsOrVideo }
+            if (directLinks.isNotEmpty()) {
+              val options =
+                directLinks.map { link ->
+                  PlayerQualityOption(
+                    url = link.url,
+                    qualityLabel = link.qualityLabel,
+                    referer = link.headers["Referer"].orEmpty(),
+                    userAgent =
+                      link.headers["User-Agent"].orEmpty().ifBlank {
+                        JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT
+                      },
+                  )
+                }
+              audioType = newType
+              sourceName = streamResult.data.activeSource.persianName
+              qualityOptions = options
+              selectedQualityIndexState =
+                selectPreferredQualityIndex(
+                  options = options,
+                  preferredLabel = preferredQualityLabel,
+                  dataSaver = dataSaverEnabled,
+                )
+              failedQualityIndices.clear()
+              loadQualityAtIndex(selectedQualityIndexState, startPositionMs = resumePos)
+            } else {
+              Toast.makeText(
+                this@PlayerActivity,
+                getString(R.string.audio_switch_not_found, getString(newType.labelRes)),
+                Toast.LENGTH_SHORT,
+              ).show()
+            }
+          }
+          is NetworkResult.Error -> {
+            Toast.makeText(
+              this@PlayerActivity,
+              getString(R.string.audio_switch_not_found, getString(newType.labelRes)),
+              Toast.LENGTH_SHORT,
+            ).show()
+          }
+        }
+        isSwitchingAudioState = false
+      }
+  }
+
   private fun applySubtitlesEnabled(enabled: Boolean) {
     subtitlesEnabledState = enabled
     if (::trackSelector.isInitialized) {
@@ -726,6 +820,7 @@ class PlayerActivity : ComponentActivity() {
     outState.putInt(KEY_SAVED_EPISODE_NUMBER, episodeNumber)
     outState.putString(KEY_SAVED_EPISODE_TITLE, episodeTitle)
     outState.putInt(KEY_SAVED_QUALITY_INDEX, selectedQualityIndexState)
+    outState.putString(KEY_SAVED_AUDIO_TYPE, audioType.name)
   }
 
   override fun onPause() {
@@ -744,6 +839,7 @@ class PlayerActivity : ComponentActivity() {
   override fun onDestroy() {
     upNextCountdownJob?.cancel()
     resolveNextJob?.cancel()
+    switchAudioJob?.cancel()
     // M-P7: the last progress write runs synchronously, then the scope is cancelled
     // so no coroutine outlives the activity.
     persistContinueWatchingProgressSync()
@@ -778,6 +874,7 @@ class PlayerActivity : ComponentActivity() {
     private const val KEY_SAVED_EPISODE_NUMBER = "saved_episode_number"
     private const val KEY_SAVED_EPISODE_TITLE = "saved_episode_title"
     private const val KEY_SAVED_QUALITY_INDEX = "saved_quality_index"
+    private const val KEY_SAVED_AUDIO_TYPE = "saved_audio_type"
 
     fun createIntent(
       context: Context,
