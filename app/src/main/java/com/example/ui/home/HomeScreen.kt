@@ -105,21 +105,18 @@ fun HomeScreen(
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
   }
 
-  // 1.0.2 — lists exactly per sources: an item is hidden only when its
-  // playability probe explicitly answered `false`. Items whose probe has
-  // not run yet (or failed) stay visible, so the feed never blanks while
-  // probes are in flight. Probes themselves are started lazily, when an
-  // item is composed (see animePosterCarouselSection / GyroscopeParallaxHero).
-  val playability = uiState.playability
-  fun List<Anime>.onlyPlayable(): List<Anime> = filter { playability[it.id] != false }
-  val heroItems = uiState.heroItems.onlyPlayable()
-  val trendingItems = uiState.trendingItems.onlyPlayable()
-  val latestItems = uiState.latestItems.onlyPlayable()
-  val topRatedItems = uiState.topRatedItems.onlyPlayable()
-  val weeklyReleaseItems = uiState.weeklyReleaseItems.onlyPlayable()
-  val airingItems = uiState.airingItems.onlyPlayable()
-  val completedItems = uiState.completedItems.onlyPlayable()
-  val genreFilteredItems = uiState.genreFilteredItems.onlyPlayable()
+  // 1.0.4 — no playability filtering: the home lists show every item
+  // the metadata feeds return. Whether an anime plays is decided only
+  // when the user opens it (resolve at tap time); a slow or failed
+  // probe must never hide an anime from these lists.
+  val heroItems = uiState.heroItems
+  val trendingItems = uiState.trendingItems
+  val latestItems = uiState.latestItems
+  val topRatedItems = uiState.topRatedItems
+  val weeklyReleaseItems = uiState.weeklyReleaseItems
+  val airingItems = uiState.airingItems
+  val completedItems = uiState.completedItems
+  val genreFilteredItems = uiState.genreFilteredItems
 
   val listState = rememberLazyListState()
   val density = LocalDensity.current
@@ -139,8 +136,8 @@ fun HomeScreen(
     }
   }
 
-  // The ambient colour follows the hero actually shown (after playability
-  // filtering), with the active index clamped to the filtered list.
+  // The ambient colour follows the hero actually shown, with the active
+  // index clamped to the hero list.
   val activeHero =
     heroItems.getOrNull(uiState.activeHeroIndex.coerceIn(0, (heroItems.size - 1).coerceAtLeast(0)))
       ?: heroItems.firstOrNull()
@@ -211,7 +208,6 @@ fun HomeScreen(
                   onAnimeClick = onOpenAnimeDetails,
                   onPlayClick = onPlayAnime,
                   onToggleWatchlist = viewModel::toggleWatchlist,
-                  onItemVisible = viewModel::probePlayability,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
                   parallaxOffset = parallaxOffset,
@@ -223,7 +219,7 @@ fun HomeScreen(
                 HomeGenreChipsRow(
                   genres = AnimeGenreOption.defaultGenres,
                   selectedGenre = uiState.selectedGenre,
-                  onSelectGenre = viewModel::selectGenre,
+                  onSelectGenre = { viewModel.selectGenre(it) },
                 )
               }
 
@@ -277,7 +273,6 @@ fun HomeScreen(
                       parallaxOffset = parallaxOffset,
                       sharedTransitionScope = sharedTransitionScope,
                       animatedVisibilityScope = animatedVisibilityScope,
-                      onItemVisible = viewModel::probePlayability,
                       onSeeAllClick = {
                         onNavigateToSearch(
                           SearchPreset.GENRE,
@@ -299,7 +294,6 @@ fun HomeScreen(
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
-                  onItemVisible = viewModel::probePlayability,
                   onSeeAllClick = { onNavigateToSearch(SearchPreset.TRENDING, "", "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
@@ -322,7 +316,6 @@ fun HomeScreen(
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
-                  onItemVisible = viewModel::probePlayability,
                   onSeeAllClick = { onNavigateToSearch(SearchPreset.LATEST, "", "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
@@ -345,7 +338,6 @@ fun HomeScreen(
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
-                  onItemVisible = viewModel::probePlayability,
                   onSeeAllClick = { onNavigateToSearch(SearchPreset.TOP_RATED, "", "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
@@ -368,7 +360,6 @@ fun HomeScreen(
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
-                  onItemVisible = viewModel::probePlayability,
                   onSeeAllClick = { onNavigateToSearch(SearchPreset.WEEKLY_RELEASE, "", "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
@@ -391,7 +382,6 @@ fun HomeScreen(
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
-                  onItemVisible = viewModel::probePlayability,
                   onSeeAllClick = { onNavigateToSearch(SearchPreset.AIRING, "", "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
@@ -414,7 +404,6 @@ fun HomeScreen(
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
-                  onItemVisible = viewModel::probePlayability,
                   onSeeAllClick = { onNavigateToSearch(SearchPreset.COMPLETED, "", "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
