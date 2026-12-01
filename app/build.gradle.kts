@@ -1,8 +1,24 @@
+import java.util.Base64
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
+}
+
+// The logo images are stored as base64 text (logo_header.webp.b64 and
+// logo_splash.webp.b64 in this module dir) because the push route cannot
+// store raw binary. Decode them into res/drawable at configuration time so
+// the Android resource merger finds them as R.drawable.logo_header and
+// R.drawable.logo_splash.
+listOf("logo_header", "logo_splash").forEach { name ->
+  val encoded = file("$name.webp.b64")
+  val decoded = file("src/main/res/drawable/$name.webp")
+  if (encoded.exists()) {
+    decoded.parentFile.mkdirs()
+    decoded.writeBytes(Base64.getDecoder().decode(encoded.readText().trim()))
+  }
 }
 
 android {
@@ -13,8 +29,8 @@ android {
     applicationId = "com.example"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.0.1"
+    versionCode = 3
+    versionName = "1.0.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
