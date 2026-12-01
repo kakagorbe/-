@@ -5,9 +5,11 @@ import com.example.data.local.db.dao.TitleMappingDao
 import com.example.data.local.db.entity.BrokenLinkReportEntity
 import com.example.data.mapper.AniListMapper
 import com.example.data.remote.anilist.AniListRemoteDataSource
+import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.common.map
 import com.example.data.remote.streaming.FilmjooApiClient
+import com.example.data.remote.streaming.FilmjooSearchResult
 import com.example.data.remote.streaming.ResolvedStreamsResult
 import com.example.data.remote.streaming.StreamAudioType
 import com.example.data.remote.streaming.StreamingFallbackResolver
@@ -30,16 +32,17 @@ class AnimeRepositoryImpl(
   private val filmjooApiClient: FilmjooApiClient? = null,
 ) : AnimeRepository {
 
-  private data class CachedPlayability(
-    val playable: Boolean,
-    val checkedAtMs: Long,
-  )
+  // 1.0.4: ids whose details were served from the Filmjoo fallback (see
+  // buildFallbackDetails). Internal only — the Anime model has no fallback
+  // flag yet (that needs a field on Anime itself, in domain/model/Anime.kt);
+  // until that field exists this set is the record of which details came
+  // from the fallback, so a later UI badge can read it via
+  // isFallbackDetails(). Memory-only: nothing is persisted to disk.
+  private val fallbackDetailIds = mutableSetOf<Int>()
 
-  // 1.0.2: in-memory playability cache for isPlayableInSources — a probe is
-  // up to 4 network calls, so a per-item probe must never repeat within the
-  // TTL. Bounded (LRU-ish: eldest first key is dropped) and memory-only:
-  // nothing about source availability is persisted to disk.
-  private val playabilityCache = LinkedHashMap<Int, CachedPlayability>()
+  /** Internal only: true when this anime's details last came from the fallback. */
+  internal fun isFallbackDetails(animeId: Int): Boolean =
+    synchronized(fallbackDetailIds) { animeId in fallbackDetailIds }
 
   override suspend fun getTrendingAnime(
     page: Int,
@@ -286,10 +289,104 @@ class AnimeRepositoryImpl(
   override suspend fun getAnimeDetails(
     animeId: Int,
     forceRefresh: Boolean,
-  ): NetworkResult<Anime> =
-    remoteDataSource
-      .fetchAnimeDetails(animeId = animeId, forceRefresh = forceRefresh)
-      .map(AniListMapper::toDomain)
+  ): NetworkResult<Anime> {
+    val result =
+      remoteDataSource
+        .fetchAnimeDetails(animeId = animeId, forceRefresh = forceRefresh)
+        .map(AniListMapper::toDomain)
+    // 1.0.4: metadata fallback. When AniList fails with a network/timeout
+    // error, details are rebuilt from the Filmjoo search API instead of
+    // failing the whole details screen. The data source already falls back
+    // to its stale disk cache for the same failures, so this only runs
+    // when there is no cached details either. Any other failure (404,
+    // unknown id, GraphQL/parse error, rate limit, server error) is
+    // returned as-is — the fallback must never mask "this anime does not
+    // exist". The normal path is untouched when AniList answers.
+    if (result is NetworkResult.Error && isNetworkFailure(result.failure)) {
+      val fallback = buildFallbackDetails(animeId)
+      if (fallback != null) return NetworkResult.Success(fallback)
+    }
+    return result
+  }
+
+  /**
+   * 1.0.4: builds fallback details for [animeId] from the Filmjoo search
+   * API (titleFa/titleEn/poster/rating/synopsis — the API's own fields).
+   * Only the user's own saved title mappings know this id's titles
+   * (AniList just failed, so there is nothing else to search with), so
+   * without a mapping for this anime there is no fallback and null is
+   * returned. The best-matching search hit wins, scored with the same
+   * thresholds the streaming matchers use ([TitleMatcher.findBestMatch]:
+   * similarity >= 0.80, token similarity >= 0.5, shared token >= 3
+   * chars). The episode list stays empty — episode counts are not in
+   * the search response and episode numbers are never invented; the
+   * episode list still comes from the streaming resolve path at tap
+   * time, and the details screen already shows its empty-episodes card
+   * for an empty list. Never throws: any failure here returns null and
+   * the caller returns the original AniList error.
+   */
+  private suspend fun buildFallbackDetails(animeId: Int): Anime? {
+    val client = filmjooApiClient ?: return null
+    val candidates =
+      runCatching { titleMappingDao.getForAnime(animeId) }
+        .getOrNull()
+        .orEmpty()
+        .flatMap { mapping ->
+          listOfNotNull(
+            mapping.preferredSourceQuery?.takeIf { it.isNotBlank() },
+            mapping.persianTitle.takeIf { it.isNotBlank() },
+            mapping.englishTitle?.takeIf { it.isNotBlank() },
+            mapping.romajiTitle?.takeIf { it.isNotBlank() },
+          )
+        }
+        .distinct()
+    if (candidates.isEmpty()) return null
+    // Plain mutable list (not buildList): search() is suspend and the
+    // buildList builder lambda is not.
+    val hits = mutableListOf<FilmjooSearchResult>()
+    for (candidate in candidates) {
+      val found = runCatching { client.search(candidate) }.getOrNull().orEmpty()
+      hits.addAll(found)
+    }
+    val distinctHits = hits.distinctBy { it.slug }
+    var bestHit: FilmjooSearchResult? = null
+    var bestScore = 0.0
+    for (hit in distinctHits) {
+      val scrapedTitles =
+        listOf(hit.titleFa, hit.titleEn).filter { it.isNotBlank() }
+      if (scrapedTitles.isEmpty()) continue
+      val match = TitleMatcher.findBestMatch(candidates, scrapedTitles) ?: continue
+      if (match.score > bestScore) {
+        bestScore = match.score
+        bestHit = hit
+      }
+    }
+    val hit = bestHit ?: return null
+    val titleEn = hit.titleEn.takeIf { it.isNotBlank() }
+    val titleFa = hit.titleFa.takeIf { it.isNotBlank() }
+    val displayTitle = titleEn ?: titleFa ?: return null
+    val fallback =
+      Anime(
+        id = animeId,
+        // romajiTitle is non-null, so the best available title stands in
+        // when there is no Latin title (Persian-only hit).
+        romajiTitle = displayTitle,
+        englishTitle = titleEn,
+        nativeTitle = null,
+        displayTitle = displayTitle,
+        // The search API's MAL rating (0-10) on the AniList 0-100 scale.
+        averageScore =
+          hit.ratingMal?.let { (it * 10).toInt().coerceIn(0, 100) },
+        description = hit.synopsis,
+        coverImageUrl = hit.posterUrl,
+      )
+    synchronized(fallbackDetailIds) { fallbackDetailIds += animeId }
+    return fallback
+  }
+
+  /** 1.0.4: only network/timeout failures may trigger the metadata fallback. */
+  private fun isNetworkFailure(failure: NetworkFailure): Boolean =
+    failure is NetworkFailure.NoInternet || failure is NetworkFailure.Timeout
 
   override suspend fun resolveEpisodeStreams(
     anime: Anime,
@@ -309,33 +406,14 @@ class AnimeRepositoryImpl(
   }
 
   override suspend fun isPlayableInSources(anime: Anime): Boolean {
-    synchronized(playabilityCache) {
-      val cached = playabilityCache[anime.id]
-      if (cached != null &&
-        System.currentTimeMillis() - cached.checkedAtMs <
-          AnimeRepository.PLAYABILITY_CACHE_TTL_HOURS * 60 * 60 * 1000L
-      ) {
-        return cached.playable
-      }
-    }
-    val playable =
-      streamingFallbackResolver.hasPlayableStream(
-        titleCandidates = titleCandidatesFor(anime),
-        episodeNumber = 1,
-      )
-    // 1.0.3: only a playable result is cached. A "not playable" answer
-    // used to be cached for 6h, so one slow/failed probe hid the anime
-    // from the home lists for hours; now it is re-probed on next use.
-    if (playable) {
-      synchronized(playabilityCache) {
-        if (playabilityCache.size >= MAX_PLAYABILITY_CACHE_ENTRIES) {
-          playabilityCache.remove(playabilityCache.keys.firstOrNull())
-        }
-        playabilityCache[anime.id] =
-          CachedPlayability(playable, System.currentTimeMillis())
-      }
-    }
-    return playable
+    // 1.0.4: no-network stub. Home no longer probes playability (see
+    // HomeViewModel/HomeScreen): lists show metadata as-is and playability
+    // is decided only by resolving at tap time, so this probe — up to 4
+    // network calls per anime — has no callers left. The override stays
+    // only because AnimeRepository declares it; it always answers `true`
+    // (visible) and never touches the network. Delete it together with
+    // the interface method when the interface is next touched.
+    return true
   }
 
   override suspend fun reportBrokenLink(
@@ -363,8 +441,8 @@ class AnimeRepositoryImpl(
   /**
    * Title candidates for source matching: the user's own mappings first
    * (preferred query, Persian, English, Romaji), then the anime's AniList
-   * titles (english, romaji, native, synonyms). Shared by episode resolve
-   * and by the playability probe so both agree on what "this anime" means
+   * titles (english, romaji, native, synonyms). Used by episode resolve,
+   * so resolve and the details fallback agree on what "this anime" means
    * to the sources.
    */
   private suspend fun titleCandidatesFor(anime: Anime): List<String> {
@@ -382,7 +460,6 @@ class AnimeRepositoryImpl(
   }
 
   private companion object {
-    const val MAX_PLAYABILITY_CACHE_ENTRIES = 200
     const val SEARCH_MATCH_SIMILARITY = 0.80
   }
 }
