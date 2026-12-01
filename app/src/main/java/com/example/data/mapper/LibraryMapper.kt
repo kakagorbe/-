@@ -1,6 +1,7 @@
 package com.example.data.mapper
 
 import com.example.data.local.db.entity.ContinueWatchingItemEntity
+import com.example.data.local.db.entity.EpisodeProgressEntity
 import com.example.data.local.db.entity.TitleMappingEntity
 import com.example.data.local.db.entity.WatchlistItemEntity
 import com.example.data.remote.streaming.StreamAudioType
@@ -10,6 +11,7 @@ import com.example.domain.model.AnimeStatus
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.model.TitleMapping
 import com.example.domain.model.WatchlistAnime
+import com.example.domain.repository.EpisodeProgress
 
 object LibraryMapper {
 
@@ -79,6 +81,31 @@ object LibraryMapper {
       durationMs = durationMs,
       lastAudioType = lastAudioType.name,
       lastSourceName = lastSourceName,
+      updatedAtEpochMs = updatedAtEpochMs,
+    )
+
+  // 1.0.2: per-episode progress (table `episode_progress`). Note the
+  // ContinueWatching mapping above still resolves old stored values:
+  // rows saved before 1.0.2 may carry lastAudioType = "PERSIAN_DUB" — the
+  // enum entry is kept (deprecated) so valueOf keeps working and old rows
+  // keep loading instead of crashing the mapper.
+  fun EpisodeProgressEntity.toDomain(): EpisodeProgress =
+    EpisodeProgress(
+      animeId = animeId,
+      seasonNumber = seasonNumber,
+      episodeNumber = episodeNumber,
+      positionMs = positionMs,
+      durationMs = durationMs,
+      updatedAtEpochMs = updatedAtEpochMs,
+    )
+
+  fun EpisodeProgress.toEntity(): EpisodeProgressEntity =
+    EpisodeProgressEntity(
+      animeId = animeId,
+      seasonNumber = seasonNumber,
+      episodeNumber = episodeNumber,
+      positionMs = positionMs,
+      durationMs = durationMs,
       updatedAtEpochMs = updatedAtEpochMs,
     )
 
