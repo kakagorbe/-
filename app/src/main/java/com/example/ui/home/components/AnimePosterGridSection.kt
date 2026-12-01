@@ -38,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,6 +85,11 @@ fun LazyListScope.animePosterCarouselSection(
   parallaxOffset: ParallaxOffset = ParallaxOffset(),
   sharedTransitionScope: SharedTransitionScope? = null,
   animatedVisibilityScope: AnimatedVisibilityScope? = null,
+  // 1.0.2: called once per item when its card is composed (i.e. it is
+  // visible, or about to be, in the carousel) so the caller can lazily
+  // probe whether the item is playable in the sources. Never called for
+  // items the user never scrolls to.
+  onItemVisible: ((Anime) -> Unit)? = null,
   onSeeAllClick: (() -> Unit)?,
   onAnimeClick: (Anime, String) -> Unit,
 ) {
@@ -117,6 +123,10 @@ fun LazyListScope.animePosterCarouselSection(
           items = displayed,
           key = { anime -> "${sectionKey}_item_${anime.id}" },
         ) { anime ->
+          // LaunchedEffect keyed on the id: fires when this card first
+          // composes (becomes visible) and re-fires only if the id changes.
+          // The ViewModel dedupes, so a recomposition never re-probes.
+          LaunchedEffect(anime.id) { onItemVisible?.invoke(anime) }
           val sharedKey = "${sectionKey}_poster_${anime.id}"
           AnimePosterGridCard(
             anime = anime,
