@@ -97,8 +97,8 @@
     <string name="cd_clear_search">پاک کردن جستجو</string>
     <string name="cd_toggle_view_mode">تغییر حالت نمایش</string>
     <string name="filter_all">همه</string>
-    <string name="filter_persian_dub">دوبله فارسی</string>
-    <string name="filter_persian_sub">زیرنویس فارسی</string>
+    <!-- 1.0.2: filter_persian_dub / filter_persian_sub حذف شدند — این فیلترها
+         قبلاً هم از کد جستجو حذف شده بودند و هیچ ارجاعی به آن‌ها نمانده بود. -->
     <string name="filter_current_season">فصل جاری</string>
     <string name="search_empty_title">نتیجه‌ای یافت نشد</string>
     <string name="search_empty_subtitle">عبارت دیگری را امتحان کنید یا فیلتر فعال را تغییر دهید.</string>
@@ -127,8 +127,6 @@
     <string name="cd_play_episode">پخش قسمت</string>
 
     <!-- Phase 8 Video Player, WebView & Streaming Sources -->
-    <string name="resolving_stream_title">در حال یافتن لینک پخش...</string>
-    <string name="resolving_stream_subtitle">بررسی خودکار منابع: فیلم‌جو ← بلبل جان ← انیمکس ← دلفان انیمه</string>
     <string name="stream_error_title">لینک مستقیم یافت نشد</string>
     <string name="stream_open_adfree_browser">باز کردن در مرورگر بدون تبلیغ</string>
     <string name="stream_add_title_mapping">تنظیم عنوان جستجو برای منابع</string>
@@ -210,7 +208,8 @@
     <string name="settings_msg_index_refreshed">ایندکس انیمه‌ها با موفقیت تازه‌سازی شد.</string>
     <string name="settings_msg_index_refresh_failed">تازه‌سازی ایندکس ناموفق بود؛ دوباره تلاش کنید.</string>
     <string name="settings_about_version">نسخه %1$s</string>
-    <string name="settings_about_desc">مهر انیمه یک پخش‌کننده سینمایی انیمه و انیمیشن با پشتیبانی کامل از زبان فارسی، منابع پخش هوشمند و دانلود آفلاین است.</string>
+    <!-- 1.0.2: متن پیشنهادی ساب‌ایجنت تنظیمات — بدون اسم منبع و بدون دوبله. -->
+    <string name="settings_about_desc">مهر انیمه یک پخش‌کننده سینمایی انیمه و انیمیشن با پشتیبانی کامل از زبان فارسی، زیرنویس فارسی و دانلود آفلاین است.</string>
 
     <!-- Phase 9 Library Screen -->
     <string name="library_title">کتابخانه من</string>
@@ -246,11 +245,13 @@
     <!-- Phase 11 Final Polish, About Us, Terms & Missing States -->
     <string name="settings_about_us_title">درباره ما</string>
     <string name="settings_about_us_subtitle">آشنایی با تیم توسعه و مأموریت مهر انیمه</string>
-    <string name="settings_about_us_body">مهر انیمه با هدف ارائه تجربه‌ای سینمایی، سریع و بدون تبلیغات آزاردهنده برای علاقه‌مندان به انیمه و انیمیشن در ایران طراحی شده است.\n\n• همگام‌سازی خودکار فهرست‌ها و مشخصات فنی با پایگاه‌داده انی‌لیست\n• پشتیبانی از دوبله فارسی و زیرنویس فارسی با جستجوی هوشمند چندمنبعی\n• پخش‌کننده بومی مدیا۳ با تنظیمات دلخواه زیرنویس، سرعت و کیفیت\n• دانلود آفلاین پس‌زمینه با قابلیت توقف و ادامه</string>
+    <!-- 1.0.2: متن پیشنهادی ساب‌ایجنت تنظیمات — بدون اسم منبع و بدون دوبله. -->
+    <string name="settings_about_us_body">مهر انیمه با هدف ارائه تجربه‌ای سینمایی، سریع و بدون تبلیغات آزاردهنده برای علاقه‌مندان به انیمه و انیمیشن در ایران طراحی شده است.\n\n• فهرست‌ها و مشخصات انیمه‌ها همیشه به‌روز\n• پشتیبانی از زیرنویس فارسی با جستجوی هوشمند\n• پخش‌کننده بومی مدیا۳ با تنظیمات دلخواه زیرنویس، سرعت و کیفیت\n• دانلود آفلاین پس‌زمینه با قابلیت توقف و ادامه</string>
 
     <string name="settings_terms_title">قوانین و مقررات</string>
     <string name="settings_terms_subtitle">حریم خصوصی، سلب مسئولیت و شرایط استفاده</string>
-    <string name="settings_terms_body">۱. حریم خصوصی: مهر انیمه هیچ حساب کاربری اجباری ندارد و اطلاعات لیست تماشا، تاریخچه و تنظیمات شما به‌صورت محلی روی دستگاه ذخیره می‌شود.\n\n۲. محتوا و حقوق نشر: اطلاعات، پوسترها و توضیحات از انی‌لیست دریافت می‌شوند و لینک‌های پخش از منابع عمومی در دسترس استخراج می‌گردند. مسئولیت استفاده قانونی از محتوا بر عهده کاربر است.\n\n۳. دسترسی‌ها: دسترسی اعلان (در اندروید ۱۳ و بالاتر) صرفاً برای نمایش وضعیت تکمیل دانلودها استفاده می‌شود.</string>
+    <!-- 1.0.2: بند ۲ با متن پیشنهادی ساب‌ایجنت تنظیمات عوض شد؛ بندهای ۱ و ۳ دست نخورده‌اند. -->
+    <string name="settings_terms_body">۱. حریم خصوصی: مهر انیمه هیچ حساب کاربری اجباری ندارد و اطلاعات لیست تماشا، تاریخچه و تنظیمات شما به‌صورت محلی روی دستگاه ذخیره می‌شود.\n\n۲. محتوا و حقوق نشر: اطلاعات، پوسترها و توضیحات انیمه‌ها از منابع عمومی در دسترس دریافت می‌شوند و لینک‌های پخش از منابع عمومی استخراج می‌گردند. مسئولیت استفاده قانونی از محتوا بر عهده کاربر است.\n\n۳. دسترسی‌ها: دسترسی اعلان (در اندروید ۱۳ و بالاتر) صرفاً برای نمایش وضعیت تکمیل دانلودها استفاده می‌شود.</string>
     <string name="action_close">بستن</string>
 
     <string name="library_tab_watchlist">لیست تماشا</string>
@@ -350,15 +351,10 @@
     <string name="relation_other">مرتبط</string>
 
     <string name="audio_raw">نسخه اصلی</string>
-    <string name="audio_choice_title">دوبله می‌خوای یا زیرنویس؟</string>
-    <string name="audio_choice_play_sub">پخش با زیرنویس فارسی</string>
-    <string name="audio_choice_play_dub">پخش با دوبله فارسی</string>
     <string name="player_audio_label">صدا</string>
-    <string name="audio_switch_not_found">برای این قسمت %1$s پیدا نشد.</string>
-    <string name="source_delfan">دلفان انیمه</string>
-    <string name="source_bolbol_jan">بلبل جان</string>
-    <string name="source_filmjoo">فیلم‌جو</string>
-    <string name="source_animex">انیمکس</string>
+    <!-- 1.0.2: source_delfan / source_bolbol_jan / source_filmjoo / source_animex
+         حذف شدند — تنها ارجاعش‌ها StreamingSource.labelRes بود که آن هم حذف
+         شد؛ اسم منبع‌ها فقط در کد داخلی (نام کلاس/لاگ) می‌ماند. -->
     <string name="anime_untitled">بدون عنوان</string>
 
     <string name="err_no_internet">اتصال اینترنت برقرار نیست. لطفاً شبکه خود را بررسی کنید.</string>
@@ -389,4 +385,39 @@
     <string name="episode_fallback_title">قسمت %1$s</string>
     <string name="details_watchlist_added_toast">به لیست تماشای شما اضافه شد</string>
     <string name="details_watchlist_removed_toast">از لیست تماشا حذف شد</string>
+
+    <!-- 1.0.2 wiring: رشته‌های جدید پخش‌کننده و جزئیات (متن‌های ثابت کد به اینجا منتقل شدند) -->
+    <string name="player_subtitle_font_family">فونت زیرنویس</string>
+    <string name="player_subtitle_font_default">پیش‌فرض</string>
+    <string name="player_subtitle_font_sans">سانس</string>
+    <string name="player_subtitle_font_serif">سریف</string>
+    <string name="player_subtitle_font_mono">مونو</string>
+    <string name="player_subtitle_bold">پررنگ</string>
+    <string name="player_subtitle_position">موقعیت زیرنویس</string>
+    <string name="player_subtitle_position_bottom">پایین</string>
+    <string name="player_subtitle_position_normal">معمولی</string>
+    <string name="player_subtitle_position_top">بالا</string>
+    <string name="player_subtitle_sync">همگام‌سازی زیرنویس</string>
+    <string name="player_subtitle_sync_hint">مثبت یعنی زیرنویس دیرتر نشان داده شود؛ منفی یعنی زودتر.</string>
+    <string name="player_subtitle_sync_offset_seconds">%1$s ثانیه</string>
+    <string name="player_seek_forward_feedback">۱۰ ثانیه جلوتر</string>
+    <string name="player_seek_backward_feedback">۱۰ ثانیه عقب‌تر</string>
+    <string name="player_report_broken_link">گزارش لینک خراب</string>
+    <string name="player_report_broken_link_done">گزارش ثبت شد.</string>
+    <string name="player_report_broken_link_failed">ثبت گزارش ناموفق بود؛ دوباره تلاش کنید.</string>
+    <string name="cd_previous_episode">قسمت قبلی</string>
+    <string name="cd_next_episode">قسمت بعدی</string>
+    <string name="cd_unlock">باز کردن قفل</string>
+    <string name="player_lock">قفل</string>
+
+    <string name="details_continue_playback">ادامه پخش</string>
+    <string name="details_episode_watched">دیده شده</string>
+    <string name="details_last_watched_episode">آخرین قسمت دیده‌شده</string>
+    <string name="details_highest_watched">تا قسمت %1$s دیده شده</string>
+    <string name="details_highest_watched_season">تا %1$s، قسمت %2$s دیده شده</string>
+    <string name="details_report_broken_link">گزارش لینک خراب</string>
+    <string name="details_report_broken_link_done">گزارش ثبت شد.</string>
+    <string name="details_report_broken_link_failed">ثبت گزارش ناموفق بود؛ دوباره تلاش کنید.</string>
+    <string name="details_download_quality_title">کیفیت دانلود</string>
+    <string name="action_download">دانلود</string>
 </resources>
