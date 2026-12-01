@@ -269,7 +269,7 @@ class WebViewPlayerActivity : ComponentActivity() {
                       if (referer.isNotBlank()) mapOf("Referer" to referer) else emptyMap()
                     // M-P6: restore the saved state instead of reloading after rotation;
                     // if the restore fails, fall back to a fresh load.
-                    val restored = savedWebViewState?.let { restoreState(it) } ?: false
+                    val restored = savedWebViewState?.let { restoreState(it) } == true
                     savedWebViewState = null
                     if (!restored) {
                       loadUrl(initialUrl, headers)
