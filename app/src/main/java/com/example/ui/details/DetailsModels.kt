@@ -1,11 +1,11 @@
 package com.example.ui.details
 
 import com.example.data.remote.streaming.ResolvedStreamsResult
-import com.example.data.remote.streaming.StreamAudioType
 import com.example.domain.model.Anime
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.model.DownloadItem
 import com.example.domain.model.Episode
+import com.example.domain.repository.EpisodeProgress
 
 data class SeasonTabOption(
   val animeId: Int,
@@ -24,13 +24,11 @@ sealed interface StreamResolutionState {
 
   data class Resolving(
     val episodeNumber: Int,
-    val audioType: StreamAudioType,
   ) : StreamResolutionState
 
   data class Resolved(
     val anime: Anime,
     val episode: Episode,
-    val audioType: StreamAudioType,
     val result: ResolvedStreamsResult,
   ) : StreamResolutionState
 
@@ -38,16 +36,59 @@ sealed interface StreamResolutionState {
     val message: String,
     val anime: Anime,
     val episode: Episode,
-    val audioType: StreamAudioType,
   ) : StreamResolutionState
 }
 
-/** Shown when an episode has both a sub and a dub link: the user picks one. */
-data class AudioChoiceDialog(
+/**
+ * Quality picker shown before a download starts (1.0.2).
+ *
+ * 1.0.2: dub removed — there is no audio choice any more. An episode tap
+ * resolves Persian-subtitled links only and plays them directly.
+ * [StreamResolutionState] no longer carries an audio type: every resolved
+ * result is PERSIAN_SUB, and the player intent is always built with
+ * [com.example.data.remote.streaming.StreamAudioType.PERSIAN_SUB].
+ */
+data class DownloadQualityChoice(
   val episode: Episode,
-  val subResult: ResolvedStreamsResult,
-  val dubResult: ResolvedStreamsResult,
+  /** Distinct quality labels actually available for this episode, in source order. */
+  val qualities: List<String>,
+  /** Pre-selected label: the saved playback default when available, else the first quality. */
+  val selectedQuality: String,
 )
+
+/**
+ * Effective season of an episode for this screen: the season the source
+ * reports on the episode itself ([Episode.seasonNumber]), otherwise the
+ * position of the currently open anime among its season chain
+ * (the season-tab position), otherwise unknown (null — never "season 1").
+ */
+fun Episode.effectiveSeasonNumber(tabSeasonNumber: Int?): Int? =
+  seasonNumber ?: tabSeasonNumber
+
+/**
+ * Identity of one episode's progress row: (effective season, episode).
+ * Season 0 stands for "unknown season" so rows saved without a season
+ * still have a stable key.
+ */
+fun episodeProgressKey(episode: Episode, tabSeasonNumber: Int?): Pair<Int, Int> =
+  (episode.effectiveSeasonNumber(tabSeasonNumber) ?: 0) to episode.episodeNumber
+
+/**
+ * Looks up one episode's progress: exact (season, episode) match first;
+ * falls back to any row for the same episode number (latest update wins).
+ * The fallback exists because the player may save a row before it knows
+ * the season — see NOTES.md. Episode numbers alone are never the identity
+ * when a season-aware row exists.
+ */
+fun Map<Pair<Int, Int>, EpisodeProgress>.progressFor(
+  episode: Episode,
+  tabSeasonNumber: Int?,
+): EpisodeProgress? {
+  this[episodeProgressKey(episode, tabSeasonNumber)]?.let { return it }
+  return values
+    .filter { it.episodeNumber == episode.episodeNumber }
+    .maxByOrNull { it.updatedAtEpochMs }
+}
 
 sealed interface DetailsUiState {
   data object Loading : DetailsUiState
@@ -60,7 +101,15 @@ sealed interface DetailsUiState {
     val continueProgress: ContinueWatchingProgress? = null,
     val seasonTabs: List<SeasonTabOption> = emptyList(),
     val selectedSeasonAnimeId: Int = anime.id,
+    /** 1-based position of this anime among its season chain, null when unknown. */
+    val currentSeasonNumber: Int? = null,
     val episodeDownloads: Map<Int, DownloadItem> = emptyMap(),
-    val audioChoiceDialog: AudioChoiceDialog? = null,
+    /** Per-episode progress, keyed by (effective season, episode number). */
+    val episodeProgressByKey: Map<Pair<Int, Int>, EpisodeProgress> = emptyMap(),
+    /** Highest (season, episode) with a saved position > 0, or null when nothing watched. */
+    val highestWatchedEpisode: EpisodeProgress? = null,
+    val downloadQualityDialog: DownloadQualityChoice? = null,
+    /** (effective season, episode) pairs whose broken link was already reported. */
+    val reportedBrokenLinks: Set<Pair<Int, Int>> = emptySet(),
   ) : DetailsUiState
 }
