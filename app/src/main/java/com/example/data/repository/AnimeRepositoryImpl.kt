@@ -45,13 +45,15 @@ class AnimeRepositoryImpl(
     page: Int,
     forceRefresh: Boolean,
   ): NetworkResult<PagedAnimeResult> =
-    // 1.0.2 (freshness): home feeds are always re-fetched on load — the
-    // 5-min page cache plus a ViewModel that loads once per lifetime used
-    // to leave hours-old lists on screen. Same for latest / top rated /
-    // airing / completed below. Offline, the data source still falls back
-    // to its disk cache (max 24 h) instead of failing outright.
+    // 1.0.3: the caller's forceRefresh is honoured now. 1.0.2 hardcoded
+    // true here, which also forced every SearchViewModel discover load
+    // (its calls use the default false) and made the 5-min page cache
+    // dead weight. Freshness on returning home is still enforced by
+    // HomeViewModel.refreshOnReturn (re-fetch after 60s); pull-to-refresh
+    // and section retry pass forceRefresh = true. Offline, the data
+    // source still falls back to its disk cache (max 24 h).
     remoteDataSource
-      .fetchTrendingAnime(page = page, forceRefresh = true)
+      .fetchTrendingAnime(page = page, forceRefresh = forceRefresh)
       .map(AniListMapper::toPagedDomain)
 
   override suspend fun getLatestUpdatingAnime(
@@ -59,7 +61,7 @@ class AnimeRepositoryImpl(
     forceRefresh: Boolean,
   ): NetworkResult<PagedAnimeResult> =
     remoteDataSource
-      .fetchLatestUpdatingAnime(page = page, forceRefresh = true)
+      .fetchLatestUpdatingAnime(page = page, forceRefresh = forceRefresh)
       .map(AniListMapper::toPagedDomain)
 
   override suspend fun getTopRatedAnime(
@@ -67,7 +69,7 @@ class AnimeRepositoryImpl(
     forceRefresh: Boolean,
   ): NetworkResult<PagedAnimeResult> =
     remoteDataSource
-      .fetchTopRatedAnime(page = page, forceRefresh = true)
+      .fetchTopRatedAnime(page = page, forceRefresh = forceRefresh)
       .map(AniListMapper::toPagedDomain)
 
   override suspend fun getAnimeByGenre(
@@ -86,31 +88,32 @@ class AnimeRepositoryImpl(
     // 1.0.2: the weekly schedule must never go stale. The page cache TTL
     // was already short (5 min in memory), but the home ViewModel loads its
     // feeds once per lifetime, so a list fetched at app start could sit on
-    // screen for the whole session. The weekly section is therefore always
-    // re-fetched from the network whenever it is (re)loaded — pull-to-refresh
-    // and section retry already pass forceRefresh = true; this makes every
-    // other load behave the same. Offline, the data source still falls back
-    // to its disk cache (max 24 h) instead of failing outright.
+    // screen for the whole session. 1.0.3: the weekly section is therefore
+    // re-fetched whenever loadHomeFeeds runs with forceRefresh = true —
+    // pull-to-refresh, section retry, and returning home (after 60s) all
+    // pass true; only the init load and Search discover loads may use the
+    // 5-min cache. Offline, the data source still falls back to its disk
+    // cache (max 24 h) instead of failing outright.
     remoteDataSource
-      .fetchWeeklyReleaseAnime(page = page, forceRefresh = true)
+      .fetchWeeklyReleaseAnime(page = page, forceRefresh = forceRefresh)
       .map(AniListMapper::toPagedDomain)
 
   override suspend fun getAiringAnime(
     page: Int,
     forceRefresh: Boolean,
   ): NetworkResult<PagedAnimeResult> =
-    // 1.0.2 (freshness): always re-fetch, like the other home feeds above.
+    // 1.0.3: honours forceRefresh, like the other home feeds above.
     remoteDataSource
-      .fetchAiringAnime(page = page, forceRefresh = true)
+      .fetchAiringAnime(page = page, forceRefresh = forceRefresh)
       .map(AniListMapper::toPagedDomain)
 
   override suspend fun getCompletedAnime(
     page: Int,
     forceRefresh: Boolean,
   ): NetworkResult<PagedAnimeResult> =
-    // 1.0.2 (freshness): always re-fetch, like the other home feeds above.
+    // 1.0.3: honours forceRefresh, like the other home feeds above.
     remoteDataSource
-      .fetchCompletedAnime(page = page, forceRefresh = true)
+      .fetchCompletedAnime(page = page, forceRefresh = forceRefresh)
       .map(AniListMapper::toPagedDomain)
 
   override suspend fun browseAnime(
