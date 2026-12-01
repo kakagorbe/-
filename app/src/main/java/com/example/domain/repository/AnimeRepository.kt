@@ -75,5 +75,9 @@ interface AnimeRepository {
     anime: Anime,
     episodeNumber: Int,
     audioType: StreamAudioType,
+    // 1-based position of this anime among its season chain (AniList
+    // relations), when the caller knows it — sources with per-season
+    // catalogues (Bolbol Jan) filter on it. Null means "unknown".
+    seasonNumber: Int? = null,
   ): NetworkResult<ResolvedStreamsResult>
 }
