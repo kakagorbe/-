@@ -34,8 +34,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.MovieFilter
+import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
@@ -116,8 +118,8 @@ fun DetailsScreen(
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
       // M-P11: only start the download when the permission was actually granted.
       if (granted) {
-        pendingDownloadTarget?.let { (ep, audio) ->
-          viewModel.resolveAndDownload(ep, audio, preferredQualityLabel)
+        pendingDownloadTarget?.let { (ep, _) ->
+          viewModel.resolveAndDownload(ep, preferredQualityLabel)
         }
       } else {
         toastState.show(context.getString(R.string.downloads_permission_denied_msg), isError = true)
@@ -125,19 +127,19 @@ fun DetailsScreen(
       pendingDownloadTarget = null
     }
 
-  fun startDownloadWithPermission(anime: Anime, episode: Episode, audioType: StreamAudioType) {
-    onDownloadEpisode(anime, episode, audioType)
+  fun startDownloadWithPermission(anime: Anime, episode: Episode) {
+    onDownloadEpisode(anime, episode, StreamAudioType.PERSIAN_SUB)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       val granted =
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
           PackageManager.PERMISSION_GRANTED
       if (!granted) {
-        pendingDownloadTarget = episode to audioType
+        pendingDownloadTarget = episode to StreamAudioType.PERSIAN_SUB
         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         return
       }
     }
-    viewModel.resolveAndDownload(episode, audioType, preferredQualityLabel)
+    viewModel.resolveAndDownload(episode, preferredQualityLabel)
   }
 
   LaunchedEffect(Unit) {
@@ -301,7 +303,6 @@ fun DetailsScreen(
             DetailsActionSection(
               isInWatchlist = state.isInWatchlist,
               continueProgress = state.continueProgress,
-              selectedAudioType = state.selectedAudioType,
               onPlayClick = {
                 val targetEpNumber = state.continueProgress?.episodeNumber ?: 1
                 val targetEp =
@@ -324,8 +325,12 @@ fun DetailsScreen(
                           "${context.getString(R.string.episode_prefix)} " +
                             toPersianNumber(targetEpNumber),
                       )
-                  onPlayEpisode(anime, episodeToPlay, state.selectedAudioType)
-                  viewModel.resolveAndPlay(episodeToPlay, state.selectedAudioType)
+                  // Resume plays with the audio type last used for this anime
+                  // (or Persian subtitle when there is none) — no dialog.
+                  val resumeAudio =
+                    state.continueProgress?.lastAudioType ?: StreamAudioType.PERSIAN_SUB
+                  onPlayEpisode(anime, episodeToPlay, resumeAudio)
+                  viewModel.resolveAndPlay(episodeToPlay, resumeAudio)
                 }
               },
               onToggleWatchlist = {
@@ -345,7 +350,6 @@ fun DetailsScreen(
                   Intent.createChooser(sendIntent, context.getString(R.string.details_share))
                 )
               },
-              onSelectAudioType = viewModel::selectAudioType,
             )
           }
 
@@ -380,11 +384,12 @@ fun DetailsScreen(
                 durationMinutes = anime.durationMinutes,
                 downloadItem = state.episodeDownloads[episode.episodeNumber],
                 onPlayEpisode = {
-                  onPlayEpisode(anime, episode, state.selectedAudioType)
-                  viewModel.resolveAndPlay(episode, state.selectedAudioType)
+                  // Episode tap: subtitle by default; if a dub exists too the
+                  // audio-choice dialog appears instead of playing at once.
+                  viewModel.askAndPlay(episode)
                 },
                 onDownloadEpisode = {
-                  startDownloadWithPermission(anime, episode, state.selectedAudioType)
+                  startDownloadWithPermission(anime, episode)
                 },
               )
             }
@@ -426,7 +431,6 @@ fun DetailsScreen(
             } else {
               StreamAudioType.PERSIAN_DUB
             }
-          viewModel.selectAudioType(altAudio)
           viewModel.resolveAndPlay(failedState.episode, altAudio)
         },
         onOpenMapping = { mappingDialogTarget = failedState },
@@ -436,7 +440,8 @@ fun DetailsScreen(
               failedState.anime.englishTitle?.takeIf { it.isNotBlank() }
                 ?: failedState.anime.romajiTitle
             )
-          val url = "${StreamingSource.DELFAN.baseUrl}/?s=$query"
+          // Filmjoo's site search — Delfan has no verified endpoint.
+          val url = "${StreamingSource.FILMJOO.baseUrl}/?s=$query"
           viewModel.clearResolutionState()
           val failedEpTitle =
             failedState.episode.title.ifBlank {
@@ -450,12 +455,23 @@ fun DetailsScreen(
               context = context,
               url = url,
               title = "${failedState.anime.displayTitle} - $failedEpTitle",
-              sourceName = StreamingSource.DELFAN.persianName,
-              referer = StreamingSource.DELFAN.baseUrl,
+              sourceName = StreamingSource.FILMJOO.persianName,
+              referer = StreamingSource.FILMJOO.baseUrl,
             )
           )
         },
         onDismiss = viewModel::clearResolutionState,
+      )
+    }
+
+    // Audio Choice Dialog: this episode has both a subtitle and a dub link.
+    val audioChoice = (uiState as? DetailsUiState.Success)?.audioChoiceDialog
+    if (audioChoice != null) {
+      AudioChoiceDialog(
+        episode = audioChoice.episode,
+        onPlayWithSubtitles = { viewModel.playAudioChoice(StreamAudioType.PERSIAN_SUB) },
+        onPlayWithDub = { viewModel.playAudioChoice(StreamAudioType.PERSIAN_DUB) },
+        onDismiss = viewModel::dismissAudioChoice,
       )
     }
 
@@ -640,6 +656,81 @@ private fun StreamFailedDialog(
       TextButton(
         onClick = onDismiss,
         modifier = Modifier.minimumInteractiveComponentSize().testTag("stream_dismiss_button"),
+      ) {
+        Text(text = stringResource(R.string.action_cancel))
+      }
+    },
+  )
+}
+
+@Composable
+private fun AudioChoiceDialog(
+  episode: Episode,
+  onPlayWithSubtitles: () -> Unit,
+  onPlayWithDub: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    title = {
+      Text(
+        text = stringResource(R.string.audio_choice_title),
+        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+      )
+    },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          text =
+            episode.title.ifBlank {
+              stringResource(
+                R.string.episode_fallback_title,
+                toPersianNumber(episode.episodeNumber),
+              )
+            },
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedButton(
+          onClick = onPlayWithSubtitles,
+          shape = RoundedCornerShape(100.dp),
+          modifier =
+            Modifier.fillMaxWidth()
+              .minimumInteractiveComponentSize()
+              .testTag("audio_choice_sub_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.ClosedCaption,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(text = stringResource(R.string.audio_choice_play_sub))
+        }
+        OutlinedButton(
+          onClick = onPlayWithDub,
+          shape = RoundedCornerShape(100.dp),
+          modifier =
+            Modifier.fillMaxWidth()
+              .minimumInteractiveComponentSize()
+              .testTag("audio_choice_dub_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.RecordVoiceOver,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(text = stringResource(R.string.audio_choice_play_dub))
+        }
+      }
+    },
+    confirmButton = {},
+    dismissButton = {
+      TextButton(
+        onClick = onDismiss,
+        modifier = Modifier.minimumInteractiveComponentSize().testTag("audio_choice_cancel"),
       ) {
         Text(text = stringResource(R.string.action_cancel))
       }
