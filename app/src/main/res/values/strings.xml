@@ -128,7 +128,7 @@
 
     <!-- Phase 8 Video Player, WebView & Streaming Sources -->
     <string name="resolving_stream_title">در حال یافتن لینک پخش...</string>
-    <string name="resolving_stream_subtitle">بررسی خودکار منابع: فیلم‌جو ← بلبل جان ← دلفان انیمه</string>
+    <string name="resolving_stream_subtitle">بررسی خودکار منابع: فیلم‌جو ← بلبل جان ← انیمکس ← دلفان انیمه</string>
     <string name="stream_error_title">لینک مستقیم یافت نشد</string>
     <string name="stream_open_adfree_browser">باز کردن در مرورگر بدون تبلیغ</string>
     <string name="stream_add_title_mapping">تنظیم عنوان جستجو برای منابع</string>
@@ -358,6 +358,7 @@
     <string name="source_delfan">دلفان انیمه</string>
     <string name="source_bolbol_jan">بلبل جان</string>
     <string name="source_filmjoo">فیلم‌جو</string>
+    <string name="source_animex">انیمکس</string>
     <string name="anime_untitled">بدون عنوان</string>
 
     <string name="err_no_internet">اتصال اینترنت برقرار نیست. لطفاً شبکه خود را بررسی کنید.</string>
