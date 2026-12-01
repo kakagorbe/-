@@ -168,6 +168,27 @@
     <string name="settings_section_playback_quality">Playback &amp; Quality</string>
     <string name="settings_section_cache_index">Cache &amp; Index</string>
     <string name="settings_section_about">About</string>
+    <!-- 1.0.4: connectivity test -->
+    <string name="settings_connectivity_title">Connection test</string>
+    <string name="settings_connectivity_desc">Checks whether the info server and the playback servers are reachable from your internet. If playback gets stuck, this shows whether the problem is your connection or the app.</string>
+    <string name="settings_connectivity_start">Start test</string>
+    <string name="settings_connectivity_retest">Test again</string>
+    <string name="settings_connectivity_testing">Checking…</string>
+    <string name="settings_connectivity_testing_servers">Checking servers…</string>
+    <string name="settings_connectivity_info_server">Info server</string>
+    <string name="settings_connectivity_stream_1">Playback server 1</string>
+    <string name="settings_connectivity_stream_2">Playback server 2</string>
+    <string name="settings_connectivity_stream_3">Playback server 3</string>
+    <string name="settings_connectivity_server">Server</string>
+    <string name="settings_connectivity_ok">Reachable</string>
+    <string name="settings_connectivity_err_dns">DNS error: server name not found</string>
+    <string name="settings_connectivity_err_timeout">Timeout: the server did not answer in 10 seconds</string>
+    <string name="settings_connectivity_err_tls">TLS error: secure connection failed</string>
+    <string name="settings_connectivity_err_http">HTTP error</string>
+    <string name="settings_connectivity_err_network">Network error: connection failed</string>
+    <string name="settings_connectivity_err_unknown">Unknown error</string>
+    <string name="settings_connectivity_code">Code %1$s</string>
+    <string name="settings_connectivity_duration">%1$s ms</string>
 
     <string name="settings_label_theme">App theme</string>
     <string name="settings_theme_emerald">Emerald</string>
@@ -268,6 +289,8 @@
     <string name="unit_kb">KB</string>
     <string name="continue_watched_percent">%1$s%% watched</string>
     <string name="player_error_default">Error loading the video stream</string>
+    <string name="player_buffering_timeout">Playback is stuck. Check your internet connection and try again.</string>
+    <string name="player_buffering_timeout_fallback">Loading is taking too long; trying another quality…</string>
     <string name="player_quality_standard">Standard quality</string>
     <string name="downloads_file_missing_msg">The video file was not found in device storage; you can download it again.</string>
 
