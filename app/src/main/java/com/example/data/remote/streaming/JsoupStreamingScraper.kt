@@ -2,6 +2,7 @@ package com.example.data.remote.streaming
 
 import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
+import com.example.data.remote.common.fetchTextCancellable
 import com.example.data.remote.common.safeNetworkCall
 import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
@@ -123,7 +124,14 @@ class JsoupStreamingScraper(
       }
     }
 
-  private fun fetchHtml(searchUrl: String, referer: String): String {
+  // 1.0.4 (group A follow-up): cancellable like the other fetchText
+  // helpers — the old blocking execute() ignored coroutine cancellation,
+  // so the 45 s resolve cap could not stop a hung scrape. Both callers
+  // are inside suspend scrapeEpisodeStreams, so no caller changes.
+  // fetchTextCancellable throws the same IllegalStateExceptions
+  // ("HTTP ${code}" / "Empty response body (HTTP ${code})"), and the
+  // request URL is never embedded in an error (URLs can carry queries).
+  private suspend fun fetchHtml(searchUrl: String, referer: String): String {
     val request =
       Request.Builder()
         .url(searchUrl)
@@ -133,17 +141,7 @@ class JsoupStreamingScraper(
         .header("Accept-Language", "fa-IR,fa;q=0.9,en-US;q=0.8,en;q=0.7")
         .build()
 
-    okHttpClient.newCall(request).execute().use { response ->
-      if (!response.isSuccessful) {
-        // Never embed the request URL in the error: URLs can carry queries.
-        throw IllegalStateException("HTTP ${response.code}")
-      }
-      val body = response.body?.string().orEmpty()
-      if (body.isBlank()) {
-        throw IllegalStateException("Empty response body (HTTP ${response.code})")
-      }
-      return body
-    }
+    return okHttpClient.fetchTextCancellable(request)
   }
 
   /**
