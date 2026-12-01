@@ -1,6 +1,7 @@
 package com.example.data.remote.streaming
 
 import com.example.data.remote.common.NetworkResult
+import com.example.data.remote.common.fetchTextCancellable
 import com.example.data.remote.common.safeNetworkCall
 import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,11 @@ import org.json.JSONObject
  * 1.0.2: dub removed — entries the API flags `is_dubbed` are dropped while
  * parsing, so only Persian-subtitled entries ever reach the caller. The
  * `is_dubbed` / `sub_dub_badge` fields are no longer kept on the models.
+ *
+ * 1.0.4: cancellable network — [fetchText] now uses enqueue + call.cancel(),
+ * so a stuck request is actually interrupted when the caller times out
+ * (the old blocking execute() had no suspension point, so the 45 s resolve
+ * cap could never fire mid-request).
  */
 data class FilmjooSearchResult(
   val titleFa: String,
@@ -339,7 +345,7 @@ class FilmjooApiClient(
     }
   }
 
-  private fun fetchText(url: String): String {
+  private suspend fun fetchText(url: String): String {
     val request =
       Request.Builder()
         .url(url)
@@ -348,14 +354,7 @@ class FilmjooApiClient(
         .header("Accept-Language", "fa-IR,fa;q=0.9,en-US;q=0.8,en;q=0.7")
         .header("Referer", "$FILMJOO_BASE/")
         .build()
-    okHttpClient.newCall(request).execute().use { response ->
-      if (!response.isSuccessful) {
-        throw IllegalStateException("HTTP ${response.code}")
-      }
-      val body = response.body?.string().orEmpty()
-      if (body.isBlank()) throw IllegalStateException("Empty response body (HTTP ${response.code})")
-      return body
-    }
+    return okHttpClient.fetchTextCancellable(request)
   }
 
   companion object {
