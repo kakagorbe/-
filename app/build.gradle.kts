@@ -1,1 +1,138 @@
-cGx1Z2lucyB7CiAgYWxpYXMobGlicy5wbHVnaW5zLmFuZHJvaWQuYXBwbGljYXRpb24pCiAgYWxpYXMobGlicy5wbHVnaW5zLmtvdGxpbi5jb21wb3NlKQogIGFsaWFzKGxpYnMucGx1Z2lucy5nb29nbGUuZGV2dG9vbHMua3NwKQogIGFsaWFzKGxpYnMucGx1Z2lucy5zZWNyZXRzKQp9CgphbmRyb2lkIHsKICBuYW1lc3BhY2UgPSAiY29tLmV4YW1wbGUiCiAgY29tcGlsZVNkayB7IHZlcnNpb24gPSByZWxlYXNlKDM2KSB7IG1pbm9yQXBpTGV2ZWwgPSAxIH0gfQoKICBkZWZhdWx0Q29uZmlnIHsKICAgIGFwcGxpY2F0aW9uSWQgPSAiY29tLmV4YW1wbGUiCiAgICBtaW5TZGsgPSAyNAogICAgdGFyZ2V0U2RrID0gMzYKICAgIHZlcnNpb25Db2RlID0gMgogICAgdmVyc2lvbk5hbWUgPSAiMS4wLjEiCgogICAgdGVzdEluc3RydW1lbnRhdGlvblJ1bm5lciA9ICJhbmRyb2lkeC50ZXN0LnJ1bm5lci5BbmRyb2lkSlVuaXRSdW5uZXIiCiAgfQoKICAvLyBEbyBub3QgcmVtb3ZlIG9yIG1vZGlmeSB0aGVzZSBzaWduaW5nQ29uZmlncy4gVGhleSBhcmUgbmVjZXNzYXJ5IGZvciBidWlsZGluZywgaW5zdGFsbGluZywKICAvLyBhbmQgdXBkYXRpbmcgQW5kcm9pZCBhcHBzIGluIEFJIFN0dWRpby4KICBzaWduaW5nQ29uZmlncyB7CiAgICBjcmVhdGUoInJlbGVhc2UiKSB7CiAgICAgIHZhbCBrZXlzdG9yZVBhdGggPSBTeXN0ZW0uZ2V0ZW52KCJLRVlTVE9SRV9QQVRIIikgPzogIiR7cm9vdERpcn0vbXktdXBsb2FkLWtleS5qa3MiCiAgICAgIHN0b3JlRmlsZSA9IGZpbGUoa2V5c3RvcmVQYXRoKQogICAgICBzdG9yZVBhc3N3b3JkID0gU3lzdGVtLmdldGVudigiU1RPUkVfUEFTU1dPUkQiKQogICAgICBrZXlBbGlhcyA9ICJ1cGxvYWQiCiAgICAgIGtleVBhc3N3b3JkID0gU3lzdGVtLmdldGVudigiS0VZX1BBU1NXT1JEIikKICAgIH0KICAgIGNyZWF0ZSgiZGVidWdDb25maWciKSB7CiAgICAgIHN0b3JlRmlsZSA9IGZpbGUoIiR7cm9vdERpcn0vZGVidWcua2V5c3RvcmUiKQogICAgICBzdG9yZVBhc3N3b3JkID0gImFuZHJvaWQiCiAgICAgIGtleUFsaWFzID0gImFuZHJvaWRkZWJ1Z2tleSIKICAgICAga2V5UGFzc3dvcmQgPSAiYW5kcm9pZCIKICAgIH0KICB9CgogIGJ1aWxkVHlwZXMgewogICAgcmVsZWFzZSB7CiAgICAgIGlzQ3J1bmNoUG5ncyA9IGZhbHNlCiAgICAgIGlzTWluaWZ5RW5hYmxlZCA9IHRydWUKICAgICAgaXNTaHJpbmtSZXNvdXJjZXMgPSB0cnVlCiAgICAgIHByb2d1YXJkRmlsZXMoZ2V0RGVmYXVsdFByb2d1YXJkRmlsZSgicHJvZ3VhcmQtYW5kcm9pZC1vcHRpbWl6ZS50eHQiKSwgInByb2d1YXJkLXJ1bGVzLnBybyIpCiAgICAgIC8vIERvIG5vdCByZW1vdmUgb3IgbW9kaWZ5IHRoaXMgc2lnbmluZ0NvbmZpZyBhc3NpZ25tZW50LiBJdCBpcyBuZWNlc3NhcnkgZm9yIEFuZHJvaWQgYXBwcyBpbgogICAgICAvLyBBSSBTdHVkaW8uCiAgICAgIHNpZ25pbmdDb25maWcgPSBzaWduaW5nQ29uZmlncy5nZXRCeU5hbWUoInJlbGVhc2UiKQogICAgfQogICAgZGVidWcgewogICAgICAvLyBEbyBub3QgcmVtb3ZlIG9yIG1vZGlmeSB0aGlzIHNpZ25pbmdDb25maWcgYXNzaWdubWVudC4gSXQgaXMgbmVjZXNzYXJ5IGZvciBBbmRyb2lkIGFwcHMgaW4KICAgICAgLy8gQUkgU3R1ZGlvLgogICAgICBzaWduaW5nQ29uZmlnID0gc2lnbmluZ0NvbmZpZ3MuZ2V0QnlOYW1lKCJkZWJ1Z0NvbmZpZyIpCiAgICB9CiAgfQogIGNvbXBpbGVPcHRpb25zIHsKICAgIHNvdXJjZUNvbXBhdGliaWxpdHkgPSBKYXZhVmVyc2lvbi5WRVJTSU9OXzExCiAgICB0YXJnZXRDb21wYXRpYmlsaXR5ID0gSmF2YVZlcnNpb24uVkVSU0lPTl8xMQogIH0KICBidWlsZEZlYXR1cmVzIHsKICAgIGNvbXBvc2UgPSB0cnVlCiAgICBidWlsZENvbmZpZyA9IHRydWUKICB9CiAgdGVzdE9wdGlvbnMgeyB1bml0VGVzdHMgeyBpc0luY2x1ZGVBbmRyb2lkUmVzb3VyY2VzID0gdHJ1ZSB9IH0KICBkZXBlbmRlbmNpZXNJbmZvIHsKICAgIGluY2x1ZGVJbkFwayA9IGZhbHNlCiAgICBpbmNsdWRlSW5CdW5kbGUgPSB0cnVlCiAgfQp9Cgprc3AgewogIGFyZygia3NwLmluY3JlbWVudGFsIiwgImZhbHNlIikKfQoKLy8gQ29uZmlndXJlIHRoZSBTZWNyZXRzIEdyYWRsZSBQbHVnaW4gdG8gdXNlIC5lbnYgYW5kIC5lbnYuZXhhbXBsZSBmaWxlcwovLyB0byBtYXRjaCB0aGUgY29udmVudGlvbiB1c2VkIGluIFdlYiBwcm9qZWN0cy4Kc2VjcmV0cyB7CiAgcHJvcGVydGllc0ZpbGVOYW1lID0gIi5lbnYiCiAgZGVmYXVsdFByb3BlcnRpZXNGaWxlTmFtZSA9ICIuZW52LmV4YW1wbGUiCn0KCi8vIFNvbWUgdW51c2VkIGRlcGVuZGVuY2llcyBhcmUgY29tbWVudGVkIG91dCBiZWxvdyBpbnN0ZWFkIG9mIGJlaW5nIHJlbW92ZWQuCi8vIFRoaXMgbWFrZXMgaXQgZWFzeSB0byBhZGQgdGhlbSBiYWNrIGluIHRoZSBmdXR1cmUgaWYgbmVlZGVkLgpkZXBlbmRlbmNpZXMgewogIGltcGxlbWVudGF0aW9uKHBsYXRmb3JtKGxpYnMuYW5kcm9pZHguY29tcG9zZS5ib20pKQogIC8vIGltcGxlbWVudGF0aW9uKGxpYnMuYWNjb21wYW5pc3QucGVybWlzc2lvbnMpCiAgaW1wbGVtZW50YXRpb24obGlicy5hbmRyb2lkeC5hY3Rpdml0eS5jb21wb3NlKQogIC8vIGltcGxlbWVudGF0aW9uKGxpYnMuYW5kcm9pZHguY2FtZXJhLmNhbWVyYTIpCiAgLy8gaW1wbGVtZW50YXRpb24obGlicy5hbmRyb2lkeC5jYW1lcmEuY29yZSkKICAvLyBpbXBsZW1lbnRhdGlvbihsaWJzLmFuZHJvaWR4LmNhbWVyYS5saWZlY3ljbGUpCiAgLy8gaW1wbGVtZW50YXRpb24obGlicy5hbmRyb2lkeC5jYW1lcmEudmlldykKICBpbXBsZW1lbnRhdGlvbihsaWJzLmFuZHJvaWR4LmNvbXBvc2UubWF0ZXJpYWwuaWNvbnMuY29yZSkKICBpbXBsZW1lbnRhdGlvbihsaWJzLmFuZHJvaWR4LmNvbXBvc2UubWF0ZXJpYWwuaWNvbnMuZXh0ZW5kZWQpCiAgaW1wbGVtZW50YXRpb24obGlicy5hbmRyb2lkeC5jb21wb3NlLm1hdGVyaWFsMykKICBpbXBsZW1lbnRhdGlvbihsaWJzLmFuZHJvaWR4LmNvbXBvc2UudWkpCiAgaW1wbGVtZW50YXRpb24obGlicy5hbmRyb2lkeC5jb21wb3NlLnVpLmdyYXBoaWNzKQogIGltcGxlbWVudGF0aW9uKGxpYnMuYW5kcm9pZHguY29tcG9zZS51aS50b29saW5nLnByZXZpZXcpCiAgaW1wbGVtZW50YXRpb24obGlicy5hbmRyb2lkeC5jb3JlLmt0eCkKICBpbXBsZW1lbnRhdGlvbihsaWJzLmFuZHJvaWR4LmRhdGFzdG9yZS5wcmVmZXJlbmNlcykKICBpbXBsZW1lbnRhdGlvbihsaWJzLmFuZHJvaWR4LmxpZmVjeWNsZS5ydW50aW1lLmNvbXBvc2UpCiAgaW1wbGVtZW50YXRpb24obGlicy5hbmRyb2lkeC5saWZlY3ljbGUucnVudGltZS5rdHgpCiAgaW1wbGVtZW50YXRpb24obGlicy5hbmRyb2lkeC5saWZlY3ljbGUudmlld21vZGVsLmNvbXBvc2UpCiAgaW1wbGVtZW50YXRpb24obGlicy5hbmRyb2lkeC5uYXZpZ2F0aW9uLmNvbXBvc2UpCiAgaW1wbGVtZW50YXRpb24obGlicy5hbmRyb2lkeC5tZWRpYTMuZXhvcGxheWVyKQogIGltcGxlbWVudGF0aW9uKGxpYnMuYW5kcm9pZHgubWVkaWEzLmV4b3BsYXllci5obHMpCiAgaW1wbGVtZW50YXRpb24obGlicy5hbmRyb2lkeC5tZWRpYTMuZGF0YXNvdXJjZS5va2h0dHApCiAgaW1wbGVtZW50YXRpb24obGlicy5hbmRyb2lkeC5tZWRpYTMudWkpCiAgaW1wbGVtZW50YXRpb24obGlicy5hbmRyb2lkeC5yb29tLmt0eCkKICBpbXBsZW1lbnRhdGlvbihsaWJzLmFuZHJvaWR4LnJvb20ucnVudGltZSkKICBpbXBsZW1lbnRhdGlvbihsaWJzLmFuZHJvaWR4LndvcmsucnVudGltZS5rdHgpCiAgaW1wbGVtZW50YXRpb24obGlicy5hbmRyb2lkeC5wYWxldHRlLmt0eCkKICBpbXBsZW1lbnRhdGlvbihsaWJzLmNvaWwuY29tcG9zZSkKICBpbXBsZW1lbnRhdGlvbihsaWJzLmNvbnZlcnRlci5tb3NoaSkKICBpbXBsZW1lbnRhdGlvbihsaWJzLmpzb3VwKQogIGltcGxlbWVudGF0aW9uKGxpYnMubG90dGllLmNvbXBvc2UpCiAgaW1wbGVtZW50YXRpb24obGlicy5rb3RsaW54LmNvcm91dGluZXMuYW5kcm9pZCkKICBpbXBsZW1lbnRhdGlvbihsaWJzLmtvdGxpbnguY29yb3V0aW5lcy5jb3JlKQogIGltcGxlbWVudGF0aW9uKGxpYnMubG9nZ2luZy5pbnRlcmNlcHRvcikKICBpbXBsZW1lbnRhdGlvbihsaWJzLm1vc2hpLmtvdGxpbikKICBpbXBsZW1lbnRhdGlvbihsaWJzLm9raHR0cCkKICAvLyBpbXBsZW1lbnRhdGlvbihsaWJzLnBsYXkuc2VydmljZXMubG9jYXRpb24pCiAgaW1wbGVtZW50YXRpb24obGlicy5yZXRyb2ZpdCkKICB0ZXN0SW1wbGVtZW50YXRpb24obGlicy5hbmRyb2lkeC5jb21wb3NlLnVpLnRlc3QuanVuaXQ0KQogIHRlc3RJbXBsZW1lbnRhdGlvbihsaWJzLmFuZHJvaWR4LmNvcmUpCiAgdGVzdEltcGxlbWVudGF0aW9uKGxpYnMuYW5kcm9pZHguanVuaXQpCiAgdGVzdEltcGxlbWVudGF0aW9uKGxpYnMuanVuaXQpCiAgdGVzdEltcGxlbWVudGF0aW9uKGxpYnMua290bGlueC5jb3JvdXRpbmVzLnRlc3QpCiAgdGVzdEltcGxlbWVudGF0aW9uKGxpYnMucm9ib2xlY3RyaWMpCiAgYW5kcm9pZFRlc3RJbXBsZW1lbnRhdGlvbihwbGF0Zm9ybShsaWJzLmFuZHJvaWR4LmNvbXBvc2UuYm9tKSkKICBhbmRyb2lkVGVzdEltcGxlbWVudGF0aW9uKGxpYnMuYW5kcm9pZHguY29tcG9zZS51aS50ZXN0Lmp1bml0NCkKICBhbmRyb2lkVGVzdEltcGxlbWVudGF0aW9uKGxpYnMuYW5kcm9pZHguZXNwcmVzc28uY29yZSkKICBhbmRyb2lkVGVzdEltcGxlbWVudGF0aW9uKGxpYnMuYW5kcm9pZHguanVuaXQpCiAgYW5kcm9pZFRlc3RJbXBsZW1lbnRhdGlvbihsaWJzLmFuZHJvaWR4LnJ1bm5lcikKICBkZWJ1Z0ltcGxlbWVudGF0aW9uKGxpYnMuYW5kcm9pZHguY29tcG9zZS51aS50ZXN0Lm1hbmlmZXN0KQogIGRlYnVnSW1wbGVtZW50YXRpb24obGlicy5hbmRyb2lkeC5jb21wb3NlLnVpLnRvb2xpbmcpCiAgImtzcCIobGlicy5hbmRyb2lkeC5yb29tLmNvbXBpbGVyKQogICJrc3AiKGxpYnMubW9zaGkua290bGluLmNvZGVnZW4pCn0K
+plugins {
+  alias(libs.plugins.android.application)
+  alias(libs.plugins.kotlin.compose)
+  alias(libs.plugins.google.devtools.ksp)
+  alias(libs.plugins.secrets)
+}
+
+android {
+  namespace = "com.example"
+  compileSdk { version = release(36) { minorApiLevel = 1 } }
+
+  defaultConfig {
+    applicationId = "com.example"
+    minSdk = 24
+    targetSdk = 36
+    versionCode = 2
+    versionName = "1.0.1"
+
+    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+  }
+
+  // Do not remove or modify these signingConfigs. They are necessary for building, installing,
+  // and updating Android apps in AI Studio.
+  signingConfigs {
+    create("release") {
+      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+      storeFile = file(keystorePath)
+      storePassword = System.getenv("STORE_PASSWORD")
+      keyAlias = "upload"
+      keyPassword = System.getenv("KEY_PASSWORD")
+    }
+    create("debugConfig") {
+      storeFile = file("${rootDir}/debug.keystore")
+      storePassword = "android"
+      keyAlias = "androiddebugkey"
+      keyPassword = "android"
+    }
+  }
+
+  buildTypes {
+    release {
+      isCrunchPngs = false
+      isMinifyEnabled = true
+      isShrinkResources = true
+      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
+      // AI Studio.
+      signingConfig = signingConfigs.getByName("release")
+    }
+    debug {
+      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
+      // AI Studio.
+      signingConfig = signingConfigs.getByName("debugConfig")
+    }
+  }
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_11
+    targetCompatibility = JavaVersion.VERSION_11
+  }
+  buildFeatures {
+    compose = true
+    buildConfig = true
+  }
+  testOptions { unitTests { isIncludeAndroidResources = true } }
+  dependenciesInfo {
+    includeInApk = false
+    includeInBundle = true
+  }
+}
+
+ksp {
+  arg("ksp.incremental", "false")
+}
+
+// Configure the Secrets Gradle Plugin to use .env and .env.example files
+// to match the convention used in Web projects.
+secrets {
+  propertiesFileName = ".env"
+  defaultPropertiesFileName = ".env.example"
+}
+
+// Some unused dependencies are commented out below instead of being removed.
+// This makes it easy to add them back in the future if needed.
+dependencies {
+  implementation(platform(libs.androidx.compose.bom))
+  // implementation(libs.accompanist.permissions)
+  implementation(libs.androidx.activity.compose)
+  // implementation(libs.androidx.camera.camera2)
+  // implementation(libs.androidx.camera.core)
+  // implementation(libs.androidx.camera.lifecycle)
+  // implementation(libs.androidx.camera.view)
+  implementation(libs.androidx.compose.material.icons.core)
+  implementation(libs.androidx.compose.material.icons.extended)
+  implementation(libs.androidx.compose.material3)
+  implementation(libs.androidx.compose.ui)
+  implementation(libs.androidx.compose.ui.graphics)
+  implementation(libs.androidx.compose.ui.tooling.preview)
+  implementation(libs.androidx.core.ktx)
+  implementation(libs.androidx.datastore.preferences)
+  implementation(libs.androidx.lifecycle.runtime.compose)
+  implementation(libs.androidx.lifecycle.runtime.ktx)
+  implementation(libs.androidx.lifecycle.viewmodel.compose)
+  implementation(libs.androidx.navigation.compose)
+  implementation(libs.androidx.media3.exoplayer)
+  implementation(libs.androidx.media3.exoplayer.hls)
+  implementation(libs.androidx.media3.datasource.okhttp)
+  implementation(libs.androidx.media3.ui)
+  implementation(libs.androidx.room.ktx)
+  implementation(libs.androidx.room.runtime)
+  implementation(libs.androidx.work.runtime.ktx)
+  implementation(libs.androidx.palette.ktx)
+  implementation(libs.coil.compose)
+  implementation(libs.converter.moshi)
+  implementation(libs.jsoup)
+  implementation(libs.lottie.compose)
+  implementation(libs.kotlinx.coroutines.android)
+  implementation(libs.kotlinx.coroutines.core)
+  implementation(libs.logging.interceptor)
+  implementation(libs.moshi.kotlin)
+  implementation(libs.okhttp)
+  // implementation(libs.play.services.location)
+  implementation(libs.retrofit)
+  testImplementation(libs.androidx.compose.ui.test.junit4)
+  testImplementation(libs.androidx.core)
+  testImplementation(libs.androidx.junit)
+  testImplementation(libs.junit)
+  testImplementation(libs.kotlinx.coroutines.test)
+  testImplementation(libs.robolectric)
+  androidTestImplementation(platform(libs.androidx.compose.bom))
+  androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+  androidTestImplementation(libs.androidx.espresso.core)
+  androidTestImplementation(libs.androidx.junit)
+  androidTestImplementation(libs.androidx.runner)
+  debugImplementation(libs.androidx.compose.ui.test.manifest)
+  debugImplementation(libs.androidx.compose.ui.tooling)
+  "ksp"(libs.androidx.room.compiler)
+  "ksp"(libs.moshi.kotlin.codegen)
+}
