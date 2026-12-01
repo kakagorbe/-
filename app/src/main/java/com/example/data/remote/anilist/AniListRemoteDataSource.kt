@@ -116,7 +116,10 @@ class AniListRemoteDataSource(
         buildMap {
           put("page", page)
           put("perPage", perPage)
-          if (normalisedGenre != null) put("genre", normalisedGenre)
+          // 1.0.2: FEED_QUERY no longer has a $genre parameter — it takes
+          // $genreIn: [String]. A single genre is sent as a one-element
+          // list; the server applies it the same way as the old `genre`.
+          if (normalisedGenre != null) put("genreIn", listOf(normalisedGenre))
           put("sort", listOf("POPULARITY_DESC"))
         },
       forceRefresh = forceRefresh,
@@ -185,7 +188,7 @@ class AniListRemoteDataSource(
     format: String? = null,
     seasonYear: Int? = null,
     season: String? = null,
-    genre: String? = null,
+    genres: List<String>? = null,
     page: Int = 1,
     perPage: Int = DEFAULT_PAGE_SIZE,
     forceRefresh: Boolean = false,
@@ -193,7 +196,12 @@ class AniListRemoteDataSource(
     // M-D7: $season is a MediaSeason enum on the server; only a canonical value is sent.
     val normalisedSeason =
       season?.trim()?.uppercase(Locale.ROOT)?.takeIf { it in CANONICAL_SEASONS }
-    val normalisedGenre = normaliseGenre(genre)
+    // 1.0.2: every genre is normalised (trim + lowercase + canonical
+    // spelling, same as the old single `genre`); blanks drop out and
+    // duplicates are removed. The server applies `genre_in` as a real AND
+    // across the whole result set — no page-by-page intersection is needed.
+    val normalisedGenres =
+      genres?.mapNotNull { normaliseGenre(it) }?.distinct()?.takeIf { it.isNotEmpty() }
     val variables = buildMap<String, Any?> {
       put("page", page)
       put("perPage", perPage)
@@ -202,10 +210,10 @@ class AniListRemoteDataSource(
       if (!format.isNullOrBlank()) put("format", format)
       if (seasonYear != null) put("seasonYear", seasonYear)
       if (normalisedSeason != null) put("season", normalisedSeason)
-      if (normalisedGenre != null) put("genre", normalisedGenre)
+      if (normalisedGenres != null) put("genreIn", normalisedGenres)
     }
     val key =
-      "browse:${sort.joinToString(",")}:${status.orEmpty()}:${format.orEmpty()}:${seasonYear ?: ""}:${normalisedSeason.orEmpty()}:${normalisedGenre.orEmpty()}:$page:$perPage"
+      "browse:${sort.joinToString(",")}:${status.orEmpty()}:${format.orEmpty()}:${seasonYear ?: ""}:${normalisedSeason.orEmpty()}:${normalisedGenres?.joinToString(",").orEmpty()}:$page:$perPage"
     return executePageQuery(
       cacheKey = key,
       query = AniListQueries.FEED_QUERY,
