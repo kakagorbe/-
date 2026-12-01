@@ -12,9 +12,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,24 +27,22 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.MovieFilter
-import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -60,10 +55,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -111,16 +106,14 @@ fun DetailsScreen(
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val streamResolutionState by viewModel.streamResolutionState.collectAsStateWithLifecycle()
   var mappingDialogTarget by remember { mutableStateOf<StreamResolutionState.Failed?>(null) }
-  var pendingDownloadTarget by remember { mutableStateOf<Pair<Episode, StreamAudioType>?>(null) }
+  var pendingDownloadTarget by remember { mutableStateOf<Episode?>(null) }
   val toastState = rememberMehrToastState()
 
   val notificationPermissionLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
       // M-P11: only start the download when the permission was actually granted.
       if (granted) {
-        pendingDownloadTarget?.let { (ep, _) ->
-          viewModel.resolveAndDownload(ep, preferredQualityLabel)
-        }
+        pendingDownloadTarget?.let { viewModel.requestDownload(it, preferredQualityLabel) }
       } else {
         toastState.show(context.getString(R.string.downloads_permission_denied_msg), isError = true)
       }
@@ -134,12 +127,14 @@ fun DetailsScreen(
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
           PackageManager.PERMISSION_GRANTED
       if (!granted) {
-        pendingDownloadTarget = episode to StreamAudioType.PERSIAN_SUB
+        pendingDownloadTarget = episode
         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         return
       }
     }
-    viewModel.resolveAndDownload(episode, preferredQualityLabel)
+    // 1.0.2: resolves the episode's qualities first, then shows the quality
+    // picker — the download itself starts from the picker.
+    viewModel.requestDownload(episode, preferredQualityLabel)
   }
 
   LaunchedEffect(Unit) {
@@ -155,6 +150,19 @@ fun DetailsScreen(
             context.getString(R.string.downloads_no_direct_link_msg) to true
         }
       toastState.show(message, isError = isError)
+    }
+  }
+
+  // 1.0.2: broken-link report confirmation (stored locally, no server yet).
+  LaunchedEffect(Unit) {
+    viewModel.reportFeedback.collect { stored ->
+      toastState.show(
+        context.getString(
+          if (stored) R.string.details_report_broken_link_done
+          else R.string.details_report_broken_link_failed
+        ),
+        isError = !stored,
+      )
     }
   }
 
@@ -175,12 +183,20 @@ fun DetailsScreen(
     val resolved = streamResolutionState as? StreamResolutionState.Resolved ?: return@LaunchedEffect
     val directLinks = resolved.result.links.filter { it.isDirectHlsOrVideo }
     val successState = uiState as? DetailsUiState.Success
+    // Resume position: per-episode progress first, then the anime-level
+    // continue-watching row as a fallback.
+    val episodeProgress =
+      successState?.episodeProgressByKey?.progressFor(
+        resolved.episode,
+        successState.currentSeasonNumber,
+      )
     val initialPositionMs =
-      if (successState?.continueProgress?.episodeNumber == resolved.episode.episodeNumber) {
-        successState.continueProgress.positionMs
-      } else {
-        0L
-      }
+      episodeProgress?.positionMs?.takeIf { it > 0L }
+        ?: if (successState?.continueProgress?.episodeNumber == resolved.episode.episodeNumber) {
+          successState.continueProgress.positionMs
+        } else {
+          0L
+        }
     val resolvedEpisodeTitle =
       resolved.episode.title.ifBlank {
         context.getString(
@@ -211,8 +227,15 @@ fun DetailsScreen(
           coverImageUrl = resolved.anime.coverImageUrl,
           episodeNumber = resolved.episode.episodeNumber,
           episodeTitle = resolvedEpisodeTitle,
-          audioType = resolved.audioType,
-          sourceName = resolved.result.activeSource.persianName,
+          // 1.0.2: the player saves per-episode progress keyed by
+          // (season, episode), so the effective season goes with the intent.
+          seasonNumber =
+            resolved.episode.effectiveSeasonNumber(successState?.currentSeasonNumber),
+          // 1.0.2: dub removed — playback is always Persian subtitle.
+          audioType = StreamAudioType.PERSIAN_SUB,
+          // 1.0.2: source names are never shown in the UI; the player keeps
+          // the value only as an internal extra (empty here).
+          sourceName = "",
           initialPositionMs = initialPositionMs,
           qualityOptions = qualityOptions,
           preferredQualityLabel = preferredQualityLabel,
@@ -241,7 +264,8 @@ fun DetailsScreen(
             context = context,
             url = embedLink.url,
             title = "${resolved.anime.displayTitle} - $resolvedEpisodeTitle",
-            sourceName = resolved.result.activeSource.persianName,
+            // 1.0.2: no source name in the UI.
+            sourceName = "",
             referer = embedLink.headers["Referer"].orEmpty(),
           )
         )
@@ -279,6 +303,18 @@ fun DetailsScreen(
       is DetailsUiState.Success -> {
         val anime = state.anime
         val episodesHeaderTitle = stringResource(R.string.details_episodes_title)
+        // 1.0.2: resolving is shown as a small spinner on the episode row
+        // itself (see DetailsEpisodeCard) — no modal overlay any more.
+        val resolvingEpisodeNumber =
+          (streamResolutionState as? StreamResolutionState.Resolving)?.episodeNumber
+        // 1.0.2: episodes grouped by their effective season — the season the
+        // episode itself reports (Episode.seasonNumber), otherwise this
+        // screen's season-tab position. Null key = season unknown: one
+        // plain group with no season header.
+        val groupedEpisodes =
+          remember(anime.episodes, state.currentSeasonNumber) {
+            anime.episodes.groupBy { it.effectiveSeasonNumber(state.currentSeasonNumber) }
+          }
 
         LazyColumn(
           modifier =
@@ -325,12 +361,10 @@ fun DetailsScreen(
                           "${context.getString(R.string.episode_prefix)} " +
                             toPersianNumber(targetEpNumber),
                       )
-                  // Resume plays with the audio type last used for this anime
-                  // (or Persian subtitle when there is none) — no dialog.
-                  val resumeAudio =
-                    state.continueProgress?.lastAudioType ?: StreamAudioType.PERSIAN_SUB
-                  onPlayEpisode(anime, episodeToPlay, resumeAudio)
-                  viewModel.resolveAndPlay(episodeToPlay, resumeAudio)
+                  // 1.0.2: resume always plays Persian subtitle — no dialog,
+                  // and old saved dub rows are never replayed as dub.
+                  onPlayEpisode(anime, episodeToPlay, StreamAudioType.PERSIAN_SUB)
+                  viewModel.resolveAndPlay(episodeToPlay)
                 }
               },
               onToggleWatchlist = {
@@ -372,26 +406,75 @@ fun DetailsScreen(
             )
           }
 
+          // 1.0.2: up to which episode was last watched, inside this anime's
+          // own screen (the home "continue watching" row is untouched).
+          val highestWatched = state.highestWatchedEpisode
+          if (highestWatched != null) {
+            item(key = "details_highest_watched") {
+              Text(
+                text = highestWatchedText(highestWatched),
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+              )
+            }
+          }
+
           if (anime.episodes.isEmpty()) {
             item(key = "details_episodes_empty") { DetailsEpisodesEmptyCard() }
           } else {
-            items(
-              items = anime.episodes,
-              key = { ep -> "${anime.id}_ep_${ep.episodeNumber}" },
-            ) { episode ->
-              DetailsEpisodeCard(
-                episode = episode,
-                durationMinutes = anime.durationMinutes,
-                downloadItem = state.episodeDownloads[episode.episodeNumber],
-                onPlayEpisode = {
-                  // Episode tap: subtitle by default; if a dub exists too the
-                  // audio-choice dialog appears instead of playing at once.
-                  viewModel.askAndPlay(episode)
-                },
-                onDownloadEpisode = {
-                  startDownloadWithPermission(anime, episode)
-                },
-              )
+            groupedEpisodes.forEach { (seasonNumber, seasonEpisodes) ->
+              if (seasonNumber != null && groupedEpisodes.size > 1) {
+                item(key = "details_season_header_$seasonNumber") {
+                  Text(
+                    text = seasonLabelText(seasonNumber),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                  )
+                }
+              }
+              items(
+                items = seasonEpisodes,
+                key = { ep -> "${anime.id}_s${seasonNumber ?: 0}_ep_${ep.episodeNumber}" },
+              ) { episode ->
+                val progress =
+                  state.episodeProgressByKey.progressFor(
+                    episode,
+                    state.currentSeasonNumber,
+                  )
+                // 1.0.2: the chip marks the row whose progress (as shown by
+                // progressFor, including its season-0 fallback) IS the
+                // highest-watched row — so chip and progress bar can never
+                // disagree on a season-0 row.
+                val isHighestWatched =
+                  progress != null && highestWatched != null &&
+                    progress.seasonNumber == highestWatched.seasonNumber &&
+                    progress.episodeNumber == highestWatched.episodeNumber
+                DetailsEpisodeCard(
+                  episode = episode,
+                  rowSeasonNumber = seasonNumber,
+                  durationMinutes = anime.durationMinutes,
+                  downloadItem = state.episodeDownloads[episode.episodeNumber],
+                  progress = progress,
+                  isResolving = resolvingEpisodeNumber == episode.episodeNumber,
+                  isHighestWatched = isHighestWatched,
+                  isReportDisabled =
+                    episodeProgressKey(episode, state.currentSeasonNumber) in
+                      state.reportedBrokenLinks,
+                  onPlayEpisode = {
+                    // 1.0.2: episode tap plays Persian subtitle directly —
+                    // no dub/sub choice dialog any more.
+                    viewModel.playEpisode(episode)
+                  },
+                  onDownloadEpisode = {
+                    startDownloadWithPermission(anime, episode)
+                  },
+                  onReportBrokenLink = {
+                    viewModel.reportBrokenLink(episode)
+                  },
+                )
+              }
             }
           }
 
@@ -409,29 +492,14 @@ fun DetailsScreen(
       }
     }
 
-    // Stream Resolving Modal Overlay
-    if (streamResolutionState is StreamResolutionState.Resolving) {
-      StreamResolvingOverlay(
-        onCancel = viewModel::clearResolutionState,
-      )
-    }
-
-    // Stream Failed Dialog with Retry, Audio Switch, Title Mapping, and Ad-Free Browser Fallback
+    // Stream Failed Dialog with Retry, Title Mapping, and Ad-Free Browser
+    // Fallback. 1.0.2: no audio switch any more (dub removed).
     val failedState = streamResolutionState as? StreamResolutionState.Failed
     if (failedState != null && mappingDialogTarget == null) {
       StreamFailedDialog(
         failed = failedState,
         onRetry = {
-          viewModel.resolveAndPlay(failedState.episode, failedState.audioType)
-        },
-        onSwitchAudioAndRetry = {
-          val altAudio =
-            if (failedState.audioType == StreamAudioType.PERSIAN_DUB) {
-              StreamAudioType.PERSIAN_SUB
-            } else {
-              StreamAudioType.PERSIAN_DUB
-            }
-          viewModel.resolveAndPlay(failedState.episode, altAudio)
+          viewModel.resolveAndPlay(failedState.episode)
         },
         onOpenMapping = { mappingDialogTarget = failedState },
         onOpenAdFreeBrowser = {
@@ -441,6 +509,7 @@ fun DetailsScreen(
                 ?: failedState.anime.romajiTitle
             )
           // Filmjoo's site search — Delfan has no verified endpoint.
+          // The base URL is internal routing only; no source name is shown.
           val url = "${StreamingSource.FILMJOO.baseUrl}/?s=$query"
           viewModel.clearResolutionState()
           val failedEpTitle =
@@ -455,7 +524,7 @@ fun DetailsScreen(
               context = context,
               url = url,
               title = "${failedState.anime.displayTitle} - $failedEpTitle",
-              sourceName = StreamingSource.FILMJOO.persianName,
+              sourceName = "",
               referer = StreamingSource.FILMJOO.baseUrl,
             )
           )
@@ -464,14 +533,14 @@ fun DetailsScreen(
       )
     }
 
-    // Audio Choice Dialog: this episode has both a subtitle and a dub link.
-    val audioChoice = (uiState as? DetailsUiState.Success)?.audioChoiceDialog
-    if (audioChoice != null) {
-      AudioChoiceDialog(
-        episode = audioChoice.episode,
-        onPlayWithSubtitles = { viewModel.playAudioChoice(StreamAudioType.PERSIAN_SUB) },
-        onPlayWithDub = { viewModel.playAudioChoice(StreamAudioType.PERSIAN_DUB) },
-        onDismiss = viewModel::dismissAudioChoice,
+    // 1.0.2: download quality picker (only qualities that exist for this
+    // episode; pre-selected = saved playback default when available).
+    val qualityDialog = (uiState as? DetailsUiState.Success)?.downloadQualityDialog
+    if (qualityDialog != null) {
+      DownloadQualityDialog(
+        choice = qualityDialog,
+        onConfirm = viewModel::confirmDownloadQuality,
+        onDismiss = viewModel::dismissDownloadQualityDialog,
       )
     }
 
@@ -487,7 +556,6 @@ fun DetailsScreen(
             persianTitle = persianTitle,
             sourceQuery = sourceQuery,
             retryEpisode = mappingFailed.episode,
-            retryAudioType = mappingFailed.audioType,
           )
         },
         onDismiss = { mappingDialogTarget = null },
@@ -502,75 +570,123 @@ fun DetailsScreen(
 }
 
 @Composable
-private fun StreamResolvingOverlay(onCancel: () -> Unit) {
-  val mehrColors = LocalMehrColors.current
-  Box(
-    modifier =
-      Modifier.fillMaxSize()
-        .background(Color.Black.copy(alpha = 0.65f))
-        .clickable(
-          interactionSource = remember { MutableInteractionSource() },
-          indication = null,
-          onClick = {},
-        )
-        .testTag("stream_resolving_overlay"),
-    contentAlignment = Alignment.Center,
-  ) {
-    Surface(
-      modifier = Modifier.padding(24.dp).widthIn(max = 360.dp),
-      shape = RoundedCornerShape(24.dp),
-      color = mehrColors.glassSurface,
-      border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
-    ) {
-      Column(
-        modifier = Modifier.padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        CircularProgressIndicator(
-          modifier = Modifier.size(36.dp),
-          color = MaterialTheme.colorScheme.primary,
-          strokeWidth = 3.dp,
-        )
+private fun seasonLabelText(seasonNumber: Int): String =
+  when (seasonNumber) {
+    1 -> stringResource(R.string.details_season_first)
+    2 -> stringResource(R.string.details_season_second)
+    3 -> stringResource(R.string.details_season_third)
+    else -> stringResource(R.string.details_season_nth, toPersianNumber(seasonNumber))
+  }
+
+/**
+ * "Up to which episode was last watched" line. The season is shown only
+ * when it is past season 1; both forms are single format strings
+ * (details_highest_watched / details_highest_watched_season).
+ */
+@Composable
+private fun highestWatchedText(
+  highest: com.example.domain.repository.EpisodeProgress,
+): String {
+  return if (highest.seasonNumber > 1) {
+    stringResource(
+      R.string.details_highest_watched_season,
+      seasonLabelText(highest.seasonNumber),
+      toPersianNumber(highest.episodeNumber),
+    )
+  } else {
+    stringResource(
+      R.string.details_highest_watched,
+      toPersianNumber(highest.episodeNumber),
+    )
+  }
+}
+
+@Composable
+private fun DownloadQualityDialog(
+  choice: DownloadQualityChoice,
+  onConfirm: (String) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  var selected by remember(choice) { mutableStateOf(choice.selectedQuality) }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    title = {
+      Text(
+        text = stringResource(R.string.details_download_quality_title),
+        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+      )
+    },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
-          text = stringResource(R.string.resolving_stream_title),
-          style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-          color = MaterialTheme.colorScheme.onSurface,
-          textAlign = TextAlign.Center,
-        )
-        Text(
-          text = stringResource(R.string.resolving_stream_subtitle),
-          style = MaterialTheme.typography.bodySmall,
+          text =
+            choice.episode.title.ifBlank {
+              stringResource(
+                R.string.episode_fallback_title,
+                toPersianNumber(choice.episode.episodeNumber),
+              )
+            },
+          style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
-          textAlign = TextAlign.Center,
         )
-        TextButton(
-          onClick = onCancel,
-          modifier = Modifier.minimumInteractiveComponentSize().testTag("stream_resolving_cancel"),
-        ) {
-          Text(text = stringResource(R.string.action_cancel))
+        choice.qualities.forEach { quality ->
+          Row(
+            modifier =
+              Modifier.fillMaxWidth()
+                .selectable(
+                  selected = selected == quality,
+                  onClick = { selected = quality },
+                  role = Role.RadioButton,
+                )
+                .minimumInteractiveComponentSize()
+                .testTag("download_quality_option_$quality"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            RadioButton(
+              selected = selected == quality,
+              onClick = { selected = quality },
+            )
+            Text(
+              text = quality,
+              style = MaterialTheme.typography.bodyLarge,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+          }
         }
       }
-    }
-  }
+    },
+    confirmButton = {
+      Button(
+        onClick = { onConfirm(selected) },
+        shape = RoundedCornerShape(100.dp),
+        modifier =
+          Modifier.minimumInteractiveComponentSize().testTag("download_quality_confirm"),
+      ) {
+        Text(text = stringResource(R.string.action_download))
+      }
+    },
+    dismissButton = {
+      TextButton(
+        onClick = onDismiss,
+        modifier = Modifier.minimumInteractiveComponentSize().testTag("download_quality_cancel"),
+      ) {
+        Text(text = stringResource(R.string.action_cancel))
+      }
+    },
+  )
 }
 
 @Composable
 private fun StreamFailedDialog(
   failed: StreamResolutionState.Failed,
   onRetry: () -> Unit,
-  onSwitchAudioAndRetry: () -> Unit,
   onOpenMapping: () -> Unit,
   onOpenAdFreeBrowser: () -> Unit,
   onDismiss: () -> Unit,
 ) {
-  val altLabel =
-    if (failed.audioType == StreamAudioType.PERSIAN_DUB) {
-      stringResource(R.string.badge_persian_sub)
-    } else {
-      stringResource(R.string.badge_persian_dub)
-    }
-
   AlertDialog(
     onDismissRequest = onDismiss,
     containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -587,22 +703,6 @@ private fun StreamFailedDialog(
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        OutlinedButton(
-          onClick = onSwitchAudioAndRetry,
-          shape = RoundedCornerShape(100.dp),
-          modifier =
-            Modifier.fillMaxWidth()
-              .minimumInteractiveComponentSize()
-              .testTag("stream_switch_audio_button"),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.SwapHoriz,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-          )
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(text = altLabel)
-        }
         OutlinedButton(
           onClick = onOpenMapping,
           shape = RoundedCornerShape(100.dp),
@@ -656,81 +756,6 @@ private fun StreamFailedDialog(
       TextButton(
         onClick = onDismiss,
         modifier = Modifier.minimumInteractiveComponentSize().testTag("stream_dismiss_button"),
-      ) {
-        Text(text = stringResource(R.string.action_cancel))
-      }
-    },
-  )
-}
-
-@Composable
-private fun AudioChoiceDialog(
-  episode: Episode,
-  onPlayWithSubtitles: () -> Unit,
-  onPlayWithDub: () -> Unit,
-  onDismiss: () -> Unit,
-) {
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-    title = {
-      Text(
-        text = stringResource(R.string.audio_choice_title),
-        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-      )
-    },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-          text =
-            episode.title.ifBlank {
-              stringResource(
-                R.string.episode_fallback_title,
-                toPersianNumber(episode.episodeNumber),
-              )
-            },
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        OutlinedButton(
-          onClick = onPlayWithSubtitles,
-          shape = RoundedCornerShape(100.dp),
-          modifier =
-            Modifier.fillMaxWidth()
-              .minimumInteractiveComponentSize()
-              .testTag("audio_choice_sub_button"),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.ClosedCaption,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-          )
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(text = stringResource(R.string.audio_choice_play_sub))
-        }
-        OutlinedButton(
-          onClick = onPlayWithDub,
-          shape = RoundedCornerShape(100.dp),
-          modifier =
-            Modifier.fillMaxWidth()
-              .minimumInteractiveComponentSize()
-              .testTag("audio_choice_dub_button"),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.RecordVoiceOver,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-          )
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(text = stringResource(R.string.audio_choice_play_dub))
-        }
-      }
-    },
-    confirmButton = {},
-    dismissButton = {
-      TextButton(
-        onClick = onDismiss,
-        modifier = Modifier.minimumInteractiveComponentSize().testTag("audio_choice_cancel"),
       ) {
         Text(text = stringResource(R.string.action_cancel))
       }
