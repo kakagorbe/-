@@ -22,10 +22,10 @@
     <string name="section_font_subtitle">Fonts tuned for readability in subtitles, descriptions and the right-to-left interface.</string>
     <string name="font_vazirmatn_title">Vazirmatn</string>
     <string name="font_vazirmatn_desc">Modern Persian standard</string>
-    <string name="font_shabnam_title">Shabnam</string>
+    <string name="font_shabnam_title">Plex</string>
     <string name="font_shabnam_desc">Geometric and readable (IBM Plex family)</string>
-    <string name="font_yekan_title">Yekan</string>
-    <string name="font_yekan_desc">Compact and cinematic (Readex Pro family)</string>
+    <string name="font_yekan_title">Shabnam</string>
+    <string name="font_yekan_desc">Compact and readable (Shabnam family)</string>
 
     <string name="section_preview_title">Anime card preview (right-to-left)</string>
     <string name="preview_anime_title">Attack on Titan: The Final Season</string>
