@@ -41,6 +41,11 @@ import org.json.JSONObject
  *   they are cacheable; the in-memory cache below uses a 30-minute TTL.
  * - Only free, unlocked sources are used (`access == "free"`,
  *   `locked == false`).
+ *
+ * 1.0.2: dub removed — entries whose `sub_type` is "dub" (or whose file
+ * name / group note evidences dub) are dropped while parsing, so only
+ * Persian-subtitled entries ever reach the caller. The `is_dubbed` field
+ * is no longer kept on the model.
  */
 data class AnimexSearchResult(
   val id: Int,
@@ -62,7 +67,6 @@ data class AnimexEpisodeEntry(
   val quality: String,
   val subType: String?,
   val url: String,
-  val isDubbed: Boolean,
 )
 
 /** Episode entries for one episode, together with the matched media title. */
@@ -87,8 +91,7 @@ class AnimexApiClient(
    * order: a title can match several media (e.g. the Mugen Train movie vs
    * the Mugen Train Arc series), so a media that does not contain the
    * requested episode is skipped in favour of the next match. Returns
-   * entries for the episode across all qualities (both audio types);
-   * callers filter by [StreamAudioType].
+   * subtitled entries for the episode across all qualities.
    */
   suspend fun findEpisodeEntries(
     titleCandidates: List<String>,
@@ -101,7 +104,7 @@ class AnimexApiClient(
       if (candidates.isEmpty()) {
         return@withContext NetworkResult.Error(
           com.example.data.remote.common.NetworkFailure.SourceUnavailable(
-            "عنوان معتبری برای جستجو در انیمکس وجود ندارد."
+            "عنوان معتبری برای جستجو وجود ندارد."
           )
         )
       }
@@ -139,7 +142,7 @@ class AnimexApiClient(
           lastError = "قسمت $episodeNumber در «${result.titleFa.ifBlank { result.title }}» پیدا نشد."
         }
         throw NoSuchElementException(
-          lastError ?: "عنوانی در انیمکس یافت نشد."
+          lastError ?: "عنوانی یافت نشد."
         )
       }.let { result ->
         when (result) {
@@ -299,6 +302,8 @@ class AnimexApiClient(
           if (url.isBlank()) continue
           val fileName = ep.optString("file_name")
           val subType = ep.optString("sub_type").takeIf { it.isNotBlank() }
+          // 1.0.2: dub removed — a dubbed file is dropped here, at parse
+          // time, so it can never be returned as (or mistaken for) sub.
           // sub_type is authoritative; the file name ([Dub]/[SS]) and the
           // group note («دوبله فارسی») are fallbacks. Never use is_dubbed:
           // the API returns false even for dubbed titles.
@@ -306,6 +311,7 @@ class AnimexApiClient(
             subType.equals("dub", ignoreCase = true) ||
               fileName.contains("[Dub]", ignoreCase = true) ||
               groupNote.contains("دوبله")
+          if (isDubbed) continue
           add(
             AnimexEpisodeEntry(
               id = ep.optLong("id"),
@@ -316,7 +322,6 @@ class AnimexApiClient(
               quality = quality,
               subType = subType,
               url = url,
-              isDubbed = isDubbed,
             )
           )
         }
@@ -373,8 +378,7 @@ class AnimexApiClient(
     private const val MAX_RESULTS_TO_TRY = 3
     private const val MIN_MATCH_SCORE = 0.80
     private const val MIN_TOKEN_SIMILARITY = 0.5
-    // animex links carry no token/expiry, so a longer cache is safe; the
-    // sub + dub probe of the same episode still shares one fetch.
+    // animex links carry no token/expiry, so a longer cache is safe.
     private const val EPISODE_CACHE_TTL_MS = 30 * 60 * 1000L
     private const val MAX_CACHE_ENTRIES = 32
 
@@ -398,9 +402,13 @@ class AnimexApiClient(
   }
 }
 
-/** Maps animex episode entries to [StreamLink]s for the requested audio type. */
+/**
+ * Maps animex episode entries to [StreamLink]s. 1.0.2: dub was removed, so
+ * every link is Persian-subtitled — dubbed entries were already dropped
+ * while parsing ([AnimexApiClient.parseGroupSources]) and there is nothing
+ * left to filter by audio type here.
+ */
 fun List<AnimexEpisodeEntry>.toStreamLinks(
-  audioType: StreamAudioType,
   source: StreamingSource,
   matchedTitle: String,
 ): List<StreamLink> {
@@ -412,13 +420,6 @@ fun List<AnimexEpisodeEntry>.toStreamLinks(
   // Deduplicate by URL: the same file can appear under several labels.
   val seenUrls = HashSet<String>()
   return this
-    .filter { entry ->
-      when (audioType) {
-        StreamAudioType.PERSIAN_DUB -> entry.isDubbed
-        StreamAudioType.PERSIAN_SUB -> !entry.isDubbed
-        StreamAudioType.RAW -> true
-      }
-    }
     .filter { entry -> seenUrls.add(entry.url) }
     .map { entry ->
       StreamLink(
@@ -427,8 +428,7 @@ fun List<AnimexEpisodeEntry>.toStreamLinks(
         // Direct .mkv file: ExoPlayer plays it progressively (mkv + embedded
         // subtitles). The same URL is also the download URL.
         isDirectHlsOrVideo = true,
-        audioType =
-          if (entry.isDubbed) StreamAudioType.PERSIAN_DUB else StreamAudioType.PERSIAN_SUB,
+        audioType = StreamAudioType.PERSIAN_SUB,
         source = source,
         headers = headers,
         matchedTitle = matchedTitle,
