@@ -961,13 +961,13 @@ class PlayerActivity : ComponentActivity() {
 
   // ---- Subtitle cue scheduler --------------------------------------------
 
-  private fun cueKey(cue: Cue): String = "${cue.startTime}|${cue.endTime}|${cue.text}"
+  private fun cueKey(cue: Cue): String = "${cue.startTimeUs}|${cue.endTimeUs}|${cue.text}"
 
-  private fun cueStartMs(cue: Cue): Long = (cue.startTime / 1000L).coerceAtLeast(0L)
+  private fun cueStartMs(cue: Cue): Long = (cue.startTimeUs / 1000L).coerceAtLeast(0L)
 
   private fun cueEndMs(cue: Cue): Long {
-    val endUs = cue.endTime
-    if (endUs == Long.MIN_VALUE || endUs <= cue.startTime) {
+    val endUs = cue.endTimeUs
+    if (endUs == Long.MIN_VALUE || endUs <= cue.startTimeUs) {
       return cueStartMs(cue) + 5_000L
     }
     return (endUs / 1000L).coerceAtLeast(0L)
