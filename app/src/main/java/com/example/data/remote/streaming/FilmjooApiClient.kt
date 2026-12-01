@@ -18,8 +18,12 @@ import org.json.JSONObject
  * The signed stream/download URLs are issued by the API itself (server-side
  * HMAC, ~6 h validity), so the client just uses them and never caches them
  * beyond a single session: episode lists are re-fetched per resolve (with a
- * short 5-minute in-memory cache so a sub + dub probe of the same episode
+ * short 5-minute in-memory cache so a repeated probe of the same episode
  * does not repeat the search).
+ *
+ * 1.0.2: dub removed — entries the API flags `is_dubbed` are dropped while
+ * parsing, so only Persian-subtitled entries ever reach the caller. The
+ * `is_dubbed` / `sub_dub_badge` fields are no longer kept on the models.
  */
 data class FilmjooSearchResult(
   val titleFa: String,
@@ -28,7 +32,6 @@ data class FilmjooSearchResult(
   val posterUrl: String?,
   val quality: String?,
   val seasonCode: String?,
-  val subDubBadge: String?,
   val ratingMal: Double?,
   val synopsis: String?,
   val url: String,
@@ -47,7 +50,6 @@ data class FilmjooEpisodeEntry(
   val subtitleUrl: String?,
   val showDirect: Boolean,
   val showStream: Boolean,
-  val isDubbed: Boolean,
   val subType: String?,
 )
 
@@ -73,8 +75,7 @@ class FilmjooApiClient(
    * order: a title can match several media (e.g. the Mugen Train movie with 1
    * episode vs the Mugen Train Arc series with 7), so a media that does not
    * contain the requested episode is skipped in favour of the next match.
-   * Returns entries for the episode across all qualities (both audio types);
-   * callers filter by [StreamAudioType].
+   * Returns subtitled entries for the episode across all qualities.
    */
   suspend fun findEpisodeEntries(
     titleCandidates: List<String>,
@@ -87,12 +88,16 @@ class FilmjooApiClient(
       if (candidates.isEmpty()) {
         return@withContext NetworkResult.Error(
           com.example.data.remote.common.NetworkFailure.SourceUnavailable(
-            "عنوان معتبری برای جستجو در فیلم‌جو وجود ندارد."
+            "عنوان معتبری برای جستجو وجود ندارد."
           )
         )
       }
 
-      val cacheKey = candidates.sorted().joinToString("|") + "#ep$episodeNumber"
+      // 1.0.2: the cache key includes the season — episode numbers repeat
+      // across seasons, so a season-1 lookup must never serve a season-2
+      // request (or vice versa).
+      val cacheKey =
+        candidates.sorted().joinToString("|") + "#ep$episodeNumber#s${seasonNumber ?: 0}"
       synchronized(episodeCache) {
         val cached = episodeCache[cacheKey]
         if (cached != null && System.currentTimeMillis() - cached.fetchedAtMs < EPISODE_CACHE_TTL_MS) {
@@ -125,7 +130,7 @@ class FilmjooApiClient(
           lastError = "قسمت $episodeNumber در «${result.titleFa.ifBlank { result.titleEn }}» پیدا نشد."
         }
         throw NoSuchElementException(
-          lastError ?: "عنوانی در فیلم‌جو یافت نشد."
+          lastError ?: "عنوانی یافت نشد."
         )
       }.let { result ->
         when (result) {
@@ -216,7 +221,6 @@ class FilmjooApiClient(
               posterUrl = obj.optString("poster_url").takeIf { it.isNotBlank() },
               quality = obj.optString("quality").takeIf { it.isNotBlank() },
               seasonCode = obj.optString("season_code").takeIf { it.isNotBlank() },
-              subDubBadge = obj.optString("sub_dub_badge").takeIf { it.isNotBlank() },
               ratingMal = obj.optDouble("rating_mal").takeIf { !it.isNaN() },
               synopsis = obj.optString("synopsis").takeIf { it.isNotBlank() },
               url = obj.optString("url").takeIf { it.isNotBlank() }
@@ -308,6 +312,9 @@ class FilmjooApiClient(
     return buildList {
       for (i in 0 until episodes.length()) {
         val obj = episodes.optJSONObject(i) ?: continue
+        // 1.0.2: dub removed — dubbed entries are dropped here, at parse
+        // time, so they can never be returned as (or mistaken for) sub.
+        if (obj.optBoolean("is_dubbed", false)) continue
         val streamUrl = obj.optString("stream_video_url").takeIf { it.isNotBlank() }
         val directUrl = obj.optString("direct_download_url").takeIf { it.isNotBlank() }
         if (streamUrl == null && directUrl == null) continue
@@ -325,7 +332,6 @@ class FilmjooApiClient(
             subtitleUrl = obj.optString("subtitle_url").takeIf { it.isNotBlank() },
             showDirect = obj.optBoolean("show_direct", true),
             showStream = obj.optBoolean("show_stream", true),
-            isDubbed = obj.optBoolean("is_dubbed", false),
             subType = obj.optString("sub_type").takeIf { it.isNotBlank() },
           )
         )
@@ -366,9 +372,13 @@ class FilmjooApiClient(
   }
 }
 
-/** Maps Filmjoo episode entries to [StreamLink]s for the requested audio type. */
+/**
+ * Maps Filmjoo episode entries to [StreamLink]s. 1.0.2: dub was removed, so
+ * every link is Persian-subtitled — dubbed entries were already dropped
+ * while parsing ([FilmjooApiClient.fetchEpisodesPage]) and there is nothing
+ * left to filter by audio type here.
+ */
 fun List<FilmjooEpisodeEntry>.toStreamLinks(
-  audioType: StreamAudioType,
   source: StreamingSource,
   matchedTitle: String,
 ): List<StreamLink> {
@@ -378,13 +388,6 @@ fun List<FilmjooEpisodeEntry>.toStreamLinks(
       "User-Agent" to JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT,
     )
   return this
-    .filter { entry ->
-      when (audioType) {
-        StreamAudioType.PERSIAN_DUB -> entry.isDubbed
-        StreamAudioType.PERSIAN_SUB -> !entry.isDubbed
-        StreamAudioType.RAW -> true
-      }
-    }
     .mapNotNull { entry ->
       // Prefer the stream URL for playback; the direct URL is kept for downloads.
       val playUrl = entry.streamVideoUrl?.takeIf { entry.showStream } ?: entry.directDownloadUrl
@@ -393,8 +396,7 @@ fun List<FilmjooEpisodeEntry>.toStreamLinks(
         url = playUrl,
         qualityLabel = entry.quality,
         isDirectHlsOrVideo = true,
-        audioType =
-          if (entry.isDubbed) StreamAudioType.PERSIAN_DUB else StreamAudioType.PERSIAN_SUB,
+        audioType = StreamAudioType.PERSIAN_SUB,
         source = source,
         headers = headers,
         matchedTitle = matchedTitle,
