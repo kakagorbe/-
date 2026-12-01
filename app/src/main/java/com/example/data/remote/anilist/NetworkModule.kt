@@ -49,8 +49,9 @@ object NetworkModule {
       .build()
   }
 
-  // NOTE: EpisodeDownloadWorker shares this client; it streams download bytes
-  // and never relied on the HTTP cache.
+  // NOTE: EpisodeDownloadWorker used to share this client; since 1.0.4 it
+  // uses the streaming client below instead — this one paces every request
+  // through the AniList rate-limit interceptor, which is fatal for downloads.
   fun provideOkHttpClient(context: Context): OkHttpClient = okHttpClientInstance
 
   /**
