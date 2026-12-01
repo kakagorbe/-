@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.rounded.BookmarkRemove
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
@@ -41,6 +42,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -71,6 +73,7 @@ import com.example.domain.model.DownloadItem
 import com.example.domain.model.DownloadStatus
 import com.example.domain.model.Episode
 import com.example.domain.model.RelatedAnime
+import com.example.domain.repository.EpisodeProgress
 import com.example.ui.components.MehrLottieLoadingBadge
 import com.example.ui.details.SeasonTabOption
 import com.example.ui.home.components.HomeSectionHeader
@@ -80,6 +83,7 @@ import com.example.ui.home.components.rememberNeonPulseAlpha
 import com.example.ui.home.components.tilt3DCard
 import com.example.ui.home.components.toPersianNumber
 import com.example.ui.theme.LocalMehrColors
+import kotlin.math.roundToInt
 
 @Composable
 fun DetailsActionSection(
@@ -370,10 +374,21 @@ fun DetailsSeasonTabsRow(
 @Composable
 fun DetailsEpisodeCard(
   episode: Episode,
+  /** Effective season of this row, for a unique report test tag. 1.0.2. */
+  rowSeasonNumber: Int? = null,
   durationMinutes: Int?,
   downloadItem: DownloadItem? = null,
+  /** Per-episode progress (null = never played). 1.0.2. */
+  progress: EpisodeProgress? = null,
+  /** True while this episode's links are resolving — small inline spinner, no modal. 1.0.2. */
+  isResolving: Boolean = false,
+  /** True when this is the highest episode watched so far. 1.0.2. */
+  isHighestWatched: Boolean = false,
+  /** True after this episode's broken link was already reported. 1.0.2. */
+  isReportDisabled: Boolean = false,
   onPlayEpisode: () -> Unit,
   onDownloadEpisode: () -> Unit,
+  onReportBrokenLink: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val mehrColors = LocalMehrColors.current
@@ -387,7 +402,7 @@ fun DetailsEpisodeCard(
         .minimumInteractiveComponentSize()
         .clip(cardShape)
         // M-P4: un-aired episodes are not tappable at all.
-        .clickable(enabled = episode.isAired, onClick = onPlayEpisode)
+        .clickable(enabled = episode.isAired && !isResolving, onClick = onPlayEpisode)
         .testTag("episode_card_${episode.episodeNumber}"),
     shape = cardShape,
     color = mehrColors.glassSurface,
@@ -414,7 +429,7 @@ fun DetailsEpisodeCard(
         }
       }
 
-      // Episode Title + Duration
+      // Episode Title + Duration + Per-episode progress
       val resolvedEpisodeTitle =
         episode.title.ifBlank {
           stringResource(R.string.episode_fallback_title, toPersianNumber(episode.episodeNumber))
@@ -430,6 +445,43 @@ fun DetailsEpisodeCard(
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
+
+        // 1.0.2: "ادامه پخش + X٪" / "دیده شده" for this episode, inside
+        // this anime's details screen. Completed = >= 90% (EpisodeProgress).
+        val progressFraction = progress?.progressFraction ?: 0f
+        if (progress != null && progressFraction > 0f) {
+          val percent = (progressFraction * 100f).roundToInt()
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            LinearProgressIndicator(
+              progress = { progressFraction },
+              modifier =
+                Modifier.weight(1f)
+                  .height(4.dp)
+                  .clip(RoundedCornerShape(100.dp)),
+              color = MaterialTheme.colorScheme.primary,
+              trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            )
+            Text(
+              text =
+                if (progress.isCompleted) {
+                  stringResource(R.string.details_episode_watched)
+                } else {
+                  stringResource(R.string.details_continue_playback) +
+                    " • " +
+                    stringResource(
+                      R.string.continue_watched_percent,
+                      toPersianNumber(percent),
+                    )
+                },
+              style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+              color = MaterialTheme.colorScheme.primary,
+              maxLines = 1,
+            )
+          }
+        }
 
         Row(
           verticalAlignment = Alignment.CenterVertically,
@@ -473,14 +525,47 @@ fun DetailsEpisodeCard(
               )
             }
           }
+
+          // 1.0.2: marks the highest episode watched so far.
+          if (isHighestWatched && episode.isAired) {
+            Surface(
+              shape = RoundedCornerShape(100.dp),
+              color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+            ) {
+              Text(
+                text = stringResource(R.string.details_last_watched_episode),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+              )
+            }
+          }
         }
       }
 
-      // Download Status + Play Icon Actions
+      // Report + Download Status + Play Icon Actions
       Row(
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
+        // 1.0.2: report a broken link for episodes that will not play.
+        // No source name is shown; it is only stored internally.
+        IconButton(
+          onClick = onReportBrokenLink,
+          enabled = episode.isAired && !isReportDisabled,
+          modifier =
+            Modifier.minimumInteractiveComponentSize()
+              .testTag("episode_report_s${rowSeasonNumber ?: episode.seasonNumber ?: 0}_ep_${episode.episodeNumber}"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Flag,
+            contentDescription = stringResource(R.string.details_report_broken_link),
+            tint =
+              if (isReportDisabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+              else MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+
         IconButton(
           onClick = onDownloadEpisode,
           modifier =
@@ -530,23 +615,38 @@ fun DetailsEpisodeCard(
           }
         }
 
-        Surface(
-          shape = CircleShape,
-          color = MaterialTheme.colorScheme.primary,
-        ) {
-          IconButton(
-            // M-P4: the inner play button is disabled for un-aired episodes too.
-            onClick = onPlayEpisode,
-            enabled = episode.isAired,
-            modifier =
-              Modifier.minimumInteractiveComponentSize()
-                .testTag("episode_play_${episode.episodeNumber}"),
+        // 1.0.2: while resolving, a small spinner replaces the play button
+        // (the old full-screen "resolving" modal is gone).
+        if (isResolving) {
+          Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(48.dp).testTag("episode_resolving_${episode.episodeNumber}"),
           ) {
-            Icon(
-              imageVector = Icons.Rounded.PlayArrow,
-              contentDescription = stringResource(R.string.cd_play_episode),
-              tint = MaterialTheme.colorScheme.onPrimary,
+            CircularProgressIndicator(
+              modifier = Modifier.size(24.dp),
+              strokeWidth = 2.5.dp,
+              color = MaterialTheme.colorScheme.primary,
             )
+          }
+        } else {
+          Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primary,
+          ) {
+            IconButton(
+              // M-P4: the inner play button is disabled for un-aired episodes too.
+              onClick = onPlayEpisode,
+              enabled = episode.isAired,
+              modifier =
+                Modifier.minimumInteractiveComponentSize()
+                  .testTag("episode_play_${episode.episodeNumber}"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = stringResource(R.string.cd_play_episode),
+                tint = MaterialTheme.colorScheme.onPrimary,
+              )
+            }
           }
         }
       }
