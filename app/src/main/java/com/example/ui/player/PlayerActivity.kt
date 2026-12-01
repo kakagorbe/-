@@ -132,15 +132,19 @@ class PlayerActivity : ComponentActivity() {
   private var upNextState by mutableStateOf<PlayerUpNextState?>(null)
   private var isLockedState by mutableStateOf(false)
 
-  // Subtitle sync: cues decoded from the stream, kept with their original
-  // times, and the cues currently on screen after applying the offset.
-  // PlayerView's own subtitle view stays off; our SubtitleView renders
-  // displayedCuesState (see PlayerScreen). This is what makes the offset
-  // work for in-stream subtitles (HLS-embedded / mkv-internal): Media3 has
-  // no public subtitle-delay API, so the offset is applied here, on the
-  // decoded cues, instead of in the decoder.
+  // Subtitle sync: cues decoded from the stream, kept with the player
+  // position at which they were delivered, and the cues currently on
+  // screen after applying the offset. Media3 1.5.1's Cue carries no
+  // timing fields (startTimeUs/endTimeUs only exist from 1.6.0), so the
+  // delivery position is the cue's start; each cue shows for 5s (the old
+  // fallback for an unknown end). PlayerView's own subtitle view stays
+  // off; our SubtitleView renders displayedCuesState (see PlayerScreen).
+  // This is what makes the offset work for in-stream subtitles
+  // (HLS-embedded / mkv-internal): Media3 has no public subtitle-delay
+  // API, so the offset is applied here, on the decoded cues, instead of
+  // in the decoder.
   private var subtitleOffsetMsState by mutableLongStateOf(0L)
-  private val subtitleCueBuffer = mutableListOf<Cue>()
+  private val subtitleCueBuffer = mutableListOf<BufferedCue>()
   private var displayedCuesState by mutableStateOf<List<Cue>>(emptyList())
 
   private var upNextCountdownJob: Job? = null
@@ -253,19 +257,20 @@ class PlayerActivity : ComponentActivity() {
         }
 
         // Subtitle cues, decoded from the stream (HLS-embedded or
-        // mkv-internal). They are buffered with their original times; the
-        // poll loop re-times them by the sync offset for display.
+        // mkv-internal). They are buffered with the player position at
+        // delivery; the poll loop re-times them by the sync offset.
         override fun onCues(cues: List<Cue>) {
+          val nowMs = exoPlayer.currentPosition.coerceAtLeast(0L)
           var changed = false
           for (cue in cues) {
-            val key = cueKey(cue)
-            if (subtitleCueBuffer.none { cueKey(it) == key }) {
-              subtitleCueBuffer += cue
+            val entry = BufferedCue(cue, nowMs)
+            if (subtitleCueBuffer.none { cueKey(it) == cueKey(entry) }) {
+              subtitleCueBuffer += entry
               changed = true
             }
           }
           if (changed) {
-            refreshDisplayedCues(exoPlayer.currentPosition.coerceAtLeast(0L))
+            refreshDisplayedCues(nowMs)
           }
         }
 
@@ -961,17 +966,16 @@ class PlayerActivity : ComponentActivity() {
 
   // ---- Subtitle cue scheduler --------------------------------------------
 
-  private fun cueKey(cue: Cue): String = "${cue.startTimeUs}|${cue.endTimeUs}|${cue.text}"
+  /** A decoded cue plus the player position at which it was delivered. */
+  private data class BufferedCue(val cue: Cue, val startMs: Long)
 
-  private fun cueStartMs(cue: Cue): Long = (cue.startTimeUs / 1000L).coerceAtLeast(0L)
+  private fun cueKey(entry: BufferedCue): String = "${entry.startMs}|${entry.cue.text}"
 
-  private fun cueEndMs(cue: Cue): Long {
-    val endUs = cue.endTimeUs
-    if (endUs == Long.MIN_VALUE || endUs <= cue.startTimeUs) {
-      return cueStartMs(cue) + 5_000L
-    }
-    return (endUs / 1000L).coerceAtLeast(0L)
-  }
+  private fun cueStartMs(entry: BufferedCue): Long = entry.startMs.coerceAtLeast(0L)
+
+  // Media3 1.5.1 Cue has no end time either: a delivered cue shows for
+  // 5s (the old fallback for an unknown end).
+  private fun cueEndMs(entry: BufferedCue): Long = cueStartMs(entry) + 5_000L
 
   /**
    * Which buffered cues are on screen at [positionMs] after the sync
@@ -982,15 +986,15 @@ class PlayerActivity : ComponentActivity() {
    */
   private fun refreshDisplayedCues(positionMs: Long) {
     val offset = subtitleOffsetMsState
-    subtitleCueBuffer.removeAll { cue ->
-      positionMs > cueEndMs(cue) + offset + 2_000L
+    subtitleCueBuffer.removeAll { entry ->
+      positionMs > cueEndMs(entry) + offset + 2_000L
     }
     val active =
-      subtitleCueBuffer.filter { cue ->
-        val startMs = cueStartMs(cue)
-        val endMs = cueEndMs(cue)
+      subtitleCueBuffer.filter { entry ->
+        val startMs = cueStartMs(entry)
+        val endMs = cueEndMs(entry)
         positionMs in (startMs + offset)..(endMs + offset)
-      }
+      }.map { it.cue }
     if (active != displayedCuesState) displayedCuesState = active
   }
 
