@@ -21,6 +21,25 @@ listOf("logo_header", "logo_splash").forEach { name ->
   }
 }
 
+// 1.0.3: the two Persian font files are stored as base64 text in parts
+// (vazirmatn.ttf.b64.part1/.part2, ibm_plex_sans_arabic.ttf.b64.part1/2/3
+// in this module dir) because the push route cannot store raw binary and
+// one CLI argument cannot carry more than 128 KB. The parts are split on
+// 4-character boundaries, so joining them restores the exact base64 text.
+// Decode them into res/font at configuration time so the resource merger
+// finds them as R.font.vazirmatn and R.font.ibm_plex_sans_arabic. The old
+// files were Latin-only subsets (no Persian glyphs), so picking another
+// font changed nothing — these are the full Persian builds.
+mapOf("vazirmatn" to 2, "ibm_plex_sans_arabic" to 3).forEach { (name, parts) ->
+  val partFiles = (1..parts).map { i -> file("$name.ttf.b64.part$i") }
+  if (partFiles.all { it.exists() }) {
+    val encodedText = partFiles.joinToString("") { it.readText().trim() }
+    val decoded = file("src/main/res/font/$name.ttf")
+    decoded.parentFile.mkdirs()
+    decoded.writeBytes(Base64.getDecoder().decode(encodedText))
+  }
+}
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
