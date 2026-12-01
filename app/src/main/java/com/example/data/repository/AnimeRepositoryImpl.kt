@@ -7,6 +7,7 @@ import com.example.data.mapper.AniListMapper
 import com.example.data.remote.anilist.AniListRemoteDataSource
 import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.common.map
+import com.example.data.remote.streaming.FilmjooApiClient
 import com.example.data.remote.streaming.ResolvedStreamsResult
 import com.example.data.remote.streaming.StreamAudioType
 import com.example.data.remote.streaming.StreamingFallbackResolver
@@ -23,6 +24,10 @@ class AnimeRepositoryImpl(
   // 1.0.2: new — "broken link" reports. Wiring (MainShell.kt,
   // PlayerActivity.kt) must pass database.brokenLinkReportDao(); see NOTES.md.
   private val brokenLinkReportDao: BrokenLinkReportDao,
+  // 1.0.3: Persian search fallback — Filmjoo knows Persian titles, AniList
+  // does not. Null when the caller does not provide one (PlayerActivity
+  // never searches); search then behaves exactly as before.
+  private val filmjooApiClient: FilmjooApiClient? = null,
 ) : AnimeRepository {
 
   private data class CachedPlayability(
@@ -227,7 +232,7 @@ class AnimeRepositoryImpl(
    * characters (U+0600–U+06FF) is first resolved through the user's own title
    * mappings to its English/Romaji title. No DAO change: searchByPersianTitle
    * returns a Flow, so the first emission is collected here. Any DAO failure or
-   * no match falls back to the raw query.
+   * no match asks Filmjoo for the Latin title, then falls back to the raw query.
    *
    * 1.0.2: a normalised fallback was added — SQL LIKE misses matches when
    * the query and the stored title differ only by ZWNJ / Arabic letter
@@ -254,8 +259,26 @@ class AnimeRepositoryImpl(
         mapping.englishTitle?.takeIf { it.isNotBlank() }
           ?: mapping.romajiTitle?.takeIf { it.isNotBlank() }
       }
+      // 1.0.3: no saved mapping — ask Filmjoo (it carries real Persian
+      // titles) for the Latin title, then search AniList with that. A raw
+      // Persian query sent to AniList always comes back empty, which is why
+      // partial Persian search ("ماجراجوی") found nothing.
+      ?: filmjooLatinTitle(trimmed)
       ?: query
   }
+
+  /**
+   * 1.0.3: Filmjoo search for a Persian title, returning the Latin title of
+   * the first hit (or null). Never throws — search must not fail because a
+   * source is unreachable.
+   */
+  private suspend fun filmjooLatinTitle(persianQuery: String): String? =
+    runCatching {
+      filmjooApiClient
+        ?.search(persianQuery)
+        ?.firstOrNull { it.titleEn.isNotBlank() }
+        ?.titleEn
+    }.getOrNull()
 
   override suspend fun getAnimeDetails(
     animeId: Int,
@@ -297,12 +320,17 @@ class AnimeRepositoryImpl(
         titleCandidates = titleCandidatesFor(anime),
         episodeNumber = 1,
       )
-    synchronized(playabilityCache) {
-      if (playabilityCache.size >= MAX_PLAYABILITY_CACHE_ENTRIES) {
-        playabilityCache.remove(playabilityCache.keys.firstOrNull())
+    // 1.0.3: only a playable result is cached. A "not playable" answer
+    // used to be cached for 6h, so one slow/failed probe hid the anime
+    // from the home lists for hours; now it is re-probed on next use.
+    if (playable) {
+      synchronized(playabilityCache) {
+        if (playabilityCache.size >= MAX_PLAYABILITY_CACHE_ENTRIES) {
+          playabilityCache.remove(playabilityCache.keys.firstOrNull())
+        }
+        playabilityCache[anime.id] =
+          CachedPlayability(playable, System.currentTimeMillis())
       }
-      playabilityCache[anime.id] =
-        CachedPlayability(playable, System.currentTimeMillis())
     }
     return playable
   }
