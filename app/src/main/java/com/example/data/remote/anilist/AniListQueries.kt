@@ -43,7 +43,7 @@ object AniListQueries {
       ${'$'}format: MediaFormat,
       ${'$'}seasonYear: Int,
       ${'$'}season: MediaSeason,
-      ${'$'}genre: String
+      ${'$'}genreIn: [String]
     ) {
       Page(page: ${'$'}page, perPage: ${'$'}perPage) {
         pageInfo {
@@ -60,7 +60,7 @@ object AniListQueries {
           format: ${'$'}format,
           seasonYear: ${'$'}seasonYear,
           season: ${'$'}season,
-          genre: ${'$'}genre
+          genre_in: ${'$'}genreIn
         ) {
           $MEDIA_CARD_FIELDS
         }
