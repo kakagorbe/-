@@ -216,9 +216,14 @@ class StreamingFallbackResolver(
   /**
    * Lightweight playability probe for "is this anime streamable at all?"
    * (used by [com.example.domain.repository.AnimeRepository.isPlayableInSources]).
-   * Tries the providers in priority order and stops at the first one that
-   * returns at least one (subtitled) link for [episodeNumber] — it does not
-   * build a full link list and never throws. Episode 1 is probed by default:
+   * 1.0.3: probes the two API sources only (Filmjoo, then animex) and stops
+   * at the first one that returns at least one (subtitled) link for
+   * [episodeNumber] — it does not build a full link list and never throws.
+   * The old probe ran the whole fallback chain, including Bolbol Jan's
+   * 28 MB index download and the Delfan scrape, for every card on the home
+   * screen. A title missing from both API sources is probed as unplayable;
+   * opening its details page still resolves on demand through every source.
+   * Episode 1 is probed by default:
    * a title with no episode 1 anywhere is not streamable; a title whose
    * episode 1 exists is treated as streamable (later episodes are resolved
    * on demand and may still fail individually — see NOTES).
@@ -228,7 +233,12 @@ class StreamingFallbackResolver(
     episodeNumber: Int = 1,
     seasonNumber: Int? = null,
   ): Boolean {
-    for (provider in orderedProviders) {
+    // 1.0.3: API sources only — see the KDoc above.
+    val probeProviders =
+      orderedProviders.filter {
+        it.source == StreamingSource.FILMJOO || it.source == StreamingSource.ANIMEX
+      }
+    for (provider in probeProviders) {
       when (
         val result =
           provider.fetchEpisodeStreams(
