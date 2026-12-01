@@ -52,6 +52,7 @@ import com.example.data.local.SettingsDataStoreRepository
 import com.example.data.local.db.MehrAnimeDatabase
 import com.example.data.remote.anilist.AniListRemoteDataSource
 import com.example.data.remote.anilist.NetworkModule
+import com.example.data.remote.streaming.FilmjooApiClient
 import com.example.data.remote.streaming.StreamingFallbackResolver
 import com.example.data.repository.AnimeRepositoryImpl
 import com.example.data.repository.DownloadRepositoryImpl
@@ -106,6 +107,9 @@ fun MainShell(
   val animeRepository =
     remember(appContext, database) {
       val okHttp = NetworkModule.provideOkHttpClient(appContext)
+      // 1.0.3: streaming resolve uses its own client (no AniList
+      // rate-limit interceptor, 60s call timeout) — see NetworkModule.
+      val streamingOkHttp = NetworkModule.provideStreamingOkHttpClient()
       val moshi = NetworkModule.provideMoshi()
       val apiService = NetworkModule.provideAniListApiService(okHttp, moshi)
       val offlineCacheDir = java.io.File(appContext.cacheDir, "anilist_offline_cache")
@@ -120,11 +124,13 @@ fun MainShell(
         streamingFallbackResolver =
           StreamingFallbackResolver(
             StreamingFallbackResolver.defaultProviders(
-              okHttp,
+              streamingOkHttp,
               java.io.File(appContext.cacheDir, "streaming"),
             )
           ),
         brokenLinkReportDao = database.brokenLinkReportDao(),
+        // 1.0.3: Persian search fallback — Filmjoo knows Persian titles.
+        filmjooApiClient = FilmjooApiClient(streamingOkHttp),
       )
     }
   val libraryRepository =
