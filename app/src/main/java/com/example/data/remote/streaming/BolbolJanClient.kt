@@ -1,0 +1,455 @@
+package com.example.data.remote.streaming
+
+import android.util.JsonReader
+import android.util.JsonToken
+import com.example.data.remote.common.NetworkFailure
+import com.example.data.remote.common.NetworkResult
+import com.example.data.remote.common.safeNetworkCall
+import java.io.File
+import java.io.InputStreamReader
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.jsoup.Jsoup
+
+/**
+ * Bolbol Jan (https://uuploadi.ir) client — verified live 2026-12-01.
+ *
+ * No auth, no signature anywhere. Search works off a public 28 MB JSON index
+ * (39k entries) that is downloaded once and cached on disk for 7 days, then
+ * searched client-side. Episode links come from the post page HTML
+ * (`/series/{post_id}/` or `/movies/{post_id}/`), which contains direct
+ * unsigned .mp4 links. Used as the fallback source behind Filmjoo.
+ */
+data class BolbolIndexEntry(
+  val postId: Long,
+  val type: String,
+  val title: String,
+  val faTitle: String,
+  val normalizedTitle: String,
+  val link: String,
+  val hasDubbed: Boolean,
+  val hasSubtitle: Boolean,
+)
+
+class BolbolJanClient(
+  private val okHttpClient: OkHttpClient,
+  private val cacheDir: File?,
+) {
+
+  private data class CachedPostLinks(
+    val links: List<StreamLink>,
+    val fetchedAtMs: Long,
+  )
+
+  @Volatile private var indexEntries: List<BolbolIndexEntry>? = null
+  private val postLinkCache = LinkedHashMap<String, CachedPostLinks>()
+
+  suspend fun findEpisodeStreams(
+    titleCandidates: List<String>,
+    episodeNumber: Int,
+    audioType: StreamAudioType,
+    seasonNumber: Int? = null,
+  ): NetworkResult<List<StreamLink>> =
+    withContext(Dispatchers.IO) {
+      val candidates =
+        titleCandidates.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+      if (candidates.isEmpty()) {
+        return@withContext NetworkResult.Error(
+          NetworkFailure.SourceUnavailable("عنوان معتبری برای جستجو در بلبل جان وجود ندارد.")
+        )
+      }
+
+      safeNetworkCall {
+        val index = ensureIndex()
+        val ranked = rankIndexEntries(candidates, index)
+        var lastError: String? = null
+        for (entry in ranked) {
+          val links = fetchPostLinks(entry, episodeNumber, audioType, seasonNumber)
+          if (links.isNotEmpty()) return@safeNetworkCall links
+          lastError =
+            "قسمت $episodeNumber در «${entry.faTitle.ifBlank { entry.title }}» پیدا نشد."
+        }
+        throw NoSuchElementException(lastError ?: "عنوانی در بلبل جان یافت نشد.")
+      }.let { result ->
+        when (result) {
+          is NetworkResult.Success -> result
+          is NetworkResult.Error -> {
+            val cause = result.failure.cause
+            if (cause is NoSuchElementException) {
+              NetworkResult.Error(NetworkFailure.SourceUnavailable(cause.message))
+            } else {
+              result
+            }
+          }
+        }
+      }
+    }
+
+  /**
+   * Downloads the search index once (disk-cached 7 days when [cacheDir] is
+   * available, memory-cached otherwise) and parses it with a streaming
+   * [JsonReader] — the file is 28 MB, so it must never be loaded into a
+   * JSONObject tree.
+   */
+  private suspend fun ensureIndex(): List<BolbolIndexEntry> {
+    indexEntries?.let { return it }
+
+    val diskFile = cacheDir?.let { File(it, INDEX_CACHE_FILE) }
+    if (diskFile != null && diskFile.exists() &&
+      System.currentTimeMillis() - diskFile.lastModified() < INDEX_CACHE_TTL_MS
+    ) {
+      val parsed = parseIndex(diskFile.inputStream().buffered())
+      indexEntries = parsed
+      return parsed
+    }
+
+    val request =
+      Request.Builder()
+        .url("$BOLBOL_BASE/wp-content/uploads/search-data.json")
+        .header("User-Agent", JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT)
+        .header("Accept", "application/json, */*;q=0.8")
+        .build()
+    try {
+      okHttpClient.newCall(request).execute().use { response ->
+        if (!response.isSuccessful) {
+          throw IllegalStateException("HTTP ${response.code}")
+        }
+        val body = response.body ?: throw IllegalStateException("Empty response body")
+        if (diskFile != null) {
+          diskFile.parentFile?.mkdirs()
+          diskFile.outputStream().use { out -> body.byteStream().copyTo(out) }
+          val parsed = parseIndex(diskFile.inputStream().buffered())
+          indexEntries = parsed
+          return parsed
+        }
+        val parsed = parseIndex(body.byteStream().buffered())
+        indexEntries = parsed
+        return parsed
+      }
+    } catch (e: Exception) {
+      // A failed refresh must not kill search when a stale disk copy exists.
+      if (diskFile != null && diskFile.exists()) {
+        val parsed = parseIndex(diskFile.inputStream().buffered())
+        indexEntries = parsed
+        return parsed
+      }
+      throw e
+    }
+  }
+
+  /**
+   * Streaming parse of the index array. Only the fields the app needs are
+   * kept; everything else is skipped.
+   */
+  private fun parseIndex(stream: java.io.InputStream): List<BolbolIndexEntry> {
+    val entries = ArrayList<BolbolIndexEntry>(40_000)
+    JsonReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
+      reader.beginArray()
+      while (reader.hasNext()) {
+        var postId = 0L
+        var type = ""
+        var title = ""
+        var faTitle = ""
+        var normalizedTitle = ""
+        var link = ""
+        var hasDubbed = false
+        var hasSubtitle = false
+        reader.beginObject()
+        while (reader.hasNext()) {
+          when (reader.nextName()) {
+            // Any of these fields may be JSON null in some entries; a null
+            // must be skipped, never crash the whole 39k-entry parse.
+            "post_id" -> postId = reader.nextLongOrZero()
+            "type" -> type = reader.nextStringOrEmpty()
+            "title" -> title = reader.nextStringOrEmpty()
+            "fa_title" -> faTitle = reader.nextStringOrEmpty()
+            "normalized_title" -> normalizedTitle = reader.nextStringOrEmpty()
+            "link" -> link = reader.nextStringOrEmpty()
+            "has_dubbed" -> hasDubbed = reader.nextBooleanOrFalse()
+            "has_subtitle" -> hasSubtitle = reader.nextBooleanOrFalse()
+            else -> reader.skipValue()
+          }
+        }
+        reader.endObject()
+        if (postId != 0L && link.isNotBlank()) {
+          entries.add(
+            BolbolIndexEntry(
+              postId = postId,
+              type = type,
+              title = title,
+              faTitle = faTitle,
+              normalizedTitle = normalizedTitle,
+              link = link,
+              hasDubbed = hasDubbed,
+              hasSubtitle = hasSubtitle,
+            )
+          )
+        }
+      }
+      reader.endArray()
+    }
+    return entries
+  }
+
+  /**
+   * Ranks index entries against the title candidates. A cheap token gate
+   * runs first (39k entries × full Levenshtein would take far too long);
+   * only entries sharing a significant token with a candidate get a full
+   * similarity score.
+   */
+  private fun rankIndexEntries(
+    candidates: List<String>,
+    index: List<BolbolIndexEntry>,
+  ): List<BolbolIndexEntry> {
+    val normalizedCandidates = candidates.map { TitleMatcher.normalize(it) }
+    val candidateTokens =
+      normalizedCandidates
+        .flatMap { it.split(' ') }
+        .filter { it.length >= 3 }
+        .toSet()
+    if (candidateTokens.isEmpty()) return emptyList()
+
+    val scored = ArrayList<Pair<BolbolIndexEntry, Double>>()
+    for (entry in index) {
+      val fields =
+        listOf(entry.title, entry.faTitle, entry.normalizedTitle)
+          .map { TitleMatcher.normalize(it) }
+          .filter { it.isNotBlank() }
+      // Token gate: at least one significant token shared with a candidate.
+      val sharesToken =
+        fields.any { field ->
+          val tokens = field.split(' ').filter { it.length >= 3 }.toSet()
+          tokens.intersect(candidateTokens).isNotEmpty()
+        }
+      if (!sharesToken) continue
+
+      var best: Double? = null
+      for (field in fields) {
+        for (candidate in candidates) {
+          val seasonA = TitleMatcher.extractSeasonKey(candidate)
+          val seasonB = TitleMatcher.extractSeasonKey(field)
+          if (seasonA != null && seasonB != null && seasonA != seasonB) continue
+          val score = TitleMatcher.similarity(candidate, field)
+          if (score < MIN_MATCH_SCORE) continue
+          val normA = TitleMatcher.normalize(candidate)
+          if (TitleMatcher.tokenSimilarity(normA, field) < MIN_TOKEN_SIMILARITY) continue
+          if (best == null || score > best) best = score
+        }
+      }
+      if (best != null) scored.add(entry to best)
+    }
+    return scored.sortedByDescending { it.second }.take(MAX_ENTRIES_TO_TRY).map { it.first }
+  }
+
+  /**
+   * Scrapes one post page for direct .mp4 links of the requested episode.
+   * Season filtering: [seasonNumber] (the AniList season position) wins; then
+   * the season key in the title candidates; otherwise season 1. Movies have
+   * no S/E markers and count as episode 1.
+   */
+  private suspend fun fetchPostLinks(
+    entry: BolbolIndexEntry,
+    episodeNumber: Int,
+    audioType: StreamAudioType,
+    seasonNumber: Int?,
+  ): List<StreamLink> {
+    val cacheKey = "${entry.link}#ep$episodeNumber"
+    synchronized(postLinkCache) {
+      val cached = postLinkCache[cacheKey]
+      if (cached != null && System.currentTimeMillis() - cached.fetchedAtMs < POST_CACHE_TTL_MS) {
+        return cached.links.filter { it.audioType == audioType || audioType == StreamAudioType.RAW }
+      }
+    }
+
+    val pageUrl = BOLBOL_BASE + entry.link
+    val html = fetchText(pageUrl)
+    val doc = Jsoup.parse(html, BOLBOL_BASE)
+
+    val expectedSeason =
+      seasonNumber?.takeIf { it > 0 }
+        ?: entryTitleSeason(entry)
+        ?: 1
+
+    val headers =
+      mapOf(
+        "Referer" to pageUrl,
+        "User-Agent" to JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT,
+      )
+    val results = mutableListOf<StreamLink>()
+    val seenUrls = mutableSetOf<String>()
+
+    fun audioFromContext(context: String): StreamAudioType? {
+      val hasDub = DUB_AUDIO_REGEX.containsMatchIn(context)
+      val hasSub = SUB_AUDIO_REGEX.containsMatchIn(context)
+      return when {
+        hasDub && !hasSub -> StreamAudioType.PERSIAN_DUB
+        hasSub && !hasDub -> StreamAudioType.PERSIAN_SUB
+        else -> null
+      }
+    }
+
+    fun addCandidate(url: String, context: String) {
+      val clean = url.trim().replace("\\/", "/")
+      if (!clean.startsWith("http") || !seenUrls.add(clean)) return
+      val seasonEpisode = SEASON_EPISODE_REGEX.find(clean)
+      val isMovie = entry.type.equals("movies", ignoreCase = true)
+      val urlSeason = seasonEpisode?.groupValues?.getOrNull(1)?.toIntOrNull()
+      val urlEpisode = seasonEpisode?.groupValues?.getOrNull(2)?.toIntOrNull()
+      val matchesEpisode =
+        when {
+          urlEpisode != null -> urlEpisode == episodeNumber && (urlSeason == null || urlSeason == expectedSeason)
+          isMovie -> episodeNumber == 1
+          else -> false
+        }
+      if (!matchesEpisode) return
+      val quality =
+        when {
+          clean.contains("2160", ignoreCase = true) || clean.contains("4k", ignoreCase = true) -> "4K"
+          clean.contains("1080") -> "1080p"
+          clean.contains("720") -> "720p"
+          clean.contains("480") -> "480p"
+          clean.contains("360") -> "360p"
+          else -> "standard"
+        }
+      // Audio: context first, then the post's own flags, then — only when the
+      // post is known to carry both — the requested type (same rule the
+      // Jsoup scraper uses for marker-less embeds).
+      val detected =
+        audioFromContext(context)
+          ?: when {
+            entry.hasDubbed && !entry.hasSubtitle -> StreamAudioType.PERSIAN_DUB
+            entry.hasSubtitle && !entry.hasDubbed -> StreamAudioType.PERSIAN_SUB
+            else -> audioType
+          }
+      results.add(
+        StreamLink(
+          url = clean,
+          qualityLabel = quality,
+          isDirectHlsOrVideo = true,
+          audioType = detected,
+          source = StreamingSource.BOLBOL_JAN,
+          headers = headers,
+          matchedTitle = entry.faTitle.ifBlank { entry.title },
+          seasonNumber = urlSeason ?: expectedSeason,
+        )
+      )
+    }
+
+    // 1. Anchor elements pointing at .mp4 files.
+    doc.select("a[href*=.mp4]").forEach { el ->
+      val url = el.absUrl("href")
+      val context = "${el.text()} ${el.attr("title")} ${el.parent()?.text().orEmpty()} $url"
+      addCandidate(url, context)
+    }
+    // 2. Regex sweep across the raw HTML for bare .mp4 URLs.
+    MP4_URL_REGEX.findAll(html).forEach { match ->
+      val url = match.value
+      val start = (match.range.first - 150).coerceAtLeast(0)
+      val end = (match.range.last + 150).coerceAtMost(html.length)
+      addCandidate(url, html.substring(start, end))
+    }
+
+    val deduped =
+      results
+        .distinctBy { it.url }
+        .sortedWith(
+          compareByDescending<StreamLink> { it.isDirectHlsOrVideo }
+            .thenByDescending { qualityRankOf(it.qualityLabel) }
+        )
+    synchronized(postLinkCache) {
+      if (postLinkCache.size >= MAX_CACHE_ENTRIES) {
+        postLinkCache.remove(postLinkCache.keys.firstOrNull())
+      }
+      postLinkCache[cacheKey] = CachedPostLinks(deduped, System.currentTimeMillis())
+    }
+    return deduped.filter { it.audioType == audioType || audioType == StreamAudioType.RAW }
+  }
+
+  private fun entryTitleSeason(entry: BolbolIndexEntry): Int? {
+    val key =
+      TitleMatcher.extractSeasonKey(entry.title)
+        ?: TitleMatcher.extractSeasonKey(entry.faTitle)
+        ?: TitleMatcher.extractSeasonKey(entry.normalizedTitle)
+        ?: return null
+    // extractSeasonKey yields "s<n>", "p<n>" or "c<n>".
+    return key.drop(1).toIntOrNull()
+  }
+
+  private fun fetchText(url: String): String {
+    val request =
+      Request.Builder()
+        .url(url)
+        .header("User-Agent", JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT)
+        .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+        .header("Accept-Language", "fa-IR,fa;q=0.9,en-US;q=0.8,en;q=0.7")
+        .build()
+    okHttpClient.newCall(request).execute().use { response ->
+      if (!response.isSuccessful) {
+        throw IllegalStateException("HTTP ${response.code}")
+      }
+      val body = response.body?.string().orEmpty()
+      if (body.isBlank()) throw IllegalStateException("Empty response body (HTTP ${response.code})")
+      return body
+    }
+  }
+
+  companion object {
+    const val BOLBOL_BASE = "https://uuploadi.ir"
+    private const val INDEX_CACHE_FILE = "bolbol_search_index.json"
+    private const val INDEX_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000L
+    private const val POST_CACHE_TTL_MS = 5 * 60 * 1000L
+    private const val MAX_CACHE_ENTRIES = 32
+    private const val MAX_ENTRIES_TO_TRY = 3
+    private const val MIN_MATCH_SCORE = 0.80
+    private const val MIN_TOKEN_SIMILARITY = 0.5
+
+    private val SEASON_EPISODE_REGEX =
+      Regex("""[sS](\d+)[eE](\d+)""")
+    private val MP4_URL_REGEX =
+      Regex("""https?:\\/\\/[^\s"'<>\\]+\.mp4[^\s"'<>\\]*|https?://[^\s"'<>]+\.mp4[^\s"'<>]*""", RegexOption.IGNORE_CASE)
+    private val DUB_AUDIO_REGEX =
+      Regex("""(?<![\p{L}\p{N}])(dubbed|دوبله)(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE)
+    private val SUB_AUDIO_REGEX =
+      Regex(
+        """(?<![\p{L}\p{N}])(subtitle|زیرنویس|softsub|hardsub)(?![\p{L}\p{N}])""",
+        RegexOption.IGNORE_CASE,
+      )
+  }
+}
+
+private fun qualityRankOf(qualityLabel: String): Int =
+  when {
+    qualityLabel.contains("2160") || qualityLabel.contains("4k", ignoreCase = true) -> 2160
+    qualityLabel.contains("1080") -> 1080
+    qualityLabel.contains("720") -> 720
+    qualityLabel.contains("480") -> 480
+    qualityLabel.contains("360") -> 360
+    else -> 0
+  }
+
+/** Null-tolerant JsonReader helpers for the 39k-entry Bolbol index. */
+private fun JsonReader.nextLongOrZero(): Long =
+  if (peek() == JsonToken.NULL) {
+    skipValue()
+    0L
+  } else {
+    nextLong()
+  }
+
+private fun JsonReader.nextStringOrEmpty(): String =
+  if (peek() == JsonToken.NULL) {
+    skipValue()
+    ""
+  } else {
+    nextString()
+  }
+
+private fun JsonReader.nextBooleanOrFalse(): Boolean =
+  if (peek() == JsonToken.NULL) {
+    skipValue()
+    false
+  } else {
+    nextBoolean()
+  }
