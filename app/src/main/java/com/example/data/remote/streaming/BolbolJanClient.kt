@@ -21,6 +21,12 @@ import org.jsoup.Jsoup
  * searched client-side. Episode links come from the post page HTML
  * (`/series/{post_id}/` or `/movies/{post_id}/`), which contains direct
  * unsigned .mp4 links. Used as the fallback source behind Filmjoo.
+ *
+ * 1.0.2: dub removed — only Persian-subtitled links are returned. A link
+ * whose surrounding text / post flags evidence dub is dropped, never
+ * relabelled as sub. The index's `has_dubbed` / `has_subtitle` flags are
+ * still parsed because they are needed to tell a dub-only post from a
+ * sub-only one.
  */
 data class BolbolIndexEntry(
   val postId: Long,
@@ -57,21 +63,25 @@ class BolbolJanClient(
         titleCandidates.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
       if (candidates.isEmpty()) {
         return@withContext NetworkResult.Error(
-          NetworkFailure.SourceUnavailable("عنوان معتبری برای جستجو در بلبل جان وجود ندارد.")
+          NetworkFailure.SourceUnavailable("عنوان معتبری برای جستجو وجود ندارد.")
         )
       }
+
+      // 1.0.2: dub removed — the requested audio type is ignored; only
+      // Persian-subtitled links are ever returned.
+      val effectiveAudioType = StreamAudioType.PERSIAN_SUB
 
       safeNetworkCall {
         val index = ensureIndex()
         val ranked = rankIndexEntries(candidates, index)
         var lastError: String? = null
         for (entry in ranked) {
-          val links = fetchPostLinks(entry, episodeNumber, audioType, seasonNumber)
+          val links = fetchPostLinks(entry, episodeNumber, effectiveAudioType, seasonNumber)
           if (links.isNotEmpty()) return@safeNetworkCall links
           lastError =
             "قسمت $episodeNumber در «${entry.faTitle.ifBlank { entry.title }}» پیدا نشد."
         }
-        throw NoSuchElementException(lastError ?: "عنوانی در بلبل جان یافت نشد.")
+        throw NoSuchElementException(lastError ?: "عنوانی یافت نشد.")
       }.let { result ->
         when (result) {
           is NetworkResult.Success -> result
@@ -248,6 +258,12 @@ class BolbolJanClient(
    * Season filtering: [seasonNumber] (the AniList season position) wins; then
    * the season key in the title candidates; otherwise season 1. Movies have
    * no S/E markers and count as episode 1.
+   *
+   * 1.0.2: only subtitled links are returned. A link whose context evidences
+   * dub is dropped in [addCandidate]; a link with no audio marker at all
+   * keeps the old rule (it is labelled with the requested — now always sub —
+   * type), because such links come from posts that carry both or neither
+   * marker and were already treated that way before.
    */
   private suspend fun fetchPostLinks(
     entry: BolbolIndexEntry,
@@ -255,7 +271,9 @@ class BolbolJanClient(
     audioType: StreamAudioType,
     seasonNumber: Int?,
   ): List<StreamLink> {
-    val cacheKey = "${entry.link}#ep$episodeNumber"
+    // 1.0.2: the cache key includes the season — S/E numbers repeat across
+    // seasons, so a season-1 lookup must never serve a season-2 request.
+    val cacheKey = "${entry.link}#ep$episodeNumber#s${seasonNumber ?: 0}"
     synchronized(postLinkCache) {
       val cached = postLinkCache[cacheKey]
       if (cached != null && System.currentTimeMillis() - cached.fetchedAtMs < POST_CACHE_TTL_MS) {
@@ -323,6 +341,8 @@ class BolbolJanClient(
             entry.hasSubtitle && !entry.hasDubbed -> StreamAudioType.PERSIAN_SUB
             else -> audioType
           }
+      // 1.0.2: a link evidenced as dub is dropped, never relabelled as sub.
+      if (detected == StreamAudioType.PERSIAN_DUB) return
       results.add(
         StreamLink(
           url = clean,
