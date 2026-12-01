@@ -178,6 +178,9 @@ class PlayerActivity : ComponentActivity() {
       )
 
     val okHttpClient = NetworkModule.provideOkHttpClient(appContext)
+    // 1.0.3: streaming resolve uses its own client (no AniList
+    // rate-limit interceptor, 60s call timeout) — see NetworkModule.
+    val streamingOkHttpClient = NetworkModule.provideStreamingOkHttpClient()
     val moshi = NetworkModule.provideMoshi()
     animeRepository =
       AnimeRepositoryImpl(
@@ -191,7 +194,7 @@ class PlayerActivity : ComponentActivity() {
         streamingFallbackResolver =
           StreamingFallbackResolver(
             StreamingFallbackResolver.defaultProviders(
-              okHttpClient,
+              streamingOkHttpClient,
               File(appContext.cacheDir, "streaming"),
             )
           ),
