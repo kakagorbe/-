@@ -8,6 +8,8 @@ import com.example.data.remote.common.safeNetworkCall
 import java.io.File
 import java.io.InputStreamReader
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -50,6 +52,9 @@ class BolbolJanClient(
   )
 
   @Volatile private var indexEntries: List<BolbolIndexEntry>? = null
+  // 1.0.3: guards ensureIndex — without it, concurrent resolves each
+  // downloaded the 28 MB index while the first download was still in flight.
+  private val indexMutex = Mutex()
   private val postLinkCache = LinkedHashMap<String, CachedPostLinks>()
 
   suspend fun findEpisodeStreams(
@@ -104,48 +109,47 @@ class BolbolJanClient(
    * JSONObject tree.
    */
   private suspend fun ensureIndex(): List<BolbolIndexEntry> {
-    indexEntries?.let { return it }
+    // 1.0.3: one download at a time. Concurrent resolves used to each
+    // download the 28 MB index (3 callers = 3 downloads); now the first
+    // caller downloads and the rest share the parsed result.
+    return indexMutex.withLock {
+      indexEntries?.let { return@withLock it }
 
-    val diskFile = cacheDir?.let { File(it, INDEX_CACHE_FILE) }
-    if (diskFile != null && diskFile.exists() &&
-      System.currentTimeMillis() - diskFile.lastModified() < INDEX_CACHE_TTL_MS
-    ) {
-      val parsed = parseIndex(diskFile.inputStream().buffered())
-      indexEntries = parsed
-      return parsed
-    }
-
-    val request =
-      Request.Builder()
-        .url("$BOLBOL_BASE/wp-content/uploads/search-data.json")
-        .header("User-Agent", JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT)
-        .header("Accept", "application/json, */*;q=0.8")
-        .build()
-    try {
-      okHttpClient.newCall(request).execute().use { response ->
-        if (!response.isSuccessful) {
-          throw IllegalStateException("HTTP ${response.code}")
+      val diskFile = cacheDir?.let { File(it, INDEX_CACHE_FILE) }
+      if (diskFile != null && diskFile.exists() &&
+        System.currentTimeMillis() - diskFile.lastModified() < INDEX_CACHE_TTL_MS
+      ) {
+        parseIndex(diskFile.inputStream().buffered()).also { indexEntries = it }
+      } else {
+        val request =
+          Request.Builder()
+            .url("$BOLBOL_BASE/wp-content/uploads/search-data.json")
+            .header("User-Agent", JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT)
+            .header("Accept", "application/json, */*;q=0.8")
+            .build()
+        try {
+          okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+              throw IllegalStateException("HTTP ${response.code}")
+            }
+            val body = response.body ?: throw IllegalStateException("Empty response body")
+            if (diskFile != null) {
+              diskFile.parentFile?.mkdirs()
+              diskFile.outputStream().use { out -> body.byteStream().copyTo(out) }
+              parseIndex(diskFile.inputStream().buffered()).also { indexEntries = it }
+            } else {
+              parseIndex(body.byteStream().buffered()).also { indexEntries = it }
+            }
+          }
+        } catch (e: Exception) {
+          // A failed refresh must not kill search when a stale disk copy exists.
+          if (diskFile != null && diskFile.exists()) {
+            parseIndex(diskFile.inputStream().buffered()).also { indexEntries = it }
+          } else {
+            throw e
+          }
         }
-        val body = response.body ?: throw IllegalStateException("Empty response body")
-        if (diskFile != null) {
-          diskFile.parentFile?.mkdirs()
-          diskFile.outputStream().use { out -> body.byteStream().copyTo(out) }
-          val parsed = parseIndex(diskFile.inputStream().buffered())
-          indexEntries = parsed
-          return parsed
-        }
-        val parsed = parseIndex(body.byteStream().buffered())
-        indexEntries = parsed
-        return parsed
       }
-    } catch (e: Exception) {
-      // A failed refresh must not kill search when a stale disk copy exists.
-      if (diskFile != null && diskFile.exists()) {
-        val parsed = parseIndex(diskFile.inputStream().buffered())
-        indexEntries = parsed
-        return parsed
-      }
-      throw e
     }
   }
 
