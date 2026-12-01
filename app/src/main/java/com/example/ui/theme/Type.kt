@@ -20,7 +20,7 @@ val VazirmatnFontFamily =
     Font(R.font.vazirmatn, FontWeight.ExtraBold),
   )
 
-// Bundled local Persian-script fonts serving the Shabnam & Yekan typography presets
+// Bundled local Persian-script fonts serving the three typography presets
 val ShabnamFontFamily =
   FontFamily(
     Font(R.font.ibm_plex_sans_arabic, FontWeight.Normal),
@@ -32,11 +32,11 @@ val ShabnamFontFamily =
 
 val YekanFontFamily =
   FontFamily(
-    Font(R.font.readex_pro, FontWeight.Normal),
-    Font(R.font.readex_pro, FontWeight.Medium),
-    Font(R.font.readex_pro, FontWeight.SemiBold),
-    Font(R.font.readex_pro, FontWeight.Bold),
-    Font(R.font.readex_pro, FontWeight.ExtraBold),
+    Font(R.font.shabnam, FontWeight.Normal),
+    Font(R.font.shabnam, FontWeight.Medium),
+    Font(R.font.shabnam, FontWeight.SemiBold),
+    Font(R.font.shabnam, FontWeight.Bold),
+    Font(R.font.shabnam, FontWeight.ExtraBold),
   )
 
 fun AppFontStyle.toFontFamily(): FontFamily =
@@ -51,8 +51,9 @@ fun AppFontStyle.toFontFamily(): FontFamily =
  * not the metrics: the three bundled .ttf files were Latin-only subsets
  * with no Persian glyphs, so Persian text always fell back to the system
  * font. 1.0.3 replaced Vazirmatn and IBM Plex Sans Arabic with full
- * Persian builds; Readex Pro has no Persian-capable build, so the Yekan
- * preset still falls back to the system font for Persian text.)
+ * Persian builds; the Yekan preset now uses the full Persian Shabnam
+ * build (Readex Pro has no Persian-capable build). The Shabnam preset
+ * keeps IBM Plex Sans Arabic.)
  * Each preset now has its own rhythm (line height, letter spacing, heading
  * weight) so picking another font is obvious at a glance. Font sizes are
  * the same for all presets, so no layout breaks.
@@ -81,7 +82,7 @@ private fun metricsFor(fontStyle: AppFontStyle): FontStyleMetrics =
       letterSpacing = 0.sp,
       headingWeight = FontWeight.Bold,
     )
-    // Readex Pro is compact and cinematic: tighter lines and tracking,
+    // Shabnam is compact and readable: tighter lines and tracking,
     // extra-bold headings.
     AppFontStyle.YEKAN -> FontStyleMetrics(
       lineHeightFactor = 0.96f,
