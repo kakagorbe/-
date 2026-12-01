@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Speed
@@ -91,6 +92,7 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.remote.streaming.StreamAudioType
 import com.example.ui.components.localizeQualityLabel
 import com.example.ui.home.components.toPersianDigitsString
 import com.example.ui.home.components.toPersianNumber
@@ -103,6 +105,7 @@ private enum class PlayerSheetType {
   SPEED,
   SUBTITLE,
   QUALITY,
+  AUDIO,
 }
 
 @OptIn(UnstableApi::class)
@@ -125,6 +128,8 @@ fun PlayerScreen(
   subtitleStyle: PlayerSubtitleStyle,
   qualityOptions: List<PlayerQualityOption>,
   selectedQualityIndex: Int,
+  audioType: StreamAudioType,
+  isSwitchingAudio: Boolean = false,
   upNextState: PlayerUpNextState? = null,
   onPlayNextNow: () -> Unit = {},
   onCancelUpNext: () -> Unit = {},
@@ -136,6 +141,7 @@ fun PlayerScreen(
   onSubtitlesEnabledChanged: (Boolean) -> Unit = {},
   onSubtitleStyleChanged: (PlayerSubtitleStyle) -> Unit,
   onQualitySelected: (Int) -> Unit,
+  onAudioSelected: (StreamAudioType) -> Unit = {},
   onToggleFullscreen: () -> Unit,
   onRetry: () -> Unit,
   modifier: Modifier = Modifier,
@@ -158,6 +164,17 @@ fun PlayerScreen(
   var activeSheet by remember { mutableStateOf<PlayerSheetType?>(null) }
   var isScrubbing by remember { mutableStateOf(false) }
   var scrubPositionMs by remember { mutableFloatStateOf(0f) }
+  // The audio sheet stays open with a spinner while the switch resolves, and
+  // closes itself when the switch finishes (success or failure toast).
+  var audioSwitchInFlight by remember { mutableStateOf(false) }
+  LaunchedEffect(isSwitchingAudio) {
+    if (isSwitchingAudio) {
+      audioSwitchInFlight = true
+    } else if (audioSwitchInFlight) {
+      audioSwitchInFlight = false
+      if (activeSheet == PlayerSheetType.AUDIO) activeSheet = null
+    }
+  }
 
   LaunchedEffect(controlsVisible, isPlaying, activeSheet, isScrubbing) {
     if (controlsVisible && isPlaying && activeSheet == null && !isScrubbing) {
@@ -734,6 +751,14 @@ fun PlayerScreen(
                 testTag = "player_subtitle_chip",
               )
 
+              PlayerControlPill(
+                icon = Icons.Rounded.RecordVoiceOver,
+                label = audioLabel,
+                borderBrush = neonGlassBorderBrush,
+                onClick = { activeSheet = PlayerSheetType.AUDIO },
+                testTag = "player_audio_chip",
+              )
+
               if (qualityOptions.isNotEmpty()) {
                 val activeQuality =
                   qualityOptions.getOrNull(selectedQualityIndex)?.qualityLabel?.let {
@@ -978,6 +1003,66 @@ fun PlayerScreen(
                     )
                   }
                 }
+              }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+          }
+        }
+      }
+
+      PlayerSheetType.AUDIO -> {
+        ModalBottomSheet(
+          onDismissRequest = { activeSheet = null },
+          containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+          Column(
+            modifier =
+              Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+          ) {
+            Text(
+              text = stringResource(R.string.player_audio_label),
+              style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            // Mid-playback audio switch: re-resolves the same episode with the
+            // other audio type and resumes from the current position. The
+            // other option is always offered — if no link exists for it, the
+            // activity keeps the current audio and toasts.
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              listOf(StreamAudioType.PERSIAN_SUB, StreamAudioType.PERSIAN_DUB).forEach { option ->
+                SelectableSheetPill(
+                  label = stringResource(option.labelRes),
+                  selected = audioType == option,
+                  onClick = {
+                    if (option == audioType) {
+                      activeSheet = null
+                    } else if (!isSwitchingAudio) {
+                      onAudioSelected(option)
+                    }
+                  },
+                  testTag = "audio_option_${option.name}",
+                )
+              }
+            }
+            if (isSwitchingAudio) {
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(20.dp),
+                  strokeWidth = 2.dp,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                  text = stringResource(R.string.resolving_stream_title),
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
               }
             }
             Spacer(modifier = Modifier.height(12.dp))
