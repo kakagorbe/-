@@ -416,7 +416,7 @@
     <string name="details_highest_watched">تا قسمت %1$s دیده شده</string>
     <string name="details_highest_watched_season">تا %1$s، قسمت %2$s دیده شده</string>
     <string name="details_report_broken_link">گزارش لینک خراب</string>
-    <string name="details_report_broken_link_done">گزارش ثبت شد.</string>
+    <string name="details_report_broken_link_done">گزارشت ثبت شد، ممنون</string>
     <string name="details_report_broken_link_failed">ثبت گزارش ناموفق بود؛ دوباره تلاش کنید.</string>
     <string name="details_download_quality_title">کیفیت دانلود</string>
     <string name="action_download">دانلود</string>
