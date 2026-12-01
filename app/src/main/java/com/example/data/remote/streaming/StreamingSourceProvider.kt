@@ -13,6 +13,13 @@ import okhttp3.OkHttpClient
  * Sources are tried in priority order: Filmjoo's open JSON API first, Bolbol
  * Jan's search index second, animex's open app API third, Delfan last
  * (blocked — no verified endpoint).
+ *
+ * 1.0.2: Persian dub is gone — every provider returns Persian-subtitled links
+ * only. The [audioType] parameter is kept on this interface so existing
+ * callers keep compiling, but it is ignored: [StreamingFallbackResolver]
+ * normalises it to [StreamAudioType.PERSIAN_SUB] before calling any provider,
+ * and each client normalises it again internally. A link whose audio type is
+ * evidenced as dub is dropped, never relabelled as sub.
  */
 interface StreamingSourceProvider {
   val source: StreamingSource
@@ -85,14 +92,13 @@ class FilmJooSourceProvider(
       is NetworkResult.Success -> {
         val links =
           result.data.entries.toStreamLinks(
-            audioType = audioType,
             source = source,
             matchedTitle = result.data.matchedTitle,
           )
         if (links.isEmpty()) {
           NetworkResult.Error(
             NetworkFailure.SourceUnavailable(
-              "لینک قسمتی برای قسمت $episodeNumber در ${source.persianName} پیدا نشد."
+              "لینک قسمتی برای قسمت $episodeNumber پیدا نشد."
             )
           )
         } else {
@@ -126,14 +132,13 @@ class AnimexSourceProvider(
       is NetworkResult.Success -> {
         val links =
           result.data.entries.toStreamLinks(
-            audioType = audioType,
             source = source,
             matchedTitle = result.data.matchedTitle,
           )
         if (links.isEmpty()) {
           NetworkResult.Error(
             NetworkFailure.SourceUnavailable(
-              "لینک قسمتی برای قسمت $episodeNumber در ${source.persianName} پیدا نشد."
+              "لینک قسمتی برای قسمت $episodeNumber پیدا نشد."
             )
           )
         } else {
@@ -160,6 +165,10 @@ class StreamingFallbackResolver(
     audioType: StreamAudioType,
     seasonNumber: Int? = null,
   ): NetworkResult<ResolvedStreamsResult> {
+    // 1.0.2: dub removed — whatever the caller asked for, only Persian-sub
+    // links are resolved (this also covers RAW, which used to accept any
+    // audio type, and the deprecated PERSIAN_DUB value).
+    val effectiveAudioType = StreamAudioType.PERSIAN_SUB
     val attemptedSources = mutableListOf<StreamingSource>()
 
     for (provider in orderedProviders) {
@@ -169,7 +178,7 @@ class StreamingFallbackResolver(
           provider.fetchEpisodeStreams(
             titleCandidates = titleCandidates,
             episodeNumber = episodeNumber,
-            audioType = audioType,
+            audioType = effectiveAudioType,
             seasonNumber = seasonNumber,
           )
       ) {
@@ -202,6 +211,40 @@ class StreamingFallbackResolver(
         "برای این قسمت لینک پخشی پیدا نشد."
       )
     )
+  }
+
+  /**
+   * Lightweight playability probe for "is this anime streamable at all?"
+   * (used by [com.example.domain.repository.AnimeRepository.isPlayableInSources]).
+   * Tries the providers in priority order and stops at the first one that
+   * returns at least one (subtitled) link for [episodeNumber] — it does not
+   * build a full link list and never throws. Episode 1 is probed by default:
+   * a title with no episode 1 anywhere is not streamable; a title whose
+   * episode 1 exists is treated as streamable (later episodes are resolved
+   * on demand and may still fail individually — see NOTES).
+   */
+  suspend fun hasPlayableStream(
+    titleCandidates: List<String>,
+    episodeNumber: Int = 1,
+    seasonNumber: Int? = null,
+  ): Boolean {
+    for (provider in orderedProviders) {
+      when (
+        val result =
+          provider.fetchEpisodeStreams(
+            titleCandidates = titleCandidates,
+            episodeNumber = episodeNumber,
+            audioType = StreamAudioType.PERSIAN_SUB,
+            seasonNumber = seasonNumber,
+          )
+      ) {
+        is NetworkResult.Success -> if (result.data.isNotEmpty()) return true
+        is NetworkResult.Error -> {
+          // Try the next source.
+        }
+      }
+    }
+    return false
   }
 
   companion object {
