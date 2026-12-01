@@ -16,8 +16,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 
 class HomeViewModel(
   private val animeRepository: AnimeRepository,
@@ -31,16 +29,6 @@ class HomeViewModel(
   // 1.0.3: when the home feeds were last loaded (see refreshOnReturn).
   private var lastFeedsLoadedAtMs = 0L
   private var genreJob: Job? = null
-
-  // 1.0.2 — playability probing (see probePlayability): ids already probed
-  // or currently being probed, so a probe is never started twice for the
-  // same anime while the home list is on screen. The answers themselves
-  // live in HomeUiState.playability.
-  private val probedPlayabilityIds = mutableSetOf<Int>()
-  private val inFlightPlayabilityIds = mutableSetOf<Int>()
-  // A probe is up to 4 network calls; never run more than 3 at once, so a
-  // screen full of newly visible posters cannot fire dozens of requests.
-  private val playabilitySemaphore = Semaphore(permits = 3)
 
   init {
     observeLibraryData()
@@ -193,35 +181,12 @@ class HomeViewModel(
     loadHomeFeeds(forceRefresh = true)
   }
 
-  /**
-   * 1.0.2 — lazy playability probe for one home item. The UI calls this
-   * only when the item is actually composed (visible in a carousel or the
-   * hero pager), never for a whole list up front and never while scrolling
-   * past uncomposed items. Rules:
-   * - One probe per anime id while the list is on screen (deduped here,
-   *   and cached 6h inside the repository).
-   * - At most 3 probes in flight (semaphore): a probe is up to 4 network
-   *   calls, so an unbounded burst would hammer the sources.
-   * - A probe that throws keeps the item visible (`true`): a network
-   *   failure must never hide an anime that might play. Only an explicit
-   *   `false` from the repository removes the item from the list.
-   * - Results are kept in [HomeUiState.playability] until the ViewModel
-   *   is cleared, so returning to an already-probed list does not re-probe.
-   */
-  fun probePlayability(anime: Anime) {
-    val id = anime.id
-    if (id in probedPlayabilityIds || id in inFlightPlayabilityIds) return
-    inFlightPlayabilityIds += id
-    viewModelScope.launch {
-      val playable =
-        playabilitySemaphore.withPermit {
-          runCatching { animeRepository.isPlayableInSources(anime) }.getOrDefault(true)
-        }
-      inFlightPlayabilityIds -= id
-      probedPlayabilityIds += id
-      _uiState.update { it.copy(playability = it.playability + (id to playable)) }
-    }
-  }
+  // 1.0.4: no playability probing on home any more. The home lists show
+  // metadata exactly as AniList returns it; whether an anime plays is
+  // decided only when the user opens it (resolve at tap time). Probing
+  // every visible card fired a full source resolve per card and hid
+  // anime whose probe failed for network reasons, which no reference
+  // app does.
 
   fun onHeroPageChanged(index: Int) {
     _uiState.update { it.copy(activeHeroIndex = index.coerceAtLeast(0)) }
