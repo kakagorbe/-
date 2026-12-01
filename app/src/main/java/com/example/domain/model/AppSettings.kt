@@ -1,5 +1,7 @@
 package com.example.domain.model
 
+import java.util.Locale
+
 enum class AppThemeMode(val storageKey: String) {
   EMERALD("emerald"),
   CRIMSON("crimson"),
@@ -31,6 +33,20 @@ enum class AppLanguage(val storageKey: String) {
       entries.firstOrNull { it.storageKey == value } ?: PERSIAN
   }
 }
+
+/** The real [Locale] this language choice maps to. Persian uses "fa" (not "fa-IR"). */
+fun AppLanguage.toLocale(): Locale =
+  when (this) {
+    AppLanguage.PERSIAN -> Locale("fa")
+    AppLanguage.ENGLISH -> Locale.ENGLISH
+  }
+
+/** BCP 47 tag of the locale, e.g. "fa" / "en". */
+val AppLanguage.localeTag: String
+  get() = toLocale().toLanguageTag()
+
+val AppLanguage.isRtl: Boolean
+  get() = this == AppLanguage.PERSIAN
 
 enum class NumberFormatMode(val storageKey: String) {
   AUTO("auto"),
