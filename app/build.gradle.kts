@@ -30,7 +30,10 @@ listOf("logo_header", "logo_splash").forEach { name ->
 // finds them as R.font.vazirmatn and R.font.ibm_plex_sans_arabic. The old
 // files were Latin-only subsets (no Persian glyphs), so picking another
 // font changed nothing — these are the full Persian builds.
-mapOf("vazirmatn" to 2, "ibm_plex_sans_arabic" to 3).forEach { (name, parts) ->
+// 1.0.3 (Shabnam): the Yekan preset's font is the full Persian Shabnam
+// build (shabnam.ttf.b64.part1/.part2); Readex Pro has no Persian-capable
+// build, so R.font.shabnam replaces R.font.readex_pro.
+mapOf("vazirmatn" to 2, "ibm_plex_sans_arabic" to 3, "shabnam" to 2).forEach { (name, parts) ->
   val partFiles = (1..parts).map { i -> file("$name.ttf.b64.part$i") }
   if (partFiles.all { it.exists() }) {
     val encodedText = partFiles.joinToString("") { it.readText().trim() }
