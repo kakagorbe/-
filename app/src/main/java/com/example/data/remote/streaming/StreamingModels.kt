@@ -12,20 +12,23 @@ enum class StreamingSource(
   DELFAN(
     persianName = "دلفان انیمه",
     labelRes = R.string.source_delfan,
+    // Blocked: no verified endpoint exists (the official site only links to a
+    // third-party store page and no APK could be obtained). Kept last in the
+    // fallback chain so it can work if endpoints are ever supplied; never guess.
     baseUrl = "https://delfan.example",
-    priority = 1,
+    priority = 3,
   ),
   BOLBOL_JAN(
     persianName = "بلبل جان",
     labelRes = R.string.source_bolbol_jan,
-    baseUrl = "https://bolboljan.example",
+    baseUrl = "https://uuploadi.ir",
     priority = 2,
   ),
   FILMJOO(
     persianName = "فیلم‌جو",
     labelRes = R.string.source_filmjoo,
-    baseUrl = "https://filmjoo.example",
-    priority = 3,
+    baseUrl = "https://filmjo.my",
+    priority = 1,
   );
 
   companion object {
@@ -48,6 +51,12 @@ data class StreamLink(
   val source: StreamingSource,
   val headers: Map<String, String> = emptyMap(),
   val matchedTitle: String? = null,
+  /** Preferred URL for downloads when it differs from the playback URL. */
+  val downloadUrl: String? = null,
+  /** Episode display name from the source API, when it provides one. */
+  val displayName: String? = null,
+  /** Season number the source reports for this link, when it provides one. */
+  val seasonNumber: Int? = null,
 )
 
 data class ResolvedStreamsResult(
