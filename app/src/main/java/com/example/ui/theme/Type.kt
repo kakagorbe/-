@@ -47,10 +47,12 @@ fun AppFontStyle.toFontFamily(): FontFamily =
   }
 
 /**
- * Per-font metrics. Root cause of "the font doesn't change": the three
- * presets used to share IDENTICAL sizes, line heights, letter spacing and
- * weights, so swapping between three similar Arabic-script sans fonts was
- * nearly invisible — and nothing else in the app read the chosen family.
+ * Per-font metrics. (The real cause of "the font doesn't change" was
+ * not the metrics: the three bundled .ttf files were Latin-only subsets
+ * with no Persian glyphs, so Persian text always fell back to the system
+ * font. 1.0.3 replaced Vazirmatn and IBM Plex Sans Arabic with full
+ * Persian builds; Readex Pro has no Persian-capable build, so the Yekan
+ * preset still falls back to the system font for Persian text.)
  * Each preset now has its own rhythm (line height, letter spacing, heading
  * weight) so picking another font is obvious at a glance. Font sizes are
  * the same for all presets, so no layout breaks.
