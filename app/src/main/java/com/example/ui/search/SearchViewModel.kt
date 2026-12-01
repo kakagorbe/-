@@ -18,7 +18,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
@@ -27,6 +26,15 @@ import kotlinx.coroutines.launch
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 class SearchViewModel(
   private val animeRepository: AnimeRepository,
+  // 1.0.2: the Persian-title mapping below was removed. The data layer now
+  // matches a query against ALL titles itself (english / romaji / native /
+  // synonyms + the user's Persian title mappings) and falls back to the
+  // untouched server page if its client-side matcher would empty a page,
+  // so the raw query is passed through unchanged. Re-mapping the query to
+  // a single stored English/Romaji title here would narrow the search back
+  // to that one title. The parameter is kept so the Factory signature (and
+  // the MainShell call site, owned by the coordinator) does not change.
+  @Suppress("unused")
   private val libraryRepository: LibraryRepository,
   private val initialPreset: SearchPreset = SearchPreset.TRENDING,
   private val initialGenre: String = "",
@@ -80,10 +88,9 @@ class SearchViewModel(
               )
             }
 
-            val resolvedQuery = resolvePersianQueryIfMapped(rawQuery.trim())
             val networkResult =
               fetchPageForState(
-                resolvedQuery = resolvedQuery,
+                query = rawQuery.trim(),
                 criteria = criteria,
                 page = 1,
               )
@@ -218,10 +225,9 @@ class SearchViewModel(
     nextPageJob =
       viewModelScope.launch {
         _uiState.update { it.copy(isLoadingMore = true) }
-        val resolvedQuery = resolvePersianQueryIfMapped(capturedQuery.trim())
         val result =
           fetchPageForState(
-            resolvedQuery = resolvedQuery,
+            query = capturedQuery.trim(),
             criteria = capturedCriteria,
             page = nextPage,
           )
@@ -259,18 +265,6 @@ class SearchViewModel(
       }
   }
 
-  private suspend fun resolvePersianQueryIfMapped(query: String): String {
-    if (query.isBlank()) return ""
-    val hasPersianChars = query.any { ch -> ch in '\u0600'..'\u06FF' }
-    if (!hasPersianChars) return query
-
-    val mapping =
-      libraryRepository.searchMappingsByPersianTitle(query).firstOrNull()?.firstOrNull()
-    return mapping?.englishTitle?.takeIf { it.isNotBlank() }
-      ?: mapping?.romajiTitle?.takeIf { it.isNotBlank() }
-      ?: query
-  }
-
   private fun applyFilter(items: List<Anime>, filter: SearchFilterChip): List<Anime> =
     when (filter) {
       SearchFilterChip.ALL -> items
@@ -282,7 +276,7 @@ class SearchViewModel(
     }
 
   private suspend fun fetchPageForState(
-    resolvedQuery: String,
+    query: String,
     criteria: FilterCriteria,
     page: Int,
   ): NetworkResult<com.example.domain.model.PagedAnimeResult> {
@@ -301,9 +295,9 @@ class SearchViewModel(
       effectiveStatus != null || effectiveFormat != null || effectiveYear != null
 
     return when {
-      resolvedQuery.isNotBlank() ->
+      query.isNotBlank() ->
         animeRepository.searchAnime(
-          query = resolvedQuery,
+          query = query,
           genre = genreFilter,
           format = effectiveFormat,
           status = effectiveStatus,
@@ -320,8 +314,6 @@ class SearchViewModel(
           }
         // "Current season" is a real season, not a status: pass the season
         // and year computed from the device date. AIRING stays status-only.
-        // NOTE: the `season` parameter is added by the data worker (contract);
-        // it does not exist on browseAnime in this base commit yet.
         val (currentSeason, currentYear) =
           if (criteria.chip == SearchFilterChip.CURRENT_SEASON) currentSeasonAndYear()
           else null to null
