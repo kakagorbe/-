@@ -118,7 +118,12 @@ fun MainShell(
           ),
         titleMappingDao = database.titleMappingDao(),
         streamingFallbackResolver =
-          StreamingFallbackResolver(StreamingFallbackResolver.defaultProviders(okHttp)),
+          StreamingFallbackResolver(
+            StreamingFallbackResolver.defaultProviders(
+              okHttp,
+              java.io.File(appContext.cacheDir, "streaming"),
+            )
+          ),
       )
     }
   val libraryRepository =
