@@ -29,13 +29,15 @@ val MehrShapes =
 fun shapesForTheme(themeMode: AppThemeMode): Shapes =
   when (themeMode) {
     AppThemeMode.EMERALD -> MehrShapes
+    // 1.0.3: sharper corners than Emerald, so Crimson feels like a
+    // different theme, not the same cards in another colour.
     AppThemeMode.CRIMSON ->
       Shapes(
         extraSmall = RoundedCornerShape(2.dp),
-        small = RoundedCornerShape(6.dp),
-        medium = RoundedCornerShape(10.dp),
-        large = RoundedCornerShape(16.dp),
-        extraLarge = RoundedCornerShape(20.dp),
+        small = RoundedCornerShape(4.dp),
+        medium = RoundedCornerShape(8.dp),
+        large = RoundedCornerShape(12.dp),
+        extraLarge = RoundedCornerShape(16.dp),
       )
     AppThemeMode.BLEND ->
       Shapes(
