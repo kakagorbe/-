@@ -28,6 +28,8 @@ class HomeViewModel(
   val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
   private var feedsJob: Job? = null
+  // 1.0.3: when the home feeds were last loaded (see refreshOnReturn).
+  private var lastFeedsLoadedAtMs = 0L
   private var genreJob: Job? = null
 
   // 1.0.2 — playability probing (see probePlayability): ids already probed
@@ -165,6 +167,8 @@ class HomeViewModel(
               feedErrorMessage = if (!hasAnyContent) firstError else null,
             )
           }
+          // 1.0.3: mark the load time (see refreshOnReturn).
+          lastFeedsLoadedAtMs = System.currentTimeMillis()
         }
       }
   }
@@ -176,10 +180,16 @@ class HomeViewModel(
    * happens if this is called — the ViewModel surviving a navigation does
    * not refresh by itself. The guard only skips the very first resume,
    * which fires while the `init` load is still running; every later return
-   * to home refetches with `forceRefresh = true`.
+   * to home refetches with `forceRefresh = true` unless the feeds were
+   * loaded less than 60s ago (1.0.3: a return used to re-fetch all six
+   * feeds every time, even seconds after the last load).
    */
   fun refreshOnReturn() {
     if (_uiState.value.isInitialLoading) return
+    // 1.0.3: no refetch within 60s of the last load — the lists on screen
+    // are fresh enough, and every return used to fire 6 network requests.
+    // Pull-to-refresh and section retry still force a fresh load.
+    if (System.currentTimeMillis() - lastFeedsLoadedAtMs < 60_000L) return
     loadHomeFeeds(forceRefresh = true)
   }
 
