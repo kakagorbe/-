@@ -10,12 +10,10 @@ data class AnimeGenreOption(
   @StringRes val labelRes: Int,
 ) {
   companion object {
-    // NOTE: the 7 genres marked TODO below have no R.string.genre_* entry yet
-    // (strings.xml must not be edited here). Each reuses the closest existing
-    // label as a placeholder until genre_ecchi / genre_mecha / genre_music /
-    // genre_psychological / genre_slice_of_life / genre_supernatural /
-    // genre_mahou_shoujo strings are added — the AniList genre value sent to
-    // the API is correct, only the displayed label is a stand-in.
+    // 1.0.2: the 7 genre strings below (genre_ecchi / genre_mecha /
+    // genre_music / genre_psychological / genre_slice_of_life /
+    // genre_supernatural / genre_mahou_shoujo) now exist in strings.xml,
+    // so the labels below are real, not placeholders.
     val defaultGenres: List<AnimeGenreOption> =
       listOf(
         AnimeGenreOption(aniListGenre = null, labelRes = R.string.genre_all),
@@ -63,6 +61,13 @@ data class HomeUiState(
   // Section keys ("trending", "latest", "top_rated", "weekly_release",
   // "airing", "completed") whose feed failed while other sections loaded.
   val failedSections: Set<String> = emptySet(),
+  // 1.0.2: playability probe results, keyed by Anime.id. Only entries that
+  // the probe answered `false` hide an item (see HomeScreen.onlyPlayable):
+  // an item whose probe has not run (or failed) stays visible, so a slow
+  // or failed probe never blanks the feed. Entries are kept while the home
+  // list is on screen and across feed reloads — the repository itself
+  // caches each answer for 6 hours (AnimeRepository.PLAYABILITY_CACHE_TTL_HOURS).
+  val playability: Map<Int, Boolean> = emptyMap(),
 ) {
   val activeHeroAnime: Anime?
     get() = heroItems.getOrNull(activeHeroIndex) ?: heroItems.firstOrNull()
