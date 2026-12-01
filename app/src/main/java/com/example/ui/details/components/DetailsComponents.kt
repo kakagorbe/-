@@ -31,11 +31,9 @@ import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.rounded.BookmarkRemove
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
@@ -59,7 +57,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -69,7 +66,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
-import com.example.data.remote.streaming.StreamAudioType
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.model.DownloadItem
 import com.example.domain.model.DownloadStatus
@@ -89,11 +85,9 @@ import com.example.ui.theme.LocalMehrColors
 fun DetailsActionSection(
   isInWatchlist: Boolean,
   continueProgress: ContinueWatchingProgress?,
-  selectedAudioType: StreamAudioType,
   onPlayClick: () -> Unit,
   onToggleWatchlist: () -> Unit,
   onShareClick: () -> Unit,
-  onSelectAudioType: (StreamAudioType) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val mehrColors = LocalMehrColors.current
@@ -198,85 +192,6 @@ fun DetailsActionSection(
           )
         }
       }
-    }
-
-    // Explicit Persian Dub / Persian Subtitle Badges
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      AudioAvailabilityBadge(
-        icon = Icons.Rounded.RecordVoiceOver,
-        label = stringResource(R.string.badge_persian_dub),
-        selected = selectedAudioType == StreamAudioType.PERSIAN_DUB,
-        activeContainer = mehrColors.dubBadgeContainer,
-        activeContent = mehrColors.dubBadgeContent,
-        onClick = { onSelectAudioType(StreamAudioType.PERSIAN_DUB) },
-        testTag = "details_badge_dub",
-        modifier = Modifier.weight(1f),
-      )
-      AudioAvailabilityBadge(
-        icon = Icons.Rounded.ClosedCaption,
-        label = stringResource(R.string.badge_persian_sub),
-        selected = selectedAudioType == StreamAudioType.PERSIAN_SUB,
-        activeContainer = mehrColors.subBadgeContainer,
-        activeContent = mehrColors.subBadgeContent,
-        onClick = { onSelectAudioType(StreamAudioType.PERSIAN_SUB) },
-        testTag = "details_badge_sub",
-        modifier = Modifier.weight(1f),
-      )
-    }
-  }
-}
-
-@Composable
-private fun AudioAvailabilityBadge(
-  icon: ImageVector,
-  label: String,
-  selected: Boolean,
-  activeContainer: Color,
-  activeContent: Color,
-  onClick: () -> Unit,
-  testTag: String,
-  modifier: Modifier = Modifier,
-) {
-  val mehrColors = LocalMehrColors.current
-  val shape = RoundedCornerShape(16.dp)
-  Surface(
-    modifier =
-      modifier
-        .minimumInteractiveComponentSize()
-        .clip(shape)
-        .clickable(onClick = onClick)
-        .testTag(testTag),
-    shape = shape,
-    color = if (selected) activeContainer else mehrColors.glassSurface,
-    border =
-      BorderStroke(
-        width = if (selected) 1.5.dp else 1.dp,
-        color =
-          if (selected) activeContent.copy(alpha = 0.75f)
-          else mehrColors.glassBorder.copy(alpha = 0.35f),
-      ),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-      horizontalArrangement = Arrangement.Center,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Icon(
-        imageVector = icon,
-        contentDescription = null,
-        tint = if (selected) activeContent else MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.size(16.dp),
-      )
-      Spacer(modifier = Modifier.width(6.dp))
-      Text(
-        text = label,
-        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-        color = if (selected) activeContent else MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-      )
     }
   }
 }
