@@ -45,9 +45,21 @@ class BrowseViewModel(
     loadFirstPage(forceRefresh = false)
   }
 
-  fun selectGenre(genre: AnimeGenreOption, forceRefresh: Boolean = false) {
-    if (_uiState.value.selectedGenre == genre && !forceRefresh) return
-    _uiState.update { it.copy(selectedGenre = genre) }
+  /**
+   * 1.0.2 — multi-select genres. Tapping a genre toggles it in the set;
+   * tapping it again removes it; tapping "All" (aniListGenre == null)
+   * clears the whole set. Every change reloads page 1, so the list always
+   * reflects the current selection. A no-op tap (tapping "All" when
+   * nothing is selected) does not reload.
+   */
+  fun toggleGenre(genre: AnimeGenreOption, forceRefresh: Boolean = false) {
+    val current = _uiState.value.selectedGenres
+    val newGenres =
+      if (genre.aniListGenre == null) emptySet()
+      else if (genre in current) current - genre
+      else current + genre
+    if (newGenres == current && !forceRefresh) return
+    _uiState.update { it.copy(selectedGenres = newGenres) }
     loadFirstPage(forceRefresh = forceRefresh)
   }
 
@@ -77,7 +89,7 @@ class BrowseViewModel(
           fetchPage(
             sort = state.selectedSort,
             filter = state.selectedFilter,
-            genre = state.selectedGenre,
+            genres = state.selectedGenres,
             page = 1,
             forceRefresh = forceRefresh,
           )
@@ -116,11 +128,11 @@ class BrowseViewModel(
     if (state.isLoading || state.isLoadingMore || !state.hasNextPage) return
 
     val nextPage = state.currentPage + 1
-    // Capture the sort/filter/genre the fetch starts with; if any changed
+    // Capture the sort/filter/genres the fetch starts with; if any changed
     // while the page was in flight, the result is stale and must be dropped.
     val capturedSort = state.selectedSort
     val capturedFilter = state.selectedFilter
-    val capturedGenre = state.selectedGenre
+    val capturedGenres = state.selectedGenres
     nextPageJob?.cancel()
     nextPageJob =
       viewModelScope.launch {
@@ -129,7 +141,7 @@ class BrowseViewModel(
           fetchPage(
             sort = capturedSort,
             filter = capturedFilter,
-            genre = capturedGenre,
+            genres = capturedGenres,
             page = nextPage,
             forceRefresh = false,
           )
@@ -138,7 +150,7 @@ class BrowseViewModel(
         val stillCurrent =
           current.selectedSort == capturedSort &&
             current.selectedFilter == capturedFilter &&
-            current.selectedGenre == capturedGenre
+            current.selectedGenres == capturedGenres
         if (!stillCurrent) {
           _uiState.update { it.copy(isLoadingMore = false) }
           return@launch
@@ -167,31 +179,37 @@ class BrowseViewModel(
   private suspend fun fetchPage(
     sort: BrowseSortOption,
     filter: SearchFilterChip,
-    genre: AnimeGenreOption,
+    genres: Set<AnimeGenreOption>,
     page: Int,
     forceRefresh: Boolean,
   ): NetworkResult<com.example.domain.model.PagedAnimeResult> {
     // "Current season" is a real season, not a status: pass the season and
     // year computed from the device date. AIRING stays status-only.
-    // NOTE: the `season` parameter is added by the data worker (contract);
-    // it does not exist on browseAnime in this base commit yet.
     val (currentSeason, currentYear) =
       if (filter == SearchFilterChip.CURRENT_SEASON) currentSeasonAndYear()
       else null to null
+    val sortList =
+      if (sort == BrowseSortOption.POPULARITY_DESC) listOf(sort.aniListSort)
+      else listOf(sort.aniListSort, "POPULARITY_DESC")
+    val status =
+      when (filter) {
+        SearchFilterChip.CURRENT_SEASON,
+        SearchFilterChip.AIRING -> "RELEASING"
+        SearchFilterChip.COMPLETED -> "FINISHED"
+        else -> null
+      }
+    val genreNames = genres.mapNotNull { it.aniListGenre }.distinct()
+
+    // 1.0.2: one server call with `genres` — AniList `genre_in` applies a
+    // real AND across the whole result set, so no client-side intersection
+    // is needed any more. 0 genres = no genre filter (genres = null),
+    // 1 genre = the same single-genre call as before.
     return animeRepository.browseAnime(
-      sort =
-        if (sort == BrowseSortOption.POPULARITY_DESC) listOf(sort.aniListSort)
-        else listOf(sort.aniListSort, "POPULARITY_DESC"),
-      status =
-        when (filter) {
-          SearchFilterChip.CURRENT_SEASON,
-          SearchFilterChip.AIRING -> "RELEASING"
-          SearchFilterChip.COMPLETED -> "FINISHED"
-          else -> null
-        },
+      sort = sortList,
+      status = status,
       season = currentSeason,
       seasonYear = currentYear,
-      genre = genre.aniListGenre,
+      genres = genreNames.takeIf { it.isNotEmpty() },
       page = page,
       forceRefresh = forceRefresh,
     )
