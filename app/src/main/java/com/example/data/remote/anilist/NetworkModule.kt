@@ -46,6 +46,24 @@ object NetworkModule {
       .build()
   }
 
+  /**
+   * 1.0.3: streaming-only client. The AniList client above paces every
+   * request through [AniListRateLimitInterceptor] (667 ms minimum interval,
+   * up to 120 s sleep on a 429) and rewrites the User-Agent — correct for
+   * AniList, fatal for stream resolve: a single resolve runs a long
+   * fallback chain, so the pacing alone stretched it to minutes and the
+   * user only ever saw an infinite spinner. Streaming gets no
+   * interceptor and a 60 s call timeout, so a resolve either returns or
+   * fails within a bounded time (the ViewModel adds its own 45 s cap).
+   */
+  fun provideStreamingOkHttpClient(): OkHttpClient =
+    OkHttpClient.Builder()
+      .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+      .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+      .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+      .callTimeout(60, TimeUnit.SECONDS)
+      .build()
+
   fun provideAniListApiService(
     okHttpClient: OkHttpClient,
     moshi: Moshi = provideMoshi(),
