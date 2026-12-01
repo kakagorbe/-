@@ -16,7 +16,7 @@ enum class StreamingSource(
     // third-party store page and no APK could be obtained). Kept last in the
     // fallback chain so it can work if endpoints are ever supplied; never guess.
     baseUrl = "https://delfan.example",
-    priority = 3,
+    priority = 4,
   ),
   BOLBOL_JAN(
     persianName = "بلبل جان",
@@ -29,6 +29,16 @@ enum class StreamingSource(
     labelRes = R.string.source_filmjoo,
     baseUrl = "https://filmjo.my",
     priority = 1,
+  ),
+  ANIMEX(
+    persianName = "انیمکس",
+    labelRes = R.string.source_animex,
+    // Open app API (https://animex.pro/wp-json/app/v1/), no auth: search,
+    // item download groups and direct .mkv episode links. Verified live
+    // 2026-12-01; Amin confirmed on his phone that a sample .mkv URL
+    // downloads over mobile data without a VPN.
+    baseUrl = "https://animex.pro",
+    priority = 3,
   );
 
   companion object {
