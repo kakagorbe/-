@@ -155,7 +155,7 @@ class AnimeRepositoryImpl(
     anime: Anime,
     episodeNumber: Int,
     audioType: StreamAudioType,
-    seasonNumber: Int? = null,
+    seasonNumber: Int?,
   ): NetworkResult<ResolvedStreamsResult> {
     val customMappings = titleMappingDao.getForAnime(anime.id)
     val candidates =
