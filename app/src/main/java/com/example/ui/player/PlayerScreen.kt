@@ -14,7 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGesture
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -95,6 +95,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -335,9 +336,9 @@ fun PlayerScreen(
             var dragStartVolume = 0
             var dragStartBrightness = 0.5f
             var dragAccumulatedPx = 0f
-            detectVerticalDragGesture(
+            detectVerticalDragGestures(
               onDragStart = { offset ->
-                if (isLocked) return@detectVerticalDragGesture
+                if (isLocked) return@detectVerticalDragGestures
                 dragIsVolume = offset.x >= size.width / 2f
                 dragAccumulatedPx = 0f
                 if (dragIsVolume == true) {
@@ -348,7 +349,7 @@ fun PlayerScreen(
                 }
               },
               onVerticalDrag = { _, dragAmount ->
-                if (isLocked || dragIsVolume == null) return@detectVerticalDragGesture
+                if (isLocked || dragIsVolume == null) return@detectVerticalDragGestures
                 dragAccumulatedPx += dragAmount
                 if (dragIsVolume == true) {
                   // ~600px of drag spans the whole volume range.
