@@ -3,6 +3,7 @@ package com.example.ui.details
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.streaming.ResolvedStreamsResult
 import com.example.data.remote.streaming.StreamAudioType
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class DetailsViewModel(
   private val initialAnimeId: Int,
@@ -83,7 +85,11 @@ class DetailsViewModel(
             _uiState.value = DetailsUiState.Error(result.failure.persianMessage)
           }
           is NetworkResult.Success -> {
-            val anime = result.data
+            // 1.0.3: unaired ("coming soon") episodes are not shown —
+            // only aired episodes matter. Filtered here so auto-play-next
+            // (which uses the same list) can never land on an unaired one.
+            val anime =
+              result.data.copy(episodes = result.data.episodes.filter { it.isAired })
             // M-P1: season tabs are derived from this anime's relations, so they
             // must be rebuilt for every anime, not reused from a previous one.
             cachedSeasonTabs = buildSeasonTabs(anime)
@@ -202,14 +208,18 @@ class DetailsViewModel(
       viewModelScope.launch {
         _streamResolutionState.value =
           StreamResolutionState.Resolving(episodeNumber = episode.episodeNumber)
+        // 1.0.3: a resolve that never returns looks like an infinite
+        // spinner. Past 45s the user gets the timeout error instead.
         when (
           val result =
-            animeRepository.resolveEpisodeStreams(
-              anime = anime,
-              episodeNumber = episode.episodeNumber,
-              audioType = StreamAudioType.PERSIAN_SUB,
-              seasonNumber = effectiveSeasonNumber(episode),
-            )
+            withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
+              animeRepository.resolveEpisodeStreams(
+                anime = anime,
+                episodeNumber = episode.episodeNumber,
+                audioType = StreamAudioType.PERSIAN_SUB,
+                seasonNumber = effectiveSeasonNumber(episode),
+              )
+            } ?: NetworkResult.Error(NetworkFailure.Timeout())
         ) {
           is NetworkResult.Success -> {
             playResolved(episode = episode, result = result.data)
@@ -300,12 +310,14 @@ class DetailsViewModel(
         _streamResolutionState.value =
           StreamResolutionState.Resolving(episodeNumber = episode.episodeNumber)
         val result =
-          animeRepository.resolveEpisodeStreams(
-            anime = anime,
-            episodeNumber = episode.episodeNumber,
-            audioType = StreamAudioType.PERSIAN_SUB,
-            seasonNumber = effectiveSeasonNumber(episode),
-          )
+          withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
+            animeRepository.resolveEpisodeStreams(
+              anime = anime,
+              episodeNumber = episode.episodeNumber,
+              audioType = StreamAudioType.PERSIAN_SUB,
+              seasonNumber = effectiveSeasonNumber(episode),
+            )
+          }
         val qualities =
           (result as? NetworkResult.Success)?.data?.links
             ?.filter { it.isDirectHlsOrVideo }
@@ -380,13 +392,15 @@ class DetailsViewModel(
         _streamResolutionState.value =
           StreamResolutionState.Resolving(episodeNumber = episode.episodeNumber)
         val subResult =
-          animeRepository.resolveEpisodeStreams(
-            anime = anime,
-            episodeNumber = episode.episodeNumber,
-            audioType = StreamAudioType.PERSIAN_SUB,
-            seasonNumber = effectiveSeasonNumber(episode),
-          )
-        val chosen = pickDownloadable(subResult, preferredQualityLabel)
+          withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
+            animeRepository.resolveEpisodeStreams(
+              anime = anime,
+              episodeNumber = episode.episodeNumber,
+              audioType = StreamAudioType.PERSIAN_SUB,
+              seasonNumber = effectiveSeasonNumber(episode),
+            )
+          }
+        val chosen = subResult?.let { pickDownloadable(it, preferredQualityLabel) }
 
         if (chosen != null) {
           repo.enqueueDownload(anime = anime, episode = episode, streamLink = chosen)
@@ -494,6 +508,13 @@ class DetailsViewModel(
     return orderedIds.mapIndexed { index, (id, title) ->
       SeasonTabOption(animeId = id, seasonIndex = index, subtitle = title)
     }
+  }
+
+  private companion object {
+    // 1.0.3: resolve cap. The fallback chain is now bounded by the
+    // streaming client's 60s call timeout; 45s here is the user-visible
+    // ceiling — past it the UI shows an error, never an endless spinner.
+    const val RESOLVE_TIMEOUT_MS = 45_000L
   }
 
   class Factory(
