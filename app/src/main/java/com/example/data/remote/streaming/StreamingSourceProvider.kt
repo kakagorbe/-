@@ -7,10 +7,12 @@ import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 
 /**
- * Contract for Iranian anime streaming source extractors (Filmjoo, Bolbol Jan, Delfan).
+ * Contract for Iranian anime streaming source extractors (Filmjoo, Bolbol Jan,
+ * animex, Delfan).
  *
  * Sources are tried in priority order: Filmjoo's open JSON API first, Bolbol
- * Jan's search index second, Delfan last (blocked — no verified endpoint).
+ * Jan's search index second, animex's open app API third, Delfan last
+ * (blocked — no verified endpoint).
  */
 interface StreamingSourceProvider {
   val source: StreamingSource
@@ -102,9 +104,50 @@ class FilmJooSourceProvider(
   }
 }
 
+class AnimexSourceProvider(
+  private val client: AnimexApiClient,
+) : StreamingSourceProvider {
+  override val source: StreamingSource = StreamingSource.ANIMEX
+
+  override suspend fun fetchEpisodeStreams(
+    titleCandidates: List<String>,
+    episodeNumber: Int,
+    audioType: StreamAudioType,
+    seasonNumber: Int?,
+  ): NetworkResult<List<StreamLink>> {
+    return when (
+      val result =
+        client.findEpisodeEntries(
+          titleCandidates = titleCandidates,
+          episodeNumber = episodeNumber,
+          seasonNumber = seasonNumber,
+        )
+    ) {
+      is NetworkResult.Success -> {
+        val links =
+          result.data.entries.toStreamLinks(
+            audioType = audioType,
+            source = source,
+            matchedTitle = result.data.matchedTitle,
+          )
+        if (links.isEmpty()) {
+          NetworkResult.Error(
+            NetworkFailure.SourceUnavailable(
+              "لینک قسمتی برای قسمت $episodeNumber در ${source.persianName} پیدا نشد."
+            )
+          )
+        } else {
+          NetworkResult.Success(links)
+        }
+      }
+      is NetworkResult.Error -> result
+    }
+  }
+}
+
 /**
- * Smart Fallback Resolver: tries Filmjoo -> Bolbol Jan -> Delfan sequentially
- * without interrupting the user when an upstream source fails.
+ * Smart Fallback Resolver: tries Filmjoo -> Bolbol Jan -> animex -> Delfan
+ * sequentially without interrupting the user when an upstream source fails.
  */
 class StreamingFallbackResolver(
   providers: List<StreamingSourceProvider> = defaultProviders(),
@@ -180,6 +223,7 @@ class StreamingFallbackResolver(
       return listOf(
         FilmJooSourceProvider(FilmjooApiClient(okHttpClient)),
         BolbolJanSourceProvider(BolbolJanClient(okHttpClient, cacheDir)),
+        AnimexSourceProvider(AnimexApiClient(okHttpClient)),
         DelfanSourceProvider(scraper),
       )
     }
