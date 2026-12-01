@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
@@ -43,7 +42,6 @@ fun AmbientHomeTopBar(
   dominantColor: Color? = null,
   scrollFraction: Float = 0f,
   onSearchClick: () -> Unit,
-  onHistoryClick: () -> Unit,
   onSettingsClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -116,7 +114,10 @@ fun AmbientHomeTopBar(
             )
             .padding(horizontal = 6.dp, vertical = 4.dp),
       ) {
-        // Right side in RTL (Start): Settings + History
+        // Right side in RTL (Start): Settings only.
+        // 1.0.2: the History icon was removed — it opened exactly the same
+        // Library > History tab as the bottom Library tab, so it was a
+        // duplicate button. History is still reachable from the Library tab.
         Row(
           modifier = Modifier.align(Alignment.CenterStart),
           horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -129,16 +130,6 @@ fun AmbientHomeTopBar(
             Icon(
               imageVector = Icons.Outlined.Settings,
               contentDescription = stringResource(R.string.cd_settings),
-              tint = MaterialTheme.colorScheme.onSurface,
-            )
-          }
-          IconButton(
-            onClick = onHistoryClick,
-            modifier = Modifier.minimumInteractiveComponentSize().testTag("top_bar_history"),
-          ) {
-            Icon(
-              imageVector = Icons.Outlined.History,
-              contentDescription = stringResource(R.string.cd_history),
               tint = MaterialTheme.colorScheme.onSurface,
             )
           }
