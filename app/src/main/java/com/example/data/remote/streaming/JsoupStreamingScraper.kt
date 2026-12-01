@@ -29,6 +29,10 @@ data class SourceScraperSelectors(
  * requested type — the returned [StreamLink.audioType] is the detected type
  * (falling back to the requested type only when no audio marker exists at
  * all, e.g. an embedded player iframe).
+ *
+ * 1.0.2: dub removed — the requested audio type is ignored and only
+ * Persian-subtitled links are accepted. The dub regex is still needed: it
+ * is what excludes dub-evidenced links.
  */
 class JsoupStreamingScraper(
   private val okHttpClient: OkHttpClient,
@@ -46,9 +50,13 @@ class JsoupStreamingScraper(
         titleCandidates.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
       if (normalizedCandidates.isEmpty()) {
         return@withContext NetworkResult.Error(
-          NetworkFailure.SourceUnavailable("عنوان معتبری برای جستجو در ${source.persianName} وجود ندارد.")
+          NetworkFailure.SourceUnavailable("عنوان معتبری برای جستجو وجود ندارد.")
         )
       }
+
+      // 1.0.2: dub removed — whatever the caller asked for, only sub links
+      // are accepted from here on.
+      val effectiveAudioType = StreamAudioType.PERSIAN_SUB
 
       safeNetworkCall {
         // Try every title candidate as the search query in turn; only give up
@@ -76,7 +84,7 @@ class JsoupStreamingScraper(
 
         val detailUrl =
           detailPageUrl
-            ?: throw SourceNoMatchException("عنوانی در ${source.persianName} یافت نشد.")
+            ?: throw SourceNoMatchException("عنوانی یافت نشد.")
 
         val detailHtml =
           fetchHtml(searchUrl = detailUrl, referer = successfulSearchUrl ?: source.baseUrl)
@@ -87,7 +95,7 @@ class JsoupStreamingScraper(
           pageUrl = detailUrl,
           source = source,
           episodeNumber = episodeNumber,
-          audioType = audioType,
+          audioType = effectiveAudioType,
           matchedTitle = matchedTitle ?: normalizedCandidates.first(),
         )
       }.let { result ->
@@ -96,7 +104,7 @@ class JsoupStreamingScraper(
             if (result.data.isEmpty()) {
               NetworkResult.Error(
                 NetworkFailure.SourceUnavailable(
-                  "لینک قسمتی برای قسمت $episodeNumber در ${source.persianName} پیدا نشد."
+                  "لینک قسمتی برای قسمت $episodeNumber پیدا نشد."
                 )
               )
             } else {
