@@ -8,7 +8,7 @@ import java.util.Calendar
 
 enum class SearchFilterChip(@StringRes val labelRes: Int) {
   ALL(R.string.filter_all),
-  // NOTE: PERSIAN_DUB / PERSIAN_SUB were removed — they were fake filters
+  // NOTE: dub/sub filters were removed — they were fake filters
   // (popularity/format heuristics, not real dub/sub data) and must stay out
   // until real dub/sub data exists.
   CURRENT_SEASON(R.string.filter_current_season),
