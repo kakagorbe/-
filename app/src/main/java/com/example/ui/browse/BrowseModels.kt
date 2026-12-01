@@ -16,7 +16,10 @@ enum class BrowseSortOption(val aniListSort: String, @StringRes val labelRes: In
 data class BrowseUiState(
   val selectedSort: BrowseSortOption = BrowseSortOption.POPULARITY_DESC,
   val selectedFilter: SearchFilterChip = SearchFilterChip.ALL,
-  val selectedGenre: AnimeGenreOption = AnimeGenreOption.defaultGenres.first(),
+  // 1.0.2: multi-select genres. Empty = all genres (the "All" chip is the
+  // selected one when this is empty). Tapping a genre toggles it; the list
+  // reloads on every toggle — see BrowseViewModel.toggleGenre.
+  val selectedGenres: Set<AnimeGenreOption> = emptySet(),
   val viewMode: SearchViewMode = SearchViewMode.GRID,
   val isLoading: Boolean = true,
   val isLoadingMore: Boolean = false,
