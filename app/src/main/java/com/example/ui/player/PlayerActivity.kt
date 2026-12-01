@@ -16,7 +16,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.res.stringResource
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -28,12 +27,15 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import androidx.media3.common.text.Cue
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import com.example.LocaleHelper
 import com.example.R
 import com.example.data.local.SettingsDataStoreRepository
 import com.example.data.local.db.MehrAnimeDatabase
@@ -48,8 +50,10 @@ import com.example.data.repository.AnimeRepositoryImpl
 import com.example.data.repository.LibraryRepositoryImpl
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.ContinueWatchingProgress
+import com.example.domain.model.DefaultStreamQuality
 import com.example.domain.model.DownloadStatus
 import com.example.domain.model.UserSettings
+import com.example.domain.repository.EpisodeProgress
 import com.example.ui.home.components.toPersianNumber
 import com.example.ui.theme.MehrAnimeTheme
 import com.example.ui.webview.WebViewPlayerActivity
@@ -68,10 +72,19 @@ import kotlinx.coroutines.runBlocking
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
 
+  // The player keeps the locale the user picked in Settings, like
+  // MainActivity: without this the player would fall back to the device
+  // language. The activity declares configChanges in the manifest, so the
+  // wrap only applies to a fresh creation — that is enough here.
+  override fun attachBaseContext(newBase: Context) {
+    super.attachBaseContext(LocaleHelper.wrap(newBase))
+  }
+
   private lateinit var exoPlayer: ExoPlayer
   private lateinit var trackSelector: DefaultTrackSelector
   private lateinit var okHttpDataSourceFactory: OkHttpDataSource.Factory
   private lateinit var settingsRepository: SettingsDataStoreRepository
+  private lateinit var subtitleStyleStore: PlayerSubtitleStyleStore
   private lateinit var libraryRepository: LibraryRepositoryImpl
   private lateinit var animeRepository: AnimeRepositoryImpl
   private lateinit var downloadDao: DownloadDao
@@ -81,7 +94,15 @@ class PlayerActivity : ComponentActivity() {
   private var animeTitle: String = ""
   private var coverImageUrl: String? = null
   private var episodeNumber: Int = 1
+  // Season of the episode being played (1-based), from the intent when the
+  // caller knows it; null when unknown (never assumed to be season 1).
+  // Saved as 0 in episode-progress rows for "unknown season".
+  private var seasonNumber: Int? = null
   private var episodeTitle by mutableStateOf("")
+  // Dub is gone (1.0.2): the audio type is always Persian subtitle. The
+  // field stays because the download id and the continue-watching record
+  // are keyed by it; anything that arrives as PERSIAN_DUB is coerced to
+  // PERSIAN_SUB in extractArgs().
   private var audioType by mutableStateOf(StreamAudioType.PERSIAN_SUB)
   private var sourceName by mutableStateOf("")
   private var qualityOptions by mutableStateOf<List<PlayerQualityOption>>(emptyList())
@@ -95,17 +116,35 @@ class PlayerActivity : ComponentActivity() {
   private var errorMessageState by mutableStateOf<String?>(null)
   private var currentPositionMsState by mutableLongStateOf(0L)
   private var durationMsState by mutableLongStateOf(0L)
+  // Effective timeline end for the seek bar: the real duration when the
+  // stream reports one, otherwise the furthest reachable point (buffered
+  // end / furthest position seen). See refreshPositionFromPlayer().
+  private var effectiveDurationMsState by mutableLongStateOf(0L)
+  // Position a seek is travelling towards (-1 = no seek in flight), shown
+  // by the seek bar instead of snapping back to the pre-seek position.
+  private var seekTargetMsState by mutableLongStateOf(-1L)
+  private var isSeekableState by mutableStateOf(false)
   private var playbackSpeedState by mutableFloatStateOf(1.0f)
   private var isFullscreenState by mutableStateOf(true)
   private var selectedQualityIndexState by mutableIntStateOf(0)
   private var subtitlesEnabledState by mutableStateOf(true)
   private var subtitleStyleState by mutableStateOf(PlayerSubtitleStyle())
   private var upNextState by mutableStateOf<PlayerUpNextState?>(null)
+  private var isLockedState by mutableStateOf(false)
+
+  // Subtitle sync: cues decoded from the stream, kept with their original
+  // times, and the cues currently on screen after applying the offset.
+  // PlayerView's own subtitle view stays off; our SubtitleView renders
+  // displayedCuesState (see PlayerScreen). This is what makes the offset
+  // work for in-stream subtitles (HLS-embedded / mkv-internal): Media3 has
+  // no public subtitle-delay API, so the offset is applied here, on the
+  // decoded cues, instead of in the decoder.
+  private var subtitleOffsetMsState by mutableLongStateOf(0L)
+  private val subtitleCueBuffer = mutableListOf<Cue>()
+  private var displayedCuesState by mutableStateOf<List<Cue>>(emptyList())
 
   private var upNextCountdownJob: Job? = null
   private var resolveNextJob: Job? = null
-  private var switchAudioJob: Job? = null
-  private var isSwitchingAudioState by mutableStateOf(false)
   // M-P9: quality indices that already failed for this playback session, so the
   // auto-fallback on error never retries the same broken stream in a loop.
   private val failedQualityIndices = mutableSetOf<Int>()
@@ -113,6 +152,9 @@ class PlayerActivity : ComponentActivity() {
   // over the intent extras), plus whether the intent carried an explicit index.
   private var restoredPositionMs: Long? = null
   private var hasExplicitQualityIndex: Boolean = false
+  private var pendingSeekMs: Long? = null
+  private var seekTargetSetAtMs: Long = 0L
+  private var maxSeenPositionMs: Long = 0L
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -120,6 +162,7 @@ class PlayerActivity : ComponentActivity() {
 
     val appContext = applicationContext
     settingsRepository = SettingsDataStoreRepository(appContext)
+    subtitleStyleStore = PlayerSubtitleStyleStore(appContext)
     val db = MehrAnimeDatabase.getInstance(appContext)
     downloadDao = db.downloadDao()
     libraryRepository =
@@ -127,6 +170,7 @@ class PlayerActivity : ComponentActivity() {
         watchlistDao = db.watchlistDao(),
         continueWatchingDao = db.continueWatchingDao(),
         titleMappingDao = db.titleMappingDao(),
+        episodeProgressDao = db.episodeProgressDao(),
       )
 
     val okHttpClient = NetworkModule.provideOkHttpClient(appContext)
@@ -147,6 +191,7 @@ class PlayerActivity : ComponentActivity() {
               File(appContext.cacheDir, "streaming"),
             )
           ),
+        brokenLinkReportDao = db.brokenLinkReportDao(),
       )
 
     extractArgs(intent, savedInstanceState)
@@ -187,9 +232,40 @@ class PlayerActivity : ComponentActivity() {
           if (playbackState == Player.STATE_READY) {
             errorMessageState = null
             durationMsState = exoPlayer.duration.coerceAtLeast(0L)
+            applyPendingSeekIfAny()
+            refreshPositionFromPlayer()
           } else if (playbackState == Player.STATE_ENDED) {
             persistContinueWatchingProgress()
             handleEpisodeEnded()
+          }
+        }
+
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+          refreshPositionFromPlayer()
+        }
+
+        override fun onPositionDiscontinuity(
+          oldPosition: Player.PositionInfo,
+          newPosition: Player.PositionInfo,
+          reason: Int,
+        ) {
+          refreshPositionFromPlayer()
+        }
+
+        // Subtitle cues, decoded from the stream (HLS-embedded or
+        // mkv-internal). They are buffered with their original times; the
+        // poll loop re-times them by the sync offset for display.
+        override fun onCues(cues: List<Cue>) {
+          var changed = false
+          for (cue in cues) {
+            val key = cueKey(cue)
+            if (subtitleCueBuffer.none { cueKey(it) == key }) {
+              subtitleCueBuffer += cue
+              changed = true
+            }
+          }
+          if (changed) {
+            refreshDisplayedCues(exoPlayer.currentPosition.coerceAtLeast(0L))
           }
         }
 
@@ -230,8 +306,11 @@ class PlayerActivity : ComponentActivity() {
       }
       // M-P14: restore the full subtitle style (font size is already clamped to
       // 14..28sp in SettingsDataStore); unknown stored names fall back safely.
+      // The extra fields (font family / bold / position / sync offset) come
+      // from the player-local subtitle store.
+      val subtitleExtras = subtitleStyleStore.extrasFlow.first()
       subtitleStyleState =
-        subtitleStyleState.copy(
+        PlayerSubtitleStyle(
           fontSizeSp = initialSettings.subtitleFontSizeSp,
           textColor =
             runCatching { SubtitleTextColorOption.valueOf(initialSettings.subtitleTextColorName) }
@@ -239,7 +318,12 @@ class PlayerActivity : ComponentActivity() {
           background =
             runCatching { SubtitleBackgroundOption.valueOf(initialSettings.subtitleBackgroundName) }
               .getOrDefault(SubtitleBackgroundOption.TRANSLUCENT),
+          fontFamily = subtitleExtras.fontFamily,
+          bold = subtitleExtras.bold,
+          verticalPosition = subtitleExtras.verticalPosition,
+          subtitleOffsetMs = subtitleExtras.subtitleOffsetMs,
         )
+      subtitleOffsetMsState = subtitleExtras.subtitleOffsetMs
       // M-P5: restore the persisted playback speed.
       playbackSpeedState = initialSettings.playbackSpeed
       exoPlayer.setPlaybackSpeed(playbackSpeedState)
@@ -254,11 +338,9 @@ class PlayerActivity : ComponentActivity() {
     lifecycleScope.launch {
       while (isActive) {
         if (::exoPlayer.isInitialized) {
-          currentPositionMsState = exoPlayer.currentPosition.coerceAtLeast(0L)
-          val dur = exoPlayer.duration
-          if (dur > 0L) durationMsState = dur
+          refreshPositionFromPlayer()
         }
-        delay(500L)
+        delay(250L)
       }
     }
 
@@ -267,6 +349,7 @@ class PlayerActivity : ComponentActivity() {
         delay(5_000L)
         if (isPlayingState) {
           persistContinueWatchingProgress()
+          persistEpisodeProgress()
         }
       }
     }
@@ -288,21 +371,24 @@ class PlayerActivity : ComponentActivity() {
           player = exoPlayer,
           animeTitle = animeTitle,
           episodeTitle = episodeTitle,
-          sourceName = sourceName,
-          audioLabel = stringResource(audioType.labelRes),
           isPlaying = isPlayingState,
           isBuffering = isBufferingState,
           errorMessage = errorMessageState,
           currentPositionMs = currentPositionMsState,
           durationMs = durationMsState,
+          effectiveDurationMs = effectiveDurationMsState,
+          seekTargetMs = seekTargetMsState.takeIf { it >= 0L },
+          canSeek = isSeekableState,
+          displayedCues = displayedCuesState,
           playbackSpeed = playbackSpeedState,
           isFullscreen = isFullscreenState,
           subtitlesEnabled = subtitlesEnabledState,
           subtitleStyle = subtitleStyleState,
           qualityOptions = qualityOptions,
           selectedQualityIndex = selectedQualityIndexState,
-          audioType = audioType,
-          isSwitchingAudio = isSwitchingAudioState,
+          hasPreviousEpisode = findPreviousEpisode() != null,
+          hasNextEpisode = findNextEpisode() != null,
+          isLocked = isLockedState,
           upNextState = upNextState,
           onPlayNextNow = { playNextEpisode() },
           onCancelUpNext = { dismissUpNext() },
@@ -313,18 +399,8 @@ class PlayerActivity : ComponentActivity() {
           onPlayPauseToggle = {
             if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
           },
-          onSeekTo = { position ->
-            // M-P8: clamp into [0, duration] so a seek can never overshoot the end.
-            val dur = exoPlayer.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
-            exoPlayer.seekTo(position.coerceIn(0L, dur))
-            currentPositionMsState = exoPlayer.currentPosition.coerceAtLeast(0L)
-          },
-          onSeekBy = { deltaMs ->
-            val dur = exoPlayer.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
-            val target = (exoPlayer.currentPosition + deltaMs).coerceIn(0L, dur)
-            exoPlayer.seekTo(target)
-            currentPositionMsState = exoPlayer.currentPosition.coerceAtLeast(0L)
-          },
+          onSeekTo = { position -> performSeek(position) },
+          onSeekBy = { deltaMs -> performSeek(exoPlayer.currentPosition + deltaMs) },
           onSpeedSelected = { speed ->
             playbackSpeedState = speed
             exoPlayer.setPlaybackSpeed(speed)
@@ -339,12 +415,16 @@ class PlayerActivity : ComponentActivity() {
           },
           onSubtitleStyleChanged = { newStyle ->
             subtitleStyleState = newStyle
-            // M-P14: persist colour and background too, not just the font size.
+            subtitleOffsetMsState = newStyle.subtitleOffsetMs
+            // Persist: the three legacy fields in the shared settings
+            // store, the new fields in the player-local subtitle store.
             lifecycleScope.launch {
               settingsRepository.updateSubtitleFontSize(newStyle.fontSizeSp)
               settingsRepository.updateSubtitleTextColor(newStyle.textColor.name)
               settingsRepository.updateSubtitleBackground(newStyle.background.name)
+              subtitleStyleStore.updateAll(newStyle)
             }
+            refreshDisplayedCues(exoPlayer.currentPosition.coerceAtLeast(0L))
           },
           onQualitySelected = { index ->
             if (index != selectedQualityIndexState) {
@@ -352,9 +432,23 @@ class PlayerActivity : ComponentActivity() {
               selectedQualityIndexState = index
               failedQualityIndices.clear()
               loadQualityAtIndex(index, startPositionMs = resumePos)
+              // Persist the user's pick as the default quality, so the next
+              // episode (and the next download) starts on it.
+              val label = qualityOptions.getOrNull(index)?.qualityLabel.orEmpty()
+              DefaultStreamQuality.entries
+                .firstOrNull { label.contains(it.label, ignoreCase = true) }
+                ?.let { quality ->
+                  lifecycleScope.launch {
+                    settingsRepository.updateDefaultQuality(quality)
+                  }
+                }
             }
           },
-          onAudioSelected = { newType -> switchAudioType(newType) },
+          onPlayPrevious = { playPreviousEpisode() },
+          onPlayNext = { playNextEpisodeManually() },
+          onToggleLock = { isLockedState = !isLockedState },
+          onBrightnessChanged = { value -> applyBrightness(value) },
+          onReportBrokenLink = { reportBrokenLink() },
           onToggleFullscreen = {
             val next = !isFullscreenState
             isFullscreenState = next
@@ -375,6 +469,7 @@ class PlayerActivity : ComponentActivity() {
     animeTitle = intent.getStringExtra(EXTRA_ANIME_TITLE).orEmpty()
     coverImageUrl = intent.getStringExtra(EXTRA_COVER_IMAGE_URL)
     episodeNumber = intent.getIntExtra(EXTRA_EPISODE_NUMBER, 1)
+    seasonNumber = intent.getIntExtra(EXTRA_SEASON_NUMBER, -1).takeIf { it > 0 }
     episodeTitle =
       intent.getStringExtra(EXTRA_EPISODE_TITLE).orEmpty().ifBlank {
         getString(R.string.episode_fallback_title, toPersianNumber(episodeNumber))
@@ -383,6 +478,10 @@ class PlayerActivity : ComponentActivity() {
       intent.getStringExtra(EXTRA_AUDIO_TYPE)?.let { name ->
         runCatching { StreamAudioType.valueOf(name) }.getOrNull()
       } ?: StreamAudioType.PERSIAN_SUB
+    // Dub no longer exists: anything arriving as dub plays as subtitle.
+    if (audioType == StreamAudioType.PERSIAN_DUB) {
+      audioType = StreamAudioType.PERSIAN_SUB
+    }
     sourceName = intent.getStringExtra(EXTRA_SOURCE_NAME).orEmpty()
     preferredQualityLabel = intent.getStringExtra(EXTRA_PREFERRED_QUALITY).orEmpty().ifBlank { "720p" }
     autoPlayNextEpisode = intent.getBooleanExtra(EXTRA_AUTO_PLAY_NEXT, true)
@@ -437,9 +536,6 @@ class PlayerActivity : ComponentActivity() {
       savedInstanceState.getString(KEY_SAVED_EPISODE_TITLE)?.takeIf { it.isNotBlank() }?.let {
         episodeTitle = it
       }
-      savedInstanceState.getString(KEY_SAVED_AUDIO_TYPE)?.let { name ->
-        runCatching { StreamAudioType.valueOf(name) }.getOrNull()?.let { audioType = it }
-      }
       val savedQualityIndex = savedInstanceState.getInt(KEY_SAVED_QUALITY_INDEX, -1)
       if (savedQualityIndex in qualityOptions.indices) {
         selectedQualityIndexState = savedQualityIndex
@@ -448,6 +544,7 @@ class PlayerActivity : ComponentActivity() {
       if (savedInstanceState.containsKey(KEY_SAVED_POSITION_MS)) {
         restoredPositionMs = savedInstanceState.getLong(KEY_SAVED_POSITION_MS, 0L)
       }
+      isLockedState = savedInstanceState.getBoolean(KEY_SAVED_LOCKED, false)
     }
   }
 
@@ -481,6 +578,15 @@ class PlayerActivity : ComponentActivity() {
     return episodePlaylist.firstOrNull { it.first > episodeNumber }
   }
 
+  private fun findPreviousEpisode(): Pair<Int, String>? {
+    if (episodePlaylist.isEmpty()) return null
+    val currentIndex = episodePlaylist.indexOfFirst { it.first == episodeNumber }
+    if (currentIndex > 0) {
+      return episodePlaylist[currentIndex - 1]
+    }
+    return episodePlaylist.lastOrNull { it.first < episodeNumber }
+  }
+
   private fun handleEpisodeEnded() {
     val nextEp = findNextEpisode() ?: return
     if (upNextState != null) return
@@ -510,6 +616,9 @@ class PlayerActivity : ComponentActivity() {
           }
         }
     }
+    // When auto-play is off, playback simply stops here: the Up Next card
+    // stays on screen so the user can start the next episode manually.
+    // Nothing is resolved or preloaded in that case.
   }
 
   private fun dismissUpNext() {
@@ -518,6 +627,7 @@ class PlayerActivity : ComponentActivity() {
     upNextState = null
   }
 
+  /** Auto-play path: the Up Next card's countdown finished (or "play now"). */
   private fun playNextEpisode() {
     val target = upNextState ?: return
     if (target.isLoading) return
@@ -528,192 +638,194 @@ class PlayerActivity : ComponentActivity() {
 
     resolveNextJob =
       lifecycleScope.launch {
-        val nextNum = target.nextEpisodeNumber
-        val nextTitle = target.nextEpisodeTitle
-
-        // 1. Check offline downloaded file first
-        val downloadId = "${animeId}_ep_${nextNum}_${audioType.name}"
-        val downloaded = downloadDao.getById(downloadId)
-        val localFile = downloaded?.localFilePath?.let(::File)?.takeIf { it.exists() }
-        if (downloaded?.status == DownloadStatus.COMPLETED.raw && localFile != null) {
-          episodeNumber = nextNum
-          episodeTitle = nextTitle
-          sourceName = downloaded.sourceName
-          qualityOptions =
-            listOf(
-              PlayerQualityOption(
-                url = Uri.fromFile(localFile).toString(),
-                qualityLabel = downloaded.qualityLabel,
-                referer = "",
-                userAgent = downloaded.userAgent,
-              )
-            )
-          selectedQualityIndexState = 0
-          upNextState = null
-          failedQualityIndices.clear()
-          loadQualityAtIndex(0, startPositionMs = 0L)
-          return@launch
-        }
-
-        // 2. Fetch anime details (memory/disk cached) and resolve streams
-        val detailsResult = animeRepository.getAnimeDetails(animeId, forceRefresh = false)
-        val anime = (detailsResult as? NetworkResult.Success)?.data
-        if (anime == null) {
+        val ok = resolveAndPlayEpisode(target.nextEpisodeNumber, target.nextEpisodeTitle)
+        if (!ok) {
           upNextState =
             target.copy(
               isLoading = false,
               errorMessage = getString(R.string.player_up_next_error),
             )
-          return@launch
-        }
-
-        when (
-          val streamResult =
-            animeRepository.resolveEpisodeStreams(
-              anime = anime,
-              episodeNumber = nextNum,
-              audioType = audioType,
-            )
-        ) {
-          is NetworkResult.Success -> {
-            val directLinks = streamResult.data.links.filter { it.isDirectHlsOrVideo }
-            if (directLinks.isNotEmpty()) {
-              val options =
-                directLinks.map { link ->
-                  PlayerQualityOption(
-                    url = link.url,
-                    qualityLabel = link.qualityLabel,
-                    referer = link.headers["Referer"].orEmpty(),
-                    userAgent =
-                      link.headers["User-Agent"].orEmpty().ifBlank {
-                        JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT
-                      },
-                  )
-                }
-              episodeNumber = nextNum
-              episodeTitle = nextTitle
-              sourceName = streamResult.data.activeSource.persianName
-              qualityOptions = options
-              selectedQualityIndexState =
-                selectPreferredQualityIndex(
-                  options = options,
-                  preferredLabel = preferredQualityLabel,
-                  dataSaver = dataSaverEnabled,
-                )
-              upNextState = null
-              failedQualityIndices.clear()
-              loadQualityAtIndex(selectedQualityIndexState, startPositionMs = 0L)
-            } else {
-              val embedLink = streamResult.data.links.firstOrNull()
-              if (embedLink != null) {
-                startActivity(
-                  WebViewPlayerActivity.createIntent(
-                    context = this@PlayerActivity,
-                    url = embedLink.url,
-                    title = "$animeTitle - $nextTitle",
-                    sourceName = streamResult.data.activeSource.persianName,
-                    referer = embedLink.headers["Referer"].orEmpty(),
-                  )
-                )
-                finish()
-              } else {
-                upNextState =
-                  target.copy(
-                    isLoading = false,
-                    errorMessage = getString(R.string.player_up_next_error),
-                  )
-              }
-            }
-          }
-          is NetworkResult.Error -> {
-            upNextState =
-              target.copy(
-                isLoading = false,
-                errorMessage = streamResult.failure.localizedMessage(this@PlayerActivity),
-              )
-          }
         }
       }
   }
 
-  /**
-   * Mid-playback audio switch: re-resolves the same episode with the other
-   * audio type and resumes from the current position. A single stream URL
-   * has no alternate audio track, so a plain ExoPlayer track switch cannot
-   * do this — the other type's links must be resolved fresh (the source's
-   * in-memory episode cache makes the re-resolve cheap). On failure the
-   * current audio keeps playing and a toast says so.
-   */
-  private fun switchAudioType(newType: StreamAudioType) {
-    if (newType == audioType || isSwitchingAudioState) return
-    switchAudioJob?.cancel()
-    isSwitchingAudioState = true
-    switchAudioJob =
+  /** Manual next/previous buttons: same resolve flow, failure is a toast. */
+  private fun playAdjacentEpisode(targetNumber: Int, targetTitle: String) {
+    if (targetNumber == episodeNumber) return
+    resolveNextJob?.cancel()
+    isBufferingState = true
+    resolveNextJob =
       lifecycleScope.launch {
-        val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
-        val detailsResult = animeRepository.getAnimeDetails(animeId, forceRefresh = false)
-        val anime = (detailsResult as? NetworkResult.Success)?.data
-        if (anime == null) {
-          isSwitchingAudioState = false
+        val ok = resolveAndPlayEpisode(targetNumber, targetTitle)
+        if (!ok) {
+          isBufferingState = false
           Toast.makeText(
             this@PlayerActivity,
-            getString(R.string.audio_switch_not_found, getString(newType.labelRes)),
+            getString(R.string.player_up_next_error),
             Toast.LENGTH_SHORT,
           ).show()
-          return@launch
         }
-        when (
-          val streamResult =
-            animeRepository.resolveEpisodeStreams(
-              anime = anime,
-              episodeNumber = episodeNumber,
-              audioType = newType,
-            )
-        ) {
-          is NetworkResult.Success -> {
-            val directLinks = streamResult.data.links.filter { it.isDirectHlsOrVideo }
-            if (directLinks.isNotEmpty()) {
-              val options =
-                directLinks.map { link ->
-                  PlayerQualityOption(
-                    url = link.url,
-                    qualityLabel = link.qualityLabel,
-                    referer = link.headers["Referer"].orEmpty(),
-                    userAgent =
-                      link.headers["User-Agent"].orEmpty().ifBlank {
-                        JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT
-                      },
-                  )
-                }
-              audioType = newType
-              sourceName = streamResult.data.activeSource.persianName
-              qualityOptions = options
-              selectedQualityIndexState =
-                selectPreferredQualityIndex(
-                  options = options,
-                  preferredLabel = preferredQualityLabel,
-                  dataSaver = dataSaverEnabled,
-                )
-              failedQualityIndices.clear()
-              loadQualityAtIndex(selectedQualityIndexState, startPositionMs = resumePos)
-            } else {
-              Toast.makeText(
-                this@PlayerActivity,
-                getString(R.string.audio_switch_not_found, getString(newType.labelRes)),
-                Toast.LENGTH_SHORT,
-              ).show()
-            }
-          }
-          is NetworkResult.Error -> {
-            Toast.makeText(
-              this@PlayerActivity,
-              getString(R.string.audio_switch_not_found, getString(newType.labelRes)),
-              Toast.LENGTH_SHORT,
-            ).show()
-          }
-        }
-        isSwitchingAudioState = false
       }
+  }
+
+  private fun playPreviousEpisode() {
+    val prev = findPreviousEpisode() ?: return
+    dismissUpNext()
+    playAdjacentEpisode(prev.first, prev.second)
+  }
+
+  private fun playNextEpisodeManually() {
+    val next = findNextEpisode() ?: return
+    dismissUpNext()
+    playAdjacentEpisode(next.first, next.second)
+  }
+
+  /**
+   * Resolves [number] (downloaded file first, then the network) and starts
+   * playback from position 0. Returns false when the episode could not be
+   * played at all (no details, no direct link and no embed link, or a
+   * resolve error) — the caller decides how to surface that.
+   */
+  private suspend fun resolveAndPlayEpisode(number: Int, title: String): Boolean {
+    // 1. Check offline downloaded file first
+    val downloadId = "${animeId}_ep_${number}_${audioType.name}"
+    val downloaded = downloadDao.getById(downloadId)
+    val localFile = downloaded?.localFilePath?.let(::File)?.takeIf { it.exists() }
+    if (downloaded?.status == DownloadStatus.COMPLETED.raw && localFile != null) {
+      episodeNumber = number
+      episodeTitle = title
+      sourceName = downloaded.sourceName
+      qualityOptions =
+        listOf(
+          PlayerQualityOption(
+            url = Uri.fromFile(localFile).toString(),
+            qualityLabel = downloaded.qualityLabel,
+            referer = "",
+            userAgent = downloaded.userAgent,
+          )
+        )
+      selectedQualityIndexState = 0
+      upNextState = null
+      failedQualityIndices.clear()
+      // 1.0.2: a new episode starts clean — otherwise the previous
+      // episode's max position and subtitle cues leak into this one
+      // (wrong effective duration for HLS, stale cues at the same timestamps).
+      maxSeenPositionMs = 0L
+      subtitleCueBuffer.clear()
+      displayedCuesState = emptyList()
+      seekTargetMsState = -1L
+      pendingSeekMs = null
+      loadQualityAtIndex(0, startPositionMs = 0L)
+      return true
+    }
+
+    // 2. Fetch anime details (memory/disk cached) and resolve streams
+    val detailsResult = animeRepository.getAnimeDetails(animeId, forceRefresh = false)
+    val anime = (detailsResult as? NetworkResult.Success)?.data ?: return false
+
+    when (
+      val streamResult =
+        animeRepository.resolveEpisodeStreams(
+          anime = anime,
+          episodeNumber = number,
+          audioType = audioType,
+        )
+    ) {
+      is NetworkResult.Success -> {
+        val directLinks = streamResult.data.links.filter { it.isDirectHlsOrVideo }
+        if (directLinks.isNotEmpty()) {
+          val options =
+            directLinks.map { link ->
+              PlayerQualityOption(
+                url = link.url,
+                qualityLabel = link.qualityLabel,
+                referer = link.headers["Referer"].orEmpty(),
+                userAgent =
+                  link.headers["User-Agent"].orEmpty().ifBlank {
+                    JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT
+                  },
+              )
+            }
+          episodeNumber = number
+          episodeTitle = title
+          sourceName = streamResult.data.activeSource.persianName
+          qualityOptions = options
+          selectedQualityIndexState =
+            selectPreferredQualityIndex(
+              options = options,
+              preferredLabel = preferredQualityLabel,
+              dataSaver = dataSaverEnabled,
+            )
+          upNextState = null
+          failedQualityIndices.clear()
+          // 1.0.2: a new episode starts clean — otherwise the previous
+          // episode's max position and subtitle cues leak into this one
+          // (wrong effective duration for HLS, stale cues at the same timestamps).
+          maxSeenPositionMs = 0L
+          subtitleCueBuffer.clear()
+          displayedCuesState = emptyList()
+          seekTargetMsState = -1L
+          pendingSeekMs = null
+          loadQualityAtIndex(selectedQualityIndexState, startPositionMs = 0L)
+          return true
+        } else {
+          val embedLink = streamResult.data.links.firstOrNull()
+          if (embedLink != null) {
+            startActivity(
+              WebViewPlayerActivity.createIntent(
+                context = this@PlayerActivity,
+                url = embedLink.url,
+                title = "$animeTitle - $title",
+                sourceName = streamResult.data.activeSource.persianName,
+                referer = embedLink.headers["Referer"].orEmpty(),
+              )
+            )
+            finish()
+            return true
+          }
+          return false
+        }
+      }
+      is NetworkResult.Error -> return false
+    }
+  }
+
+  /**
+   * Broken-link report for the episode that failed to play. The contract
+   * lives on AnimeRepository (data agent): the implementation only inserts
+   * a row into the local `broken_link_reports` table — there is no server
+   * receiving reports yet and no admin view for them. The toast therefore
+   * says the report was *recorded*, and never names the source.
+   * The season comes from the intent when the caller passed it (the
+   * details screen does); it stays null only when the caller did not know it.
+   */
+  private fun reportBrokenLink() {
+    val streamUrl = qualityOptions.getOrNull(selectedQualityIndexState)?.url
+    lifecycleScope.launch {
+      val ok =
+        runCatching {
+          animeRepository.reportBrokenLink(
+            animeId = animeId,
+            animeTitle = animeTitle,
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber,
+            sourceName = sourceName.ifBlank { null },
+            streamUrl = streamUrl,
+          )
+        }.isSuccess
+      Toast.makeText(
+        this@PlayerActivity,
+        if (ok) getString(R.string.player_report_broken_link_done)
+        else getString(R.string.player_report_broken_link_failed),
+        Toast.LENGTH_SHORT,
+      ).show()
+    }
+  }
+
+  private fun applyBrightness(value: Float) {
+    val params = window.attributes
+    params.screenBrightness = value.coerceIn(0.05f, 1f)
+    window.attributes = params
   }
 
   private fun applySubtitlesEnabled(enabled: Boolean) {
@@ -776,6 +888,112 @@ class PlayerActivity : ComponentActivity() {
     }
   }
 
+  // ---- Seek: position / duration / seekability ---------------------------
+
+  /**
+   * Single place that reads the real player state into the UI state.
+   * Duration comes from the player only when it is known (> 0); some of
+   * these HLS playlists report TIME_UNSET, in which case the effective
+   * duration is the furthest reachable point (buffered end / furthest
+   * position seen) so the seek bar and the times stay usable instead of
+   * freezing at 00:00 — that was the 1.0.1 bug (see NOTES.md).
+   */
+  private fun refreshPositionFromPlayer() {
+    if (!::exoPlayer.isInitialized) return
+    val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+    currentPositionMsState = pos
+    if (pos > maxSeenPositionMs) maxSeenPositionMs = pos
+    val dur = exoPlayer.duration
+    if (dur > 0L) durationMsState = dur
+    val buffered = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+    effectiveDurationMsState =
+      if (durationMsState > 0L) durationMsState
+      else maxOf(buffered, maxSeenPositionMs, pos)
+    isSeekableState =
+      exoPlayer.playbackState != Player.STATE_IDLE &&
+        exoPlayer.currentTimeline.windowCount > 0
+    if (seekTargetMsState >= 0L) {
+      val reached = kotlin.math.abs(pos - seekTargetMsState) <= 1_000L
+      val timedOut = System.currentTimeMillis() - seekTargetSetAtMs > 4_000L
+      if (reached || timedOut) seekTargetMsState = -1L
+    }
+    refreshDisplayedCues(pos)
+  }
+
+  /** Furthest point a seek may land on. Unknown duration (live-window HLS)
+   * clamps to the buffered end, so a +10s jump can never seek into the void
+   * and stall playback — the other half of the 1.0.1 seek bug. */
+  private fun seekableEndMs(): Long {
+    val dur = exoPlayer.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+    if (dur != Long.MAX_VALUE) return dur
+    return maxOf(exoPlayer.bufferedPosition, exoPlayer.currentPosition).coerceAtLeast(0L)
+  }
+
+  private fun isPlayerSeekable(): Boolean {
+    if (!::exoPlayer.isInitialized) return false
+    if (exoPlayer.playbackState == Player.STATE_IDLE) return false
+    return exoPlayer.currentTimeline.windowCount > 0
+  }
+
+  private fun performSeek(targetMs: Long) {
+    val target = targetMs.coerceAtLeast(0L)
+    if (!isPlayerSeekable()) {
+      // Player has no timeline yet (still loading / switching quality):
+      // remember the seek and apply it the moment the player is READY
+      // instead of dropping it (the old code sought into the void).
+      pendingSeekMs = target
+      seekTargetMsState = target
+      seekTargetSetAtMs = System.currentTimeMillis()
+      return
+    }
+    val clamped = target.coerceIn(0L, seekableEndMs())
+    exoPlayer.seekTo(clamped)
+    seekTargetMsState = clamped
+    seekTargetSetAtMs = System.currentTimeMillis()
+    refreshDisplayedCues(exoPlayer.currentPosition.coerceAtLeast(0L))
+  }
+
+  private fun applyPendingSeekIfAny() {
+    val pending = pendingSeekMs ?: return
+    pendingSeekMs = null
+    performSeek(pending)
+  }
+
+  // ---- Subtitle cue scheduler --------------------------------------------
+
+  private fun cueKey(cue: Cue): String = "${cue.startTime}|${cue.endTime}|${cue.text}"
+
+  private fun cueStartMs(cue: Cue): Long = (cue.startTime / 1000L).coerceAtLeast(0L)
+
+  private fun cueEndMs(cue: Cue): Long {
+    val endUs = cue.endTime
+    if (endUs == Long.MIN_VALUE || endUs <= cue.startTime) {
+      return cueStartMs(cue) + 5_000L
+    }
+    return (endUs / 1000L).coerceAtLeast(0L)
+  }
+
+  /**
+   * Which buffered cues are on screen at [positionMs] after the sync
+   * offset is applied. Positive offsets are exact (the cue is buffered and
+   * simply shown later); negative offsets can only show a cue once the
+   * renderer has delivered it, so a cue shifted earlier still appears at
+   * its delivery time at the earliest — see NOTES.md.
+   */
+  private fun refreshDisplayedCues(positionMs: Long) {
+    val offset = subtitleOffsetMsState
+    subtitleCueBuffer.removeAll { cue ->
+      positionMs > cueEndMs(cue) + offset + 2_000L
+    }
+    val active =
+      subtitleCueBuffer.filter { cue ->
+        val startMs = cueStartMs(cue)
+        val endMs = cueEndMs(cue)
+        positionMs in (startMs + offset)..(endMs + offset)
+      }
+    if (active != displayedCuesState) displayedCuesState = active
+  }
+
   /**
    * Builds the progress row to persist, or null when there is nothing worth saving.
    * M-P2: a position within 5s of the end counts as finished, so continue-watching
@@ -805,10 +1023,59 @@ class PlayerActivity : ComponentActivity() {
     persistenceScope.launch { libraryRepository.saveWatchProgress(progress) }
   }
 
+  /**
+   * Per-episode progress for the details screen ("ادامه پخش + X٪" / "دیده شده"
+   * and "up to which episode was last watched"). Called from the same points
+   * as [persistContinueWatchingProgress]: the 5s save loop and onDestroy
+   * (via [persistEpisodeProgressSync]).
+   *
+   * NOTE: the position saved here is the player's real current position, NOT
+   * [ContinueWatchingProgress.positionMs] from [buildProgressToPersist]:
+   * that helper zeroes the position within 5s of the end (a continue-watching
+   * resume rule, so playback never resumes at the very end). Reusing the
+   * zeroed value here would upsert positionMs = 0 over the >= 90% row at
+   * the end of an episode and erase the "watched" state. The duration and
+   * the nothing-to-save guard still come from [buildProgressToPersist].
+   * Unknown season is stored as 0 (the same convention as
+   * episodeProgressKey in DetailsModels).
+   */
+  private fun persistEpisodeProgress() {
+    val progress = buildProgressToPersist() ?: return
+    val positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+    persistenceScope.launch {
+      libraryRepository.saveEpisodeProgress(
+        EpisodeProgress(
+          animeId = animeId,
+          seasonNumber = seasonNumber ?: 0,
+          episodeNumber = episodeNumber,
+          positionMs = positionMs,
+          durationMs = progress.durationMs,
+        )
+      )
+    }
+  }
+
   /** Synchronous last write used from onDestroy, before the scope is cancelled. */
   private fun persistContinueWatchingProgressSync() {
     val progress = buildProgressToPersist() ?: return
     runBlocking { libraryRepository.saveWatchProgress(progress) }
+  }
+
+  /** Synchronous per-episode last write used from onDestroy. */
+  private fun persistEpisodeProgressSync() {
+    val progress = buildProgressToPersist() ?: return
+    val positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+    runBlocking {
+      libraryRepository.saveEpisodeProgress(
+        EpisodeProgress(
+          animeId = animeId,
+          seasonNumber = seasonNumber ?: 0,
+          episodeNumber = episodeNumber,
+          positionMs = positionMs,
+          durationMs = progress.durationMs,
+        )
+      )
+    }
   }
 
   override fun onSaveInstanceState(outState: Bundle) {
@@ -820,12 +1087,13 @@ class PlayerActivity : ComponentActivity() {
     outState.putInt(KEY_SAVED_EPISODE_NUMBER, episodeNumber)
     outState.putString(KEY_SAVED_EPISODE_TITLE, episodeTitle)
     outState.putInt(KEY_SAVED_QUALITY_INDEX, selectedQualityIndexState)
-    outState.putString(KEY_SAVED_AUDIO_TYPE, audioType.name)
+    outState.putBoolean(KEY_SAVED_LOCKED, isLockedState)
   }
 
   override fun onPause() {
     super.onPause()
     persistContinueWatchingProgress()
+    persistEpisodeProgress()
     if (::exoPlayer.isInitialized) {
       exoPlayer.pause()
     }
@@ -839,10 +1107,10 @@ class PlayerActivity : ComponentActivity() {
   override fun onDestroy() {
     upNextCountdownJob?.cancel()
     resolveNextJob?.cancel()
-    switchAudioJob?.cancel()
     // M-P7: the last progress write runs synchronously, then the scope is cancelled
     // so no coroutine outlives the activity.
     persistContinueWatchingProgressSync()
+    persistEpisodeProgressSync()
     persistenceScope.cancel()
     if (::exoPlayer.isInitialized) {
       exoPlayer.release()
@@ -855,6 +1123,7 @@ class PlayerActivity : ComponentActivity() {
     private const val EXTRA_ANIME_TITLE = "extra_anime_title"
     private const val EXTRA_COVER_IMAGE_URL = "extra_cover_image_url"
     private const val EXTRA_EPISODE_NUMBER = "extra_episode_number"
+    private const val EXTRA_SEASON_NUMBER = "extra_season_number"
     private const val EXTRA_EPISODE_TITLE = "extra_episode_title"
     private const val EXTRA_AUDIO_TYPE = "extra_audio_type"
     private const val EXTRA_SOURCE_NAME = "extra_source_name"
@@ -874,7 +1143,7 @@ class PlayerActivity : ComponentActivity() {
     private const val KEY_SAVED_EPISODE_NUMBER = "saved_episode_number"
     private const val KEY_SAVED_EPISODE_TITLE = "saved_episode_title"
     private const val KEY_SAVED_QUALITY_INDEX = "saved_quality_index"
-    private const val KEY_SAVED_AUDIO_TYPE = "saved_audio_type"
+    private const val KEY_SAVED_LOCKED = "saved_locked"
 
     fun createIntent(
       context: Context,
@@ -883,6 +1152,7 @@ class PlayerActivity : ComponentActivity() {
       coverImageUrl: String?,
       episodeNumber: Int,
       episodeTitle: String,
+      seasonNumber: Int? = null,
       audioType: StreamAudioType,
       sourceName: String,
       initialPositionMs: Long,
@@ -901,6 +1171,7 @@ class PlayerActivity : ComponentActivity() {
         putExtra(EXTRA_COVER_IMAGE_URL, coverImageUrl)
         putExtra(EXTRA_EPISODE_NUMBER, episodeNumber)
         putExtra(EXTRA_EPISODE_TITLE, episodeTitle)
+        putExtra(EXTRA_SEASON_NUMBER, seasonNumber ?: -1)
         putExtra(EXTRA_AUDIO_TYPE, audioType.name)
         putExtra(EXTRA_SOURCE_NAME, sourceName)
         putExtra(EXTRA_INITIAL_POSITION_MS, initialPositionMs)
