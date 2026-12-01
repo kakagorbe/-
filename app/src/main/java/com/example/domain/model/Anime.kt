@@ -60,6 +60,16 @@ data class Episode(
   val airingAtEpochSec: Long? = null,
   val isAired: Boolean = true,
   val externalSiteUrl: String? = null,
+  /**
+   * 1.0.2: season this episode belongs to (1-based), when the caller knows
+   * it. AniList itself carries no per-episode season, so the mapper leaves
+   * this null; the season comes from the streaming source at resolve time
+   * ([com.example.data.remote.streaming.StreamLink.seasonNumber]) or from
+   * the season-tab position in the details screen. Null means "unknown",
+   * never "season 1". Episode display names stay "قسمت N" — no source
+   * provides real Persian episode titles.
+   */
+  val seasonNumber: Int? = null,
 )
 
 data class RelatedAnime(
