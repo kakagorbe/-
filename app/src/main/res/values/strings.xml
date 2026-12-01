@@ -18,10 +18,10 @@
     <string name="section_font_subtitle">فونت‌های بهینه‌شده برای خوانایی بالا در زیرنویس، توضیحات و رابط کاربری راست‌به‌چپ.</string>
     <string name="font_vazirmatn_title">وزیرمتن</string>
     <string name="font_vazirmatn_desc">استاندارد مدرن فارسی</string>
-    <string name="font_shabnam_title">شبنم</string>
+    <string name="font_shabnam_title">پلکس</string>
     <string name="font_shabnam_desc">هندسی و خوانا (خانواده آی‌بی‌ام پلکس)</string>
-    <string name="font_yekan_title">یکان</string>
-    <string name="font_yekan_desc">فشرده و سینمایی (خانواده ریدکس پرو)</string>
+    <string name="font_yekan_title">شبنم</string>
+    <string name="font_yekan_desc">فشرده و خوانا (خانواده شبنم)</string>
 
     <string name="section_preview_title">پیش‌نمایش کارت انیمه (راست‌به‌چپ)</string>
     <string name="preview_anime_title">حمله به تایتان: فصل پایانی</string>
