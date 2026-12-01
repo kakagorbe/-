@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -622,25 +623,58 @@ class EpisodeDownloadWorker(
 
   /**
    * Foreground progress notification. Best effort by design: if the platform
-   * refuses foreground (missing service type/permission on this device) the
-   * download continues without the persistent notification. Needs a device
-   * check to confirm on targetSdk 36 — see the fix report.
+   * refuses foreground the download continues without the persistent
+   * notification.
+   *
+   * 1.0.2 crash fix (see NOTES.md): the old code called setForeground()
+   * unconditionally with the 2-arg ForegroundInfo (no service type). The app
+   * targets SDK 36 and the manifest used to declare no
+   * FOREGROUND_SERVICE_DATA_SYNC permission, so on Android 14+ starting
+   * WorkManager's internal foreground service threw SecurityException /
+   * ForegroundServiceStartNotAllowedException on the *service* (main)
+   * thread — outside this worker's try/catch — and the app crashed a few
+   * seconds after tapping download. The promotion is therefore attempted
+   * ONLY when the dataSync foreground permission is actually granted
+   * (API 34+), with the type passed explicitly; otherwise the worker runs
+   * as a normal background worker. The permission is now declared in
+   * AndroidManifest.xml, so on API 34+ the persistent notification comes back.
    */
   private suspend fun trySetForeground(
     downloadId: String,
     animeTitle: String,
     episodeTitle: String,
   ) {
+    if (!canUseForegroundService()) return
     try {
-      setForeground(
-        ForegroundInfo(
-          downloadId.hashCode(),
-          buildProgressNotification(animeTitle, episodeTitle, 0),
-        )
-      )
+      val notification = buildProgressNotification(animeTitle, episodeTitle, 0)
+      val info =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          ForegroundInfo(
+            downloadId.hashCode(),
+            notification,
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+          )
+        } else {
+          ForegroundInfo(downloadId.hashCode(), notification)
+        }
+      setForeground(info)
     } catch (e: Exception) {
       // Foreground unavailable: keep downloading without it.
     }
+  }
+
+  /**
+   * On API 34+ a dataSync foreground service needs the matching permission;
+   * checkSelfPermission returns DENIED when the permission is not even
+   * declared in the manifest, which is exactly the 1.0.1 situation. Below
+   * API 34 the old behaviour (attempt, catch on failure) is kept.
+   */
+  private fun canUseForegroundService(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true
+    return ContextCompat.checkSelfPermission(
+      applicationContext,
+      "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+    ) == PackageManager.PERMISSION_GRANTED
   }
 
   private fun showProgressNotification(
