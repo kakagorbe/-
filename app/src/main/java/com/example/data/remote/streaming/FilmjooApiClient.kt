@@ -1,0 +1,420 @@
+package com.example.data.remote.streaming
+
+import com.example.data.remote.common.NetworkResult
+import com.example.data.remote.common.safeNetworkCall
+import java.net.URLEncoder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Filmjoo (https://filmjo.my) JSON API client — verified live 2026-12-01.
+ *
+ * The site exposes an open JSON API: no auth, no API key, no client-side
+ * signing. Search -> media page (parse `const mediaId = N;`) -> episodes API.
+ * The signed stream/download URLs are issued by the API itself (server-side
+ * HMAC, ~6 h validity), so the client just uses them and never caches them
+ * beyond a single session: episode lists are re-fetched per resolve (with a
+ * short 5-minute in-memory cache so a sub + dub probe of the same episode
+ * does not repeat the search).
+ */
+data class FilmjooSearchResult(
+  val titleFa: String,
+  val titleEn: String,
+  val slug: String,
+  val posterUrl: String?,
+  val quality: String?,
+  val seasonCode: String?,
+  val subDubBadge: String?,
+  val ratingMal: Double?,
+  val synopsis: String?,
+  val url: String,
+)
+
+data class FilmjooEpisodeEntry(
+  val id: Long,
+  val seasonNumber: Int,
+  val episodeNumber: Int,
+  val displayName: String,
+  val quality: String,
+  val fileSize: String?,
+  val badgeLabel: String?,
+  val directDownloadUrl: String?,
+  val streamVideoUrl: String?,
+  val subtitleUrl: String?,
+  val showDirect: Boolean,
+  val showStream: Boolean,
+  val isDubbed: Boolean,
+  val subType: String?,
+)
+
+/** Episode entries for one episode, together with the matched media title. */
+data class FilmjooEpisodeMatch(
+  val entries: List<FilmjooEpisodeEntry>,
+  val matchedTitle: String,
+)
+
+class FilmjooApiClient(
+  private val okHttpClient: OkHttpClient,
+) {
+
+  private data class CachedEpisodeEntries(
+    val match: FilmjooEpisodeMatch,
+    val fetchedAtMs: Long,
+  )
+
+  private val episodeCache = LinkedHashMap<String, CachedEpisodeEntries>()
+
+  /**
+   * Finds the stream entries for one episode. Tries search results in match
+   * order: a title can match several media (e.g. the Mugen Train movie with 1
+   * episode vs the Mugen Train Arc series with 7), so a media that does not
+   * contain the requested episode is skipped in favour of the next match.
+   * Returns entries for the episode across all qualities (both audio types);
+   * callers filter by [StreamAudioType].
+   */
+  suspend fun findEpisodeEntries(
+    titleCandidates: List<String>,
+    episodeNumber: Int,
+    seasonNumber: Int? = null,
+  ): NetworkResult<FilmjooEpisodeMatch> =
+    withContext(Dispatchers.IO) {
+      val candidates =
+        titleCandidates.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+      if (candidates.isEmpty()) {
+        return@withContext NetworkResult.Error(
+          com.example.data.remote.common.NetworkFailure.SourceUnavailable(
+            "عنوان معتبری برای جستجو در فیلم‌جو وجود ندارد."
+          )
+        )
+      }
+
+      val cacheKey = candidates.sorted().joinToString("|") + "#ep$episodeNumber"
+      synchronized(episodeCache) {
+        val cached = episodeCache[cacheKey]
+        if (cached != null && System.currentTimeMillis() - cached.fetchedAtMs < EPISODE_CACHE_TTL_MS) {
+          return@withContext NetworkResult.Success(cached.match)
+        }
+      }
+
+      safeNetworkCall {
+        val rankedResults = rankSearchResults(candidates)
+        var lastError: String? = null
+        for (result in rankedResults) {
+          val mediaId = fetchMediaId(result.slug) ?: continue
+          val entries = fetchEpisodeAcrossSeasons(mediaId, episodeNumber, seasonNumber)
+          val matching = entries.filter { it.episodeNumber == episodeNumber }
+          if (matching.isNotEmpty()) {
+            val match =
+              FilmjooEpisodeMatch(
+                entries = matching,
+                matchedTitle = result.titleFa.ifBlank { result.titleEn },
+              )
+            synchronized(episodeCache) {
+              if (episodeCache.size >= MAX_CACHE_ENTRIES) {
+                episodeCache.remove(episodeCache.keys.firstOrNull())
+              }
+              episodeCache[cacheKey] =
+                CachedEpisodeEntries(match, System.currentTimeMillis())
+            }
+            return@safeNetworkCall match
+          }
+          lastError = "قسمت $episodeNumber در «${result.titleFa.ifBlank { result.titleEn }}» پیدا نشد."
+        }
+        throw NoSuchElementException(
+          lastError ?: "عنوانی در فیلم‌جو یافت نشد."
+        )
+      }.let { result ->
+        when (result) {
+          is NetworkResult.Success -> result
+          is NetworkResult.Error -> {
+            val cause = result.failure.cause
+            if (cause is NoSuchElementException) {
+              NetworkResult.Error(
+                com.example.data.remote.common.NetworkFailure.SourceUnavailable(
+                  cause.message
+                )
+              )
+            } else {
+              result
+            }
+          }
+        }
+      }
+    }
+
+  /**
+   * Ranks Filmjoo search results by title similarity against the AniList
+   * candidates, using the same strict rules as [TitleMatcher] (season
+   * agreement, similarity threshold, shared-token gate). Returns at most the
+   * top [MAX_RESULTS_TO_TRY] results, best first.
+   */
+  private suspend fun rankSearchResults(
+    candidates: List<String>,
+  ): List<FilmjooSearchResult> {
+    // Search with every candidate and merge: the first candidate is often a
+    // custom Persian title, but the English/Romaji title may match a
+    // different (correct) media, so no candidate is skipped.
+    val seen = LinkedHashSet<FilmjooSearchResult>()
+    for (candidate in candidates) {
+      val results = search(candidate)
+      for (result in results) {
+        seen.add(result)
+      }
+    }
+    if (seen.isEmpty()) return emptyList()
+
+    val scored =
+      seen.mapNotNull { result ->
+        val score = scoreResult(candidates, result) ?: return@mapNotNull null
+        result to score
+      }
+    return scored.sortedByDescending { it.second }.take(MAX_RESULTS_TO_TRY).map { it.first }
+  }
+
+  private fun scoreResult(
+    candidates: List<String>,
+    result: FilmjooSearchResult,
+  ): Double? {
+    var best: Double? = null
+    val scrapedTitles = listOf(result.titleEn, result.titleFa).filter { it.isNotBlank() }
+    for (scraped in scrapedTitles) {
+      for (candidate in candidates) {
+        val seasonA = TitleMatcher.extractSeasonKey(candidate)
+        val seasonB = TitleMatcher.extractSeasonKey(scraped)
+        if (seasonA != null && seasonB != null && seasonA != seasonB) continue
+        val score = TitleMatcher.similarity(candidate, scraped)
+        if (score < MIN_MATCH_SCORE) continue
+        val normA = TitleMatcher.normalize(candidate)
+        val normB = TitleMatcher.normalize(scraped)
+        if (TitleMatcher.tokenSimilarity(normA, normB) < MIN_TOKEN_SIMILARITY) continue
+        if (best == null || score > best) best = score
+      }
+    }
+    return best
+  }
+
+  suspend fun search(query: String): List<FilmjooSearchResult> =
+    withContext(Dispatchers.IO) {
+      val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+      val body = fetchText("$FILMJOO_BASE/api/search/advanced?q=$encoded")
+      val root = JSONObject(body)
+      val results = root.optJSONArray("results") ?: JSONArray()
+      buildList {
+        for (i in 0 until results.length()) {
+          val obj = results.optJSONObject(i) ?: continue
+          val slug = obj.optString("slug").trim()
+          if (slug.isBlank()) continue
+          add(
+            FilmjooSearchResult(
+              titleFa = obj.optString("title_fa"),
+              titleEn = obj.optString("title_en"),
+              slug = slug,
+              posterUrl = obj.optString("poster_url").takeIf { it.isNotBlank() },
+              quality = obj.optString("quality").takeIf { it.isNotBlank() },
+              seasonCode = obj.optString("season_code").takeIf { it.isNotBlank() },
+              subDubBadge = obj.optString("sub_dub_badge").takeIf { it.isNotBlank() },
+              ratingMal = obj.optDouble("rating_mal").takeIf { !it.isNaN() },
+              synopsis = obj.optString("synopsis").takeIf { it.isNotBlank() },
+              url = obj.optString("url").takeIf { it.isNotBlank() }
+                ?: "$FILMJOO_BASE/media/$slug",
+            )
+          )
+        }
+      }
+    }
+
+  suspend fun fetchMediaId(slug: String): Int? =
+    withContext(Dispatchers.IO) {
+      val html = fetchText("$FILMJOO_BASE/media/$slug")
+      MEDIA_ID_REGEX.find(html)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    }
+
+  /**
+   * Fetches the episode list for [mediaId]. Season 1 (or [preferredSeason])
+   * is fetched fully first; further seasons are probed one page at a time and
+   * only fetched fully when the probe actually returns entries of that
+   * season — the API clamps an out-of-range season to season 1, so probing
+   * blindly would re-download season 1 over and over.
+   */
+  private suspend fun fetchEpisodeAcrossSeasons(
+    mediaId: Int,
+    episodeNumber: Int,
+    preferredSeason: Int?,
+  ): List<FilmjooEpisodeEntry> {
+    val all = LinkedHashMap<Triple<Int, Int, String>, FilmjooEpisodeEntry>()
+    val seasonOrder =
+      buildList {
+        if (preferredSeason != null && preferredSeason > 0) add(preferredSeason)
+        add(1)
+        add(2)
+        add(3)
+        add(4)
+        add(5)
+      }.distinct()
+
+    for (season in seasonOrder) {
+      val firstPage = fetchEpisodesPage(mediaId, season, page = 1)
+      if (firstPage.isEmpty()) continue
+      val hasThisSeason = firstPage.any { it.seasonNumber == season }
+      if (!hasThisSeason) {
+        // The API clamped to another season: these entries are already known
+        // (or belong to a different season); do not probe further seasons
+        // from this media — later seasons would clamp the same way.
+        firstPage.forEach { entry ->
+          all[Triple(entry.seasonNumber, entry.episodeNumber, entry.quality)] = entry
+        }
+        break
+      }
+      firstPage.forEach { entry ->
+        all[Triple(entry.seasonNumber, entry.episodeNumber, entry.quality)] = entry
+      }
+      if (all.values.any { it.episodeNumber == episodeNumber && it.seasonNumber == season }) {
+        break
+      }
+      // Season exists but the episode is not in it: fetch the remaining pages
+      // of this season, then move on to the next season.
+      var page = 2
+      while (true) {
+        val entries = fetchEpisodesPage(mediaId, season, page = page)
+        if (entries.isEmpty()) break
+        entries.forEach { entry ->
+          all[Triple(entry.seasonNumber, entry.episodeNumber, entry.quality)] = entry
+        }
+        if (entries.any { it.episodeNumber == episodeNumber }) break
+        page++
+        if (page > MAX_EPISODE_PAGES) break
+      }
+      if (all.values.any { it.episodeNumber == episodeNumber }) break
+    }
+    return all.values.toList()
+  }
+
+  private suspend fun fetchEpisodesPage(
+    mediaId: Int,
+    season: Int,
+    page: Int,
+  ): List<FilmjooEpisodeEntry> {
+    val body =
+      fetchText(
+        "$FILMJOO_BASE/api/media/$mediaId/episodes" +
+          "?season=$season&page=$page&per_page=$EPISODES_PER_PAGE"
+      )
+    val root = JSONObject(body)
+    val episodes = root.optJSONArray("episodes") ?: JSONArray()
+    return buildList {
+      for (i in 0 until episodes.length()) {
+        val obj = episodes.optJSONObject(i) ?: continue
+        val streamUrl = obj.optString("stream_video_url").takeIf { it.isNotBlank() }
+        val directUrl = obj.optString("direct_download_url").takeIf { it.isNotBlank() }
+        if (streamUrl == null && directUrl == null) continue
+        add(
+          FilmjooEpisodeEntry(
+            id = obj.optLong("id"),
+            seasonNumber = obj.optInt("season_number", season),
+            episodeNumber = obj.optInt("episode_number", -1),
+            displayName = obj.optString("display_name"),
+            quality = obj.optString("quality").takeIf { it.isNotBlank() } ?: "standard",
+            fileSize = obj.optString("file_size").takeIf { it.isNotBlank() },
+            badgeLabel = obj.optString("badge_label").takeIf { it.isNotBlank() },
+            directDownloadUrl = directUrl,
+            streamVideoUrl = streamUrl,
+            subtitleUrl = obj.optString("subtitle_url").takeIf { it.isNotBlank() },
+            showDirect = obj.optBoolean("show_direct", true),
+            showStream = obj.optBoolean("show_stream", true),
+            isDubbed = obj.optBoolean("is_dubbed", false),
+            subType = obj.optString("sub_type").takeIf { it.isNotBlank() },
+          )
+        )
+      }
+    }
+  }
+
+  private fun fetchText(url: String): String {
+    val request =
+      Request.Builder()
+        .url(url)
+        .header("User-Agent", JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT)
+        .header("Accept", "application/json, text/html, */*;q=0.8")
+        .header("Accept-Language", "fa-IR,fa;q=0.9,en-US;q=0.8,en;q=0.7")
+        .header("Referer", "$FILMJOO_BASE/")
+        .build()
+    okHttpClient.newCall(request).execute().use { response ->
+      if (!response.isSuccessful) {
+        throw IllegalStateException("HTTP ${response.code}")
+      }
+      val body = response.body?.string().orEmpty()
+      if (body.isBlank()) throw IllegalStateException("Empty response body (HTTP ${response.code})")
+      return body
+    }
+  }
+
+  companion object {
+    const val FILMJOO_BASE = "https://filmjo.my"
+    private const val EPISODES_PER_PAGE = 20
+    private const val MAX_EPISODE_PAGES = 30
+    private const val MAX_RESULTS_TO_TRY = 3
+    private const val MIN_MATCH_SCORE = 0.80
+    private const val MIN_TOKEN_SIMILARITY = 0.5
+    private const val EPISODE_CACHE_TTL_MS = 5 * 60 * 1000L
+    private const val MAX_CACHE_ENTRIES = 32
+
+    private val MEDIA_ID_REGEX = Regex("""const\s+mediaId\s*=\s*(\d+)""")
+  }
+}
+
+/** Maps Filmjoo episode entries to [StreamLink]s for the requested audio type. */
+fun List<FilmjooEpisodeEntry>.toStreamLinks(
+  audioType: StreamAudioType,
+  source: StreamingSource,
+  matchedTitle: String,
+): List<StreamLink> {
+  val headers =
+    mapOf(
+      "Referer" to "${FilmjooApiClient.FILMJOO_BASE}/",
+      "User-Agent" to JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT,
+    )
+  return this
+    .filter { entry ->
+      when (audioType) {
+        StreamAudioType.PERSIAN_DUB -> entry.isDubbed
+        StreamAudioType.PERSIAN_SUB -> !entry.isDubbed
+        StreamAudioType.RAW -> true
+      }
+    }
+    .mapNotNull { entry ->
+      // Prefer the stream URL for playback; the direct URL is kept for downloads.
+      val playUrl = entry.streamVideoUrl?.takeIf { entry.showStream } ?: entry.directDownloadUrl
+      if (playUrl.isNullOrBlank()) return@mapNotNull null
+      StreamLink(
+        url = playUrl,
+        qualityLabel = entry.quality,
+        isDirectHlsOrVideo = true,
+        audioType =
+          if (entry.isDubbed) StreamAudioType.PERSIAN_DUB else StreamAudioType.PERSIAN_SUB,
+        source = source,
+        headers = headers,
+        matchedTitle = matchedTitle,
+        downloadUrl = entry.directDownloadUrl,
+        displayName = entry.displayName.takeIf { it.isNotBlank() },
+        seasonNumber = entry.seasonNumber,
+      )
+    }
+    .sortedWith(
+      compareByDescending<StreamLink> { it.isDirectHlsOrVideo }
+        .thenByDescending { qualityRankOf(it.qualityLabel) }
+    )
+}
+
+private fun qualityRankOf(qualityLabel: String): Int =
+  when {
+    qualityLabel.contains("2160") || qualityLabel.contains("4k", ignoreCase = true) -> 2160
+    qualityLabel.contains("1080") -> 1080
+    qualityLabel.contains("720") -> 720
+    qualityLabel.contains("480") -> 480
+    qualityLabel.contains("360") -> 360
+    else -> 0
+  }
