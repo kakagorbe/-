@@ -37,10 +37,22 @@ class EpisodeDownloadWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
   private val downloadDao = MehrAnimeDatabase.getInstance(appContext).downloadDao()
+  // 1.0.4: the streaming client, NOT the AniList client. The AniList
+  // client paces every request through AniListRateLimitInterceptor (667 ms
+  // minimum interval, up to 120 s sleep on a 429) — correct for AniList,
+  // fatal for a download: an HLS episode has hundreds of segment fetches,
+  // each of which would be paced, so downloads crawled. The streaming
+  // client has no interceptor. Two timeouts are kept from the old setup:
+  // readTimeout 90s (a slow segment fetch that is still making progress
+  // must not die), and NO call timeout — the streaming client carries a
+  // 60s call timeout, which would newly kill a large segment fetch on a
+  // slow connection, while the AniList client this worker used to share
+  // had no call timeout at all. callTimeout(0) disables it.
   private val okHttpClient: OkHttpClient =
-    NetworkModule.provideOkHttpClient(appContext)
+    NetworkModule.provideStreamingOkHttpClient()
       .newBuilder()
       .readTimeout(90, TimeUnit.SECONDS)
+      .callTimeout(0, TimeUnit.SECONDS)
       .build()
 
   override suspend fun doWork(): Result =
