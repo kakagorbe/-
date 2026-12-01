@@ -69,6 +69,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.LocaleHelper
 import com.example.R
 import com.example.data.local.SettingsDataStoreRepository
 import com.example.data.remote.streaming.JsoupStreamingScraper
@@ -79,6 +80,14 @@ import com.example.ui.theme.MehrAnimeTheme
 import java.io.ByteArrayInputStream
 
 class WebViewPlayerActivity : ComponentActivity() {
+
+  // Same locale wrap as MainActivity / PlayerActivity: the embed player
+  // keeps the language the user picked in Settings. The activity declares
+  // configChanges in the manifest, so the wrap only applies to a fresh
+  // creation — that is enough here.
+  override fun attachBaseContext(newBase: Context) {
+    super.attachBaseContext(LocaleHelper.wrap(newBase))
+  }
 
   private lateinit var settingsRepository: SettingsDataStoreRepository
   private var webViewRef: WebView? = null
