@@ -164,18 +164,20 @@ fun BrowseScreen(
 
     Spacer(modifier = Modifier.height(6.dp))
 
-    // Existing Filter Chips (همه، دوبله فارسی، زیرنویس فارسی، فصل جاری، در حال پخش، تمام شده)
+    // Existing Filter Chips (همه، فصل جاری، در حال پخش، تمام شده)
     SearchFilterChipsRow(
       selectedFilter = uiState.selectedFilter,
       onSelectFilter = viewModel::selectFilter,
       modifier = Modifier.padding(bottom = 8.dp),
     )
 
-    // Genre Quick Filter Row
+    // Genre Quick Filter Row — multi-select: several genres at once, tap
+    // again to deselect, "All" clears the selection. Every toggle reloads
+    // the list (BrowseViewModel.toggleGenre).
     HomeGenreChipsRow(
       genres = AnimeGenreOption.defaultGenres,
-      selectedGenre = uiState.selectedGenre,
-      onSelectGenre = viewModel::selectGenre,
+      selectedGenres = uiState.selectedGenres,
+      onToggleGenre = viewModel::toggleGenre,
       modifier = Modifier.padding(bottom = 10.dp),
     )
 
@@ -212,7 +214,7 @@ fun BrowseScreen(
       // Scroll back to the top when the user commits a sort/filter/genre change.
       LaunchedEffect(
         uiState.selectedSort,
-        uiState.selectedGenre,
+        uiState.selectedGenres,
         uiState.selectedFilter,
       ) {
         listState.scrollToItem(0)
@@ -252,7 +254,7 @@ fun BrowseScreen(
                   ctaLabel = stringResource(R.string.search_filter_reset),
                   onCtaClick = {
                     viewModel.selectFilter(SearchFilterChip.ALL)
-                    viewModel.selectGenre(AnimeGenreOption.defaultGenres.first())
+                    viewModel.toggleGenre(AnimeGenreOption.defaultGenres.first())
                   },
                 )
               }
