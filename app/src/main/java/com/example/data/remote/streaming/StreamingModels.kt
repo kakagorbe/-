@@ -5,13 +5,11 @@ import com.example.R
 
 enum class StreamingSource(
   val persianName: String,
-  @StringRes val labelRes: Int,
   val baseUrl: String,
   val priority: Int,
 ) {
   DELFAN(
     persianName = "دلفان انیمه",
-    labelRes = R.string.source_delfan,
     // Blocked: no verified endpoint exists (the official site only links to a
     // third-party store page and no APK could be obtained). Kept last in the
     // fallback chain so it can work if endpoints are ever supplied; never guess.
@@ -20,19 +18,16 @@ enum class StreamingSource(
   ),
   BOLBOL_JAN(
     persianName = "بلبل جان",
-    labelRes = R.string.source_bolbol_jan,
     baseUrl = "https://uuploadi.ir",
     priority = 2,
   ),
   FILMJOO(
     persianName = "فیلم‌جو",
-    labelRes = R.string.source_filmjoo,
     baseUrl = "https://filmjo.my",
     priority = 1,
   ),
   ANIMEX(
     persianName = "انیمکس",
-    labelRes = R.string.source_animex,
     // Open app API (https://animex.pro/wp-json/app/v1/), no auth: search,
     // item download groups and direct .mkv episode links. Verified live
     // 2026-12-01; Amin confirmed on his phone that a sample .mkv URL
@@ -47,7 +42,23 @@ enum class StreamingSource(
   }
 }
 
+/**
+ * Audio type of a stream link.
+ *
+ * 1.0.2: Persian dub was removed from the app entirely — the data layer only
+ * ever returns [PERSIAN_SUB] links now. [PERSIAN_DUB] is kept (deprecated)
+ * only so existing UI / download code that still references the enum value
+ * keeps compiling until the UI round removes the dub dialog, the mid-playback
+ * audio switch and the dub badge; it must never be produced by any provider,
+ * client or resolver. [RAW] is kept as the stored-value fallback for old
+ * download rows (see DownloadRepositoryImpl); the resolver normalises it to
+ * [PERSIAN_SUB] as well, so no dub link can leak through the RAW path either.
+ */
 enum class StreamAudioType(@StringRes val labelRes: Int) {
+  @Deprecated(
+    message = "Dub removed in 1.0.2: the data layer only returns PERSIAN_SUB. Do not use.",
+    level = DeprecationLevel.WARNING,
+  )
   PERSIAN_DUB(R.string.badge_persian_dub),
   PERSIAN_SUB(R.string.badge_persian_sub),
   RAW(R.string.audio_raw),
@@ -69,6 +80,19 @@ data class StreamLink(
   val seasonNumber: Int? = null,
 )
 
+/**
+ * Result of resolving one episode.
+ *
+ * Quality contract (1.0.2, agreed with the player): [links] carries EVERY
+ * quality the active source has for this episode — one [StreamLink] per
+ * quality ([StreamLink.qualityLabel] like "1080p" / "720p" / "480p"), all
+ * [StreamAudioType.PERSIAN_SUB]. The list is never collapsed to a single
+ * (e.g. 720p) link: the player shows a quality picker from this list and
+ * picks its default itself (720p, or 480p in Data Saver, or the user's
+ * saved default quality — see PlayerActivity.selectPreferredQualityIndex).
+ * When the same quality exists twice (e.g. two mirrors), both links are
+ * kept; the player picks the first match for its preferred label.
+ */
 data class ResolvedStreamsResult(
   val links: List<StreamLink>,
   val activeSource: StreamingSource,
