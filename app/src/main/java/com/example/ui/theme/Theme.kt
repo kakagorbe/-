@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.view.WindowCompat
 import com.example.domain.model.AppFontStyle
@@ -29,6 +30,15 @@ object NumberFormatConfig {
 }
 
 val LocalNumberFormatMode = staticCompositionLocalOf { NumberFormatMode.AUTO }
+
+/**
+ * The font family the user picked in Settings. Previously the choice only
+ * reached MaterialTheme.typography, so any composable building its own
+ * TextStyle (or caching one) silently ignored it. Anything that needs a
+ * font family directly should read this instead of hardcoding one.
+ * Default = Vazirmatn, the current default font (unchanged).
+ */
+val LocalMehrFontFamily = staticCompositionLocalOf { VazirmatnFontFamily }
 
 @Composable
 fun MehrAnimeTheme(
@@ -56,7 +66,14 @@ fun MehrAnimeTheme(
     }
 
   val extendedColors = remember(themeMode) { extendedColorsFor(themeMode) }
-  val typography = remember(fontStyle) { createMehrTypography(fontStyle) }
+  // Keyed on BOTH font and theme: the typography now depends on both
+  // (per-font metrics + Crimson's extra-bold headings), so changing either
+  // rebuilds it. Previously it was keyed on font only.
+  val typography = remember(fontStyle, themeMode) { createMehrTypography(fontStyle, themeMode) }
+  val fontFamily: FontFamily = remember(fontStyle) { fontStyle.toFontFamily() }
+  // Shapes are per-theme now (soft Emerald / sharp Crimson / mixed Blend),
+  // not one shared set — see shapesForTheme in Shape.kt.
+  val shapes = remember(themeMode) { shapesForTheme(themeMode) }
 
   val view = LocalView.current
   if (!view.isInEditMode) {
@@ -71,12 +88,13 @@ fun MehrAnimeTheme(
   CompositionLocalProvider(
     LocalLayoutDirection provides layoutDirection,
     LocalMehrColors provides extendedColors,
+    LocalMehrFontFamily provides fontFamily,
     LocalNumberFormatMode provides numberFormatMode,
   ) {
     MaterialTheme(
       colorScheme = colorScheme,
       typography = typography,
-      shapes = MehrShapes,
+      shapes = shapes,
       content = content,
     )
   }
