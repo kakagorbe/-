@@ -42,13 +42,32 @@ class DownloadRepositoryImpl(
   override fun observeAllDownloads(): Flow<List<DownloadItem>> =
     downloadDao.observeAllDownloads().map { list -> list.map { it.toDomain() } }
 
+  /**
+   * Enqueues a download for the given [streamLink] — i.e. exactly the
+   * quality the caller picked (the link's [StreamLink.qualityLabel] is
+   * stored on the row and drives the HLS variant choice in
+   * [EpisodeDownloadWorker]). Callers that let the user choose a quality
+   * pass the link whose label matches the choice; the default is the saved
+   * playback quality (720p) — see NOTES.md for the exact call signature
+   * the details screen must use.
+   *
+   * 1.0.2 crash fix: this must never throw. It runs on the Main dispatcher
+   * from DetailsViewModel, so any exception from Room or from WorkManager
+   * (e.g. WorkManager not initialized, enqueue rejected) used to propagate
+   * as an uncaught crash right after tapping download. Now a failure marks
+   * the row FAILED (best effort) and returns the id, so the user sees a
+   * failed row with a retry instead of the app closing.
+   */
   override suspend fun enqueueDownload(
     anime: Anime,
     episode: Episode,
     streamLink: StreamLink,
   ): String {
     val downloadId = "${anime.id}_ep_${episode.episodeNumber}_${streamLink.audioType.name}"
-    val existing = downloadDao.getById(downloadId)
+    // 1.0.2: getById must not escape — enqueueDownload never throws, so a
+    // Room failure here degrades to "no existing row" (fresh download) and
+    // the upsert below (inside try) still reports failures as FAILED.
+    val existing = runCatching { downloadDao.getById(downloadId) }.getOrNull()
     val now = System.currentTimeMillis()
 
     // Never re-enqueue/resume a completed download into the same file: if
@@ -106,8 +125,20 @@ class DownloadRepositoryImpl(
         createdAtEpochMs = existing?.createdAtEpochMs ?: now,
         updatedAtEpochMs = now,
       )
-    downloadDao.upsert(entity)
-    scheduleWorker(downloadId)
+    try {
+      downloadDao.upsert(entity)
+      scheduleWorker(downloadId)
+    } catch (e: Exception) {
+      Log.w("DownloadRepository", "Failed to enqueue download $downloadId", e)
+      runCatching {
+        downloadDao.updateStatus(
+          id = downloadId,
+          status = DownloadStatus.FAILED.raw,
+          localFilePath = null,
+          errorMessage = e.localizedMessage,
+        )
+      }
+    }
     return downloadId
   }
 
@@ -187,21 +218,22 @@ class DownloadRepositoryImpl(
     downloadDao.deleteAll()
   }
 
-  override suspend fun getTotalDownloadedBytes(): Long {
-    val downloadsDir = File(appContext.filesDir, "downloads")
-    if (!downloadsDir.exists() || !downloadsDir.isDirectory) return 0L
-    // Count only real media files that a download row actually references:
-    // ".seg" HLS resume meta files and orphaned files (no DB row) are not
-    // downloaded media and must not inflate the total.
-    val knownPaths = downloadDao.getAllOnce().mapNotNull { it.localFilePath }.toSet()
-    return downloadsDir.listFiles()?.sumOf { file ->
-      if (file.isFile && !file.name.endsWith(".seg") && file.absolutePath in knownPaths) {
-        file.length()
-      } else {
-        0L
-      }
-    } ?: 0L
-  }
+  override suspend fun getTotalDownloadedBytes(): Long =
+    runCatching {
+      val downloadsDir = File(appContext.filesDir, "downloads")
+      if (!downloadsDir.exists() || !downloadsDir.isDirectory) return@runCatching 0L
+      // Count only real media files that a download row actually references:
+      // ".seg" HLS resume meta files and orphaned files (no DB row) are not
+      // downloaded media and must not inflate the total.
+      val knownPaths = downloadDao.getAllOnce().mapNotNull { it.localFilePath }.toSet()
+      downloadsDir.listFiles()?.sumOf { file ->
+        if (file.isFile && !file.name.endsWith(".seg") && file.absolutePath in knownPaths) {
+          file.length()
+        } else {
+          0L
+        }
+      } ?: 0L
+    }.getOrDefault(0L)
 
   /**
    * Cancels the unique work for [downloadId] and waits (up to ~5s) until no
