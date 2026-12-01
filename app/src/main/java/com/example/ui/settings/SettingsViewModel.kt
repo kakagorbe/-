@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import com.example.R
+import com.example.data.remote.common.ConnectivityProbe
+import com.example.data.remote.common.ConnectivityProbeResult
 import com.example.data.remote.common.NetworkResult
 import com.example.domain.model.AppFontStyle
 import com.example.domain.model.AppLanguage
@@ -56,6 +58,15 @@ class SettingsViewModel(
 
   private val _isRefreshingIndex = MutableStateFlow(false)
   val isRefreshingIndex: StateFlow<Boolean> = _isRefreshingIndex.asStateFlow()
+
+  // 1.0.4: connectivity-test results live in the ViewModel, so a rotation
+  // does not wipe them. Null = never tested since the app started.
+  private val _connectivityResults = MutableStateFlow<List<ConnectivityProbeResult>?>(null)
+  val connectivityResults: StateFlow<List<ConnectivityProbeResult>?> =
+    _connectivityResults.asStateFlow()
+
+  private val _isTestingConnectivity = MutableStateFlow(false)
+  val isTestingConnectivity: StateFlow<Boolean> = _isTestingConnectivity.asStateFlow()
 
   // M-P11: one slot of buffer so an event emitted before the screen starts
   // collecting (e.g. right after a rotation) is not lost.
@@ -156,6 +167,29 @@ class SettingsViewModel(
         _events.emit(appContext.getString(R.string.settings_msg_index_refresh_failed))
       } finally {
         _isRefreshingIndex.value = false
+      }
+    }
+  }
+
+  /**
+   * 1.0.4: probes the info server + the 3 playback servers in parallel
+   * (see ConnectivityProbe). A second tap while a test is running is
+   * ignored. Previous results stay visible until the new ones arrive.
+   */
+  fun runConnectivityTest() {
+    if (_isTestingConnectivity.value) return
+    viewModelScope.launch {
+      _isTestingConnectivity.value = true
+      try {
+        _connectivityResults.value = ConnectivityProbe.runAll()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        // Individual probes never throw (each failure is a result), so
+        // reaching here means something unexpected broke the whole run.
+        // Keep the previous results; the button stays usable for a retry.
+      } finally {
+        _isTestingConnectivity.value = false
       }
     }
   }
