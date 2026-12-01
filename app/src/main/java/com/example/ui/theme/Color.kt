@@ -30,21 +30,23 @@ val GoldDeep = Color(0xFF6B5210)
 // tinted neutrals, so the whole screen — background, cards, dividers —
 // changes with the theme. All three stay dark (the user wants dark only).
 
-// Emerald — calm green-black
-private val EmeraldBackground = Color(0xFF0B100C)
-private val EmeraldSurface = Color(0xFF141C15)
-private val EmeraldSurfaceLowest = Color(0xFF090D0A)
-private val EmeraldSurfaceLow = Color(0xFF0F150F)
-private val EmeraldSurfaceHigh = Color(0xFF1E2A1F)
-private val EmeraldSurfaceHighest = Color(0xFF29382A)
+// Emerald — calm green-black (1.0.3: deeper green neutrals so the
+// theme reads green, not plain black — primaries untouched)
+private val EmeraldBackground = Color(0xFF0A1710)
+private val EmeraldSurface = Color(0xFF122019)
+private val EmeraldSurfaceLowest = Color(0xFF071009)
+private val EmeraldSurfaceLow = Color(0xFF0D1A11)
+private val EmeraldSurfaceHigh = Color(0xFF1B2F22)
+private val EmeraldSurfaceHighest = Color(0xFF243B2C)
 
-// Crimson — wine-black
-private val CrimsonBackground = Color(0xFF120B0C)
-private val CrimsonSurface = Color(0xFF1E1416)
-private val CrimsonSurfaceLowest = Color(0xFF0D0809)
-private val CrimsonSurfaceLow = Color(0xFF150E10)
-private val CrimsonSurfaceHigh = Color(0xFF2B1C1F)
-private val CrimsonSurfaceHighest = Color(0xFF382428)
+// Crimson — wine-black (1.0.3: deeper wine neutrals so the theme
+// reads wine-red, not plain black — primaries untouched)
+private val CrimsonBackground = Color(0xFF1A0B0E)
+private val CrimsonSurface = Color(0xFF27161A)
+private val CrimsonSurfaceLowest = Color(0xFF120709)
+private val CrimsonSurfaceLow = Color(0xFF1D0D11)
+private val CrimsonSurfaceHigh = Color(0xFF3A2129)
+private val CrimsonSurfaceHighest = Color(0xFF472A33)
 
 // Blend — warm bronze-black (neither green nor wine)
 private val BlendBackground = Color(0xFF100E0B)
@@ -74,14 +76,14 @@ val EmeraldDarkColorScheme: ColorScheme =
     surface = EmeraldSurface,
     onSurface = Color(0xFFF3F4F0),
     surfaceVariant = EmeraldSurfaceHigh,
-    onSurfaceVariant = Color(0xFFB0B8B1),
+    onSurfaceVariant = Color(0xFFA9C6B4),
     surfaceContainerLowest = EmeraldSurfaceLowest,
     surfaceContainerLow = EmeraldSurfaceLow,
     surfaceContainer = EmeraldSurface,
     surfaceContainerHigh = EmeraldSurfaceHigh,
     surfaceContainerHighest = EmeraldSurfaceHighest,
-    outline = Color(0xFF33483B),
-    outlineVariant = Color(0xFF223129),
+    outline = Color(0xFF2C5240),
+    outlineVariant = Color(0xFF1E3A2C),
     error = Color(0xFFFF6B6B),
     onError = Color(0xFF370003),
   )
@@ -106,14 +108,14 @@ val CrimsonDarkColorScheme: ColorScheme =
     surface = CrimsonSurface,
     onSurface = Color(0xFFF6F1F1),
     surfaceVariant = CrimsonSurfaceHigh,
-    onSurfaceVariant = Color(0xFFC4B1B5),
+    onSurfaceVariant = Color(0xFFD8B7BE),
     surfaceContainerLowest = CrimsonSurfaceLowest,
     surfaceContainerLow = CrimsonSurfaceLow,
     surfaceContainer = CrimsonSurface,
     surfaceContainerHigh = CrimsonSurfaceHigh,
     surfaceContainerHighest = CrimsonSurfaceHighest,
-    outline = Color(0xFF4F2831),
-    outlineVariant = Color(0xFF331D22),
+    outline = Color(0xFF6E3542),
+    outlineVariant = Color(0xFF3D2029),
     error = Color(0xFFFF7D7D),
     onError = Color(0xFF3B0004),
   )
@@ -200,8 +202,8 @@ fun extendedColorsFor(themeMode: AppThemeMode): MehrExtendedColors =
         crimsonAccent = CrimsonRed,
         goldAccent = Gold,
         // Airy translucent glass, emerald rim.
-        glassSurface = Color(0xCC141C15),
-        glassBorder = Color(0x5950C878),
+        glassSurface = Color(0xCC122019),
+        glassBorder = Color(0x6650C878),
         shimmerBase = Color(0xFF141C15),
         shimmerHighlight = Color(0xFF2B352D),
         heroAmbientPrimary = Color(0x4550C878),
@@ -219,8 +221,8 @@ fun extendedColorsFor(themeMode: AppThemeMode): MehrExtendedColors =
         goldAccent = Gold,
         // Heavier, more solid glass (0xE6) — denser and more dramatic
         // than Emerald's airy 0xCC — with a crimson rim.
-        glassSurface = Color(0xE61E1416),
-        glassBorder = Color(0x5EDC143C),
+        glassSurface = Color(0xE627161A),
+        glassBorder = Color(0x73DC143C),
         shimmerBase = Color(0xFF1E1416),
         shimmerHighlight = Color(0xFF352024),
         heroAmbientPrimary = Color(0x4ADC143C),
