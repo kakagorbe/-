@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.remote.common.NetworkResult
+import com.example.data.remote.streaming.ResolvedStreamsResult
 import com.example.data.remote.streaming.StreamAudioType
 import com.example.domain.model.Anime
 import com.example.domain.model.DownloadItem
@@ -49,9 +50,6 @@ class DetailsViewModel(
 
   private var activeAnimeId: Int = initialAnimeId
   private var cachedSeasonTabs: List<SeasonTabOption> = emptyList()
-  // M-P3: the saved audio type is applied only on the first progress emission,
-  // so a manual dub/sub choice afterwards is never overwritten.
-  private var hasAppliedSavedAudioType: Boolean = false
   private var detailsJob: Job? = null
   private var libraryObserverJob: Job? = null
   private var resolveStreamJob: Job? = null
@@ -90,7 +88,6 @@ class DetailsViewModel(
 
   private fun observeLibraryForAnime(animeId: Int) {
     libraryObserverJob?.cancel()
-    hasAppliedSavedAudioType = false
     libraryObserverJob =
       viewModelScope.launch {
         val downloadsFlow = downloadRepository?.observeAllDownloads() ?: flowOf(emptyList())
@@ -113,18 +110,9 @@ class DetailsViewModel(
           .collect { (inWatchlist, progress, animeDownloads) ->
             _uiState.update { current ->
               if (current is DetailsUiState.Success && current.anime.id == animeId) {
-                // M-P3: apply the saved audio type only once per anime.
-                val applySavedAudioType = !hasAppliedSavedAudioType
-                if (applySavedAudioType) hasAppliedSavedAudioType = true
                 current.copy(
                   isInWatchlist = inWatchlist,
                   continueProgress = progress,
-                  selectedAudioType =
-                    if (applySavedAudioType) {
-                      progress?.lastAudioType ?: current.selectedAudioType
-                    } else {
-                      current.selectedAudioType
-                    },
                   episodeDownloads = animeDownloads,
                 )
               } else {
@@ -143,16 +131,6 @@ class DetailsViewModel(
     }
   }
 
-  fun selectAudioType(audioType: StreamAudioType) {
-    // A manual choice counts as "already applied", so the next progress
-    // emission must not overwrite it (M-P3).
-    hasAppliedSavedAudioType = true
-    _uiState.update { current ->
-      if (current is DetailsUiState.Success) current.copy(selectedAudioType = audioType)
-      else current
-    }
-  }
-
   fun selectSeason(seasonAnimeId: Int) {
     if (seasonAnimeId == activeAnimeId) return
     loadAnimeDetails(animeId = seasonAnimeId, forceRefresh = false)
@@ -160,6 +138,134 @@ class DetailsViewModel(
 
   fun retry() {
     loadAnimeDetails(animeId = activeAnimeId, forceRefresh = true)
+  }
+
+  /**
+   * 1-based position of the currently open anime among its season chain
+   * (prequels + self + sequels). Sources with per-season catalogues filter
+   * on it, so e.g. the Mugen Train Arc resolves to its own season instead of
+   * season 1 of the series. Null when the tabs do not contain this anime.
+   */
+  private fun currentSeasonNumber(): Int? {
+    val index = cachedSeasonTabs.indexOfFirst { it.animeId == activeAnimeId }
+    return if (index >= 0) index + 1 else null
+  }
+
+  /**
+   * Episode tap: default is Persian subtitle. Both audio types are probed
+   * (subtitle first, then dub — the second probe reuses the source's
+   * in-memory episode cache, so it costs almost nothing). If only one exists
+   * it plays directly; if both exist the audio-choice dialog is shown; if
+   * neither exists the failure state carries the honest "no link found"
+   * message.
+   */
+  fun askAndPlay(episode: Episode) {
+    val current = _uiState.value as? DetailsUiState.Success ?: return
+    val anime = current.anime
+    resolveStreamJob?.cancel()
+    resolveStreamJob =
+      viewModelScope.launch {
+        _streamResolutionState.value =
+          StreamResolutionState.Resolving(
+            episodeNumber = episode.episodeNumber,
+            audioType = StreamAudioType.PERSIAN_SUB,
+          )
+        val subResult =
+          animeRepository.resolveEpisodeStreams(
+            anime = anime,
+            episodeNumber = episode.episodeNumber,
+            audioType = StreamAudioType.PERSIAN_SUB,
+            seasonNumber = currentSeasonNumber(),
+          )
+        val dubResult =
+          animeRepository.resolveEpisodeStreams(
+            anime = anime,
+            episodeNumber = episode.episodeNumber,
+            audioType = StreamAudioType.PERSIAN_DUB,
+            seasonNumber = currentSeasonNumber(),
+          )
+        val subLinks = (subResult as? NetworkResult.Success)?.data
+        val dubLinks = (dubResult as? NetworkResult.Success)?.data
+        when {
+          subLinks != null && dubLinks != null -> {
+            _streamResolutionState.value = StreamResolutionState.Idle
+            _uiState.update { state ->
+              if (state is DetailsUiState.Success) {
+                state.copy(
+                  audioChoiceDialog =
+                    AudioChoiceDialog(
+                      episode = episode,
+                      subResult = subLinks,
+                      dubResult = dubLinks,
+                    )
+                )
+              } else {
+                state
+              }
+            }
+          }
+          subLinks != null -> {
+            playResolved(
+              episode = episode,
+              audioType = StreamAudioType.PERSIAN_SUB,
+              result = subLinks,
+            )
+          }
+          dubLinks != null -> {
+            playResolved(
+              episode = episode,
+              audioType = StreamAudioType.PERSIAN_DUB,
+              result = dubLinks,
+            )
+          }
+          else -> {
+            val message =
+              (subResult as? NetworkResult.Error)?.failure?.persianMessage
+                ?: (dubResult as? NetworkResult.Error)?.failure?.persianMessage
+                ?: "برای این قسمت لینک پخشی پیدا نشد."
+            _streamResolutionState.value =
+              StreamResolutionState.Failed(
+                message = message,
+                anime = anime,
+                episode = episode,
+                audioType = StreamAudioType.PERSIAN_SUB,
+              )
+          }
+        }
+      }
+  }
+
+  fun dismissAudioChoice() {
+    _uiState.update { current ->
+      if (current is DetailsUiState.Success) current.copy(audioChoiceDialog = null)
+      else current
+    }
+  }
+
+  /** Plays the already-resolved links the user picked in the audio dialog. */
+  fun playAudioChoice(audioType: StreamAudioType) {
+    val current = _uiState.value as? DetailsUiState.Success ?: return
+    val dialog = current.audioChoiceDialog ?: return
+    dismissAudioChoice()
+    val result =
+      if (audioType == StreamAudioType.PERSIAN_DUB) dialog.dubResult else dialog.subResult
+    playResolved(episode = dialog.episode, audioType = audioType, result = result)
+  }
+
+  /** Emits an already-resolved result straight to the player (no re-resolve). */
+  fun playResolved(
+    episode: Episode,
+    audioType: StreamAudioType,
+    result: ResolvedStreamsResult,
+  ) {
+    val current = _uiState.value as? DetailsUiState.Success ?: return
+    _streamResolutionState.value =
+      StreamResolutionState.Resolved(
+        anime = current.anime,
+        episode = episode,
+        audioType = audioType,
+        result = result,
+      )
   }
 
   fun resolveAndPlay(episode: Episode, audioType: StreamAudioType) {
@@ -179,6 +285,7 @@ class DetailsViewModel(
               anime = anime,
               episodeNumber = episode.episodeNumber,
               audioType = audioType,
+              seasonNumber = currentSeasonNumber(),
             )
         ) {
           is NetworkResult.Success -> {
@@ -230,9 +337,12 @@ class DetailsViewModel(
     }
   }
 
+  /**
+   * Download: subtitle first (the default), dub only when no subtitle link
+   * exists. Uses the source's preferred download URL when one is provided.
+   */
   fun resolveAndDownload(
     episode: Episode,
-    audioType: StreamAudioType,
     preferredQualityLabel: String = "720p",
   ) {
     val current = _uiState.value as? DetailsUiState.Success ?: return
@@ -244,43 +354,54 @@ class DetailsViewModel(
         _streamResolutionState.value =
           StreamResolutionState.Resolving(
             episodeNumber = episode.episodeNumber,
-            audioType = audioType,
+            audioType = StreamAudioType.PERSIAN_SUB,
           )
-        when (
-          val res =
-            animeRepository.resolveEpisodeStreams(
-              anime = anime,
-              episodeNumber = episode.episodeNumber,
-              audioType = audioType,
-            )
-        ) {
-          is NetworkResult.Success -> {
-            val directLinks = res.data.links.filter { it.isDirectHlsOrVideo }
-            val chosenLink =
-              directLinks.firstOrNull {
-                it.qualityLabel.contains(preferredQualityLabel, ignoreCase = true)
-              } ?: directLinks.firstOrNull()
-
-            if (chosenLink != null) {
-              repo.enqueueDownload(anime = anime, episode = episode, streamLink = chosenLink)
-              _streamResolutionState.value = StreamResolutionState.Idle
-              _downloadFeedback.emit(DownloadFeedbackEvent.Started(episode.episodeNumber))
-            } else {
-              _streamResolutionState.value = StreamResolutionState.Idle
-              _downloadFeedback.emit(DownloadFeedbackEvent.NoDirectLink)
-            }
-          }
-          is NetworkResult.Error -> {
-            _streamResolutionState.value =
-              StreamResolutionState.Failed(
-                message = res.failure.persianMessage,
+        val subResult =
+          animeRepository.resolveEpisodeStreams(
+            anime = anime,
+            episodeNumber = episode.episodeNumber,
+            audioType = StreamAudioType.PERSIAN_SUB,
+            seasonNumber = currentSeasonNumber(),
+          )
+        val chosen =
+          pickDownloadable(subResult, preferredQualityLabel)
+            ?: animeRepository
+              .resolveEpisodeStreams(
                 anime = anime,
-                episode = episode,
-                audioType = audioType,
+                episodeNumber = episode.episodeNumber,
+                audioType = StreamAudioType.PERSIAN_DUB,
+                seasonNumber = currentSeasonNumber(),
               )
-          }
+              .let { pickDownloadable(it, preferredQualityLabel) }
+
+        if (chosen != null) {
+          repo.enqueueDownload(anime = anime, episode = episode, streamLink = chosen)
+          _streamResolutionState.value = StreamResolutionState.Idle
+          _downloadFeedback.emit(DownloadFeedbackEvent.Started(episode.episodeNumber))
+        } else {
+          _streamResolutionState.value = StreamResolutionState.Idle
+          _downloadFeedback.emit(DownloadFeedbackEvent.NoDirectLink)
         }
       }
+  }
+
+  /**
+   * Picks the best direct link from a resolve result, swapping in the
+   * source's preferred download URL when one is provided.
+   */
+  private fun pickDownloadable(
+    result: NetworkResult<ResolvedStreamsResult>,
+    preferredQualityLabel: String,
+  ): com.example.data.remote.streaming.StreamLink? {
+    val data = (result as? NetworkResult.Success)?.data ?: return null
+    val directLinks = data.links.filter { it.isDirectHlsOrVideo }
+    val chosen =
+      directLinks.firstOrNull {
+        it.qualityLabel.contains(preferredQualityLabel, ignoreCase = true)
+      } ?: directLinks.firstOrNull()
+    return chosen?.let { link ->
+      link.downloadUrl?.takeIf { it.isNotBlank() }?.let { link.copy(url = it) } ?: link
+    }
   }
 
   fun clearResolutionState() {
