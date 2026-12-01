@@ -15,6 +15,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.SettingsDataStoreRepository
 import com.example.data.remote.anilist.CoilImageConfig
 import com.example.domain.model.AppLanguage
+import com.example.domain.model.toLocale
 import com.example.ui.navigation.MainShell
 import com.example.ui.theme.MehrAnimeTheme
 import com.example.ui.viewmodel.ThemeViewModel
