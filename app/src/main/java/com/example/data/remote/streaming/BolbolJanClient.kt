@@ -4,10 +4,15 @@ import android.util.JsonReader
 import android.util.JsonToken
 import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
+import com.example.data.remote.common.executeCancellable
+import com.example.data.remote.common.fetchTextCancellable
 import com.example.data.remote.common.safeNetworkCall
 import java.io.File
 import java.io.InputStreamReader
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -29,6 +34,11 @@ import org.jsoup.Jsoup
  * relabelled as sub. The index's `has_dubbed` / `has_subtitle` flags are
  * still parsed because they are needed to tell a dub-only post from a
  * sub-only one.
+ *
+ * 1.0.4: cancellable network — [fetchText] and the index download now use
+ * enqueue + call.cancel(), so a stuck request is actually interrupted when
+ * the caller times out (the old blocking execute() had no suspension point,
+ * so the 45 s resolve cap could never fire mid-request).
  */
 data class BolbolIndexEntry(
   val postId: Long,
@@ -128,7 +138,7 @@ class BolbolJanClient(
             .header("Accept", "application/json, */*;q=0.8")
             .build()
         try {
-          okHttpClient.newCall(request).execute().use { response ->
+          okHttpClient.executeCancellable(request).use { response ->
             if (!response.isSuccessful) {
               throw IllegalStateException("HTTP ${response.code}")
             }
@@ -141,6 +151,14 @@ class BolbolJanClient(
               parseIndex(body.byteStream().buffered()).also { indexEntries = it }
             }
           }
+          // 1.0.4: the streaming copy above is blocking — check cancellation
+          // before the (CPU-heavy) parse, so a resolve that already timed
+          // out aborts here instead of parsing 39k entries for nobody.
+          currentCoroutineContext().ensureActive()
+        } catch (e: CancellationException) {
+          // 1.0.4: never swallow cancellation as a "failed refresh" — the
+          // stale-disk fallback below is only for real network failures.
+          throw e
         } catch (e: Exception) {
           // A failed refresh must not kill search when a stale disk copy exists.
           if (diskFile != null && diskFile.exists()) {
@@ -401,7 +419,7 @@ class BolbolJanClient(
     return key.drop(1).toIntOrNull()
   }
 
-  private fun fetchText(url: String): String {
+  private suspend fun fetchText(url: String): String {
     val request =
       Request.Builder()
         .url(url)
@@ -409,14 +427,7 @@ class BolbolJanClient(
         .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
         .header("Accept-Language", "fa-IR,fa;q=0.9,en-US;q=0.8,en;q=0.7")
         .build()
-    okHttpClient.newCall(request).execute().use { response ->
-      if (!response.isSuccessful) {
-        throw IllegalStateException("HTTP ${response.code}")
-      }
-      val body = response.body?.string().orEmpty()
-      if (body.isBlank()) throw IllegalStateException("Empty response body (HTTP ${response.code})")
-      return body
-    }
+    return okHttpClient.fetchTextCancellable(request)
   }
 
   companion object {
