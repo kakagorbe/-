@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Cached
@@ -62,6 +63,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.remote.common.ConnectivityProbe
+import com.example.data.remote.common.ConnectivityProbeResult
+import com.example.data.remote.common.ProbeErrorKind
 import com.example.domain.model.AppFontStyle
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
@@ -89,6 +93,8 @@ fun SettingsScreen(
   val imageCacheSizeBytes by viewModel.imageCacheSizeBytes.collectAsStateWithLifecycle()
   val downloadedStorageBytes by viewModel.downloadedStorageBytes.collectAsStateWithLifecycle()
   val isRefreshingIndex by viewModel.isRefreshingIndex.collectAsStateWithLifecycle()
+  val connectivityResults by viewModel.connectivityResults.collectAsStateWithLifecycle()
+  val isTestingConnectivity by viewModel.isTestingConnectivity.collectAsStateWithLifecycle()
   val toastState = rememberMehrToastState()
   var activeLegalDialog by remember { mutableStateOf<SettingsLegalDialog?>(null) }
   var showClearDownloadsDialog by remember { mutableStateOf(false) }
@@ -308,6 +314,23 @@ fun SettingsScreen(
               isLoading = isRefreshingIndex,
               onClick = viewModel::refreshAnimeIndex,
               testTag = "settings_action_refresh_index",
+            )
+          }
+        }
+      }
+
+      // 3a. Connectivity test (1.0.4): info server + 3 playback servers.
+      item(key = "section_connectivity_test") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          HomeSectionHeader(
+            title = stringResource(R.string.settings_connectivity_title),
+            showSeeAll = false,
+          )
+          SettingsGroupCard {
+            ConnectivityTestSection(
+              results = connectivityResults,
+              isTesting = isTestingConnectivity,
+              onRunTest = viewModel::runConnectivityTest,
             )
           }
         }
@@ -747,6 +770,133 @@ private fun SettingsActionRow(
 
     Spacer(modifier = Modifier.width(4.dp))
   }
+}
+
+@Composable
+private fun ConnectivityTestSection(
+  results: List<ConnectivityProbeResult>?,
+  isTesting: Boolean,
+  onRunTest: () -> Unit,
+) {
+  Column(
+    modifier = Modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Text(
+      text = stringResource(R.string.settings_connectivity_desc),
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    Button(
+      onClick = onRunTest,
+      enabled = !isTesting,
+      shape = RoundedCornerShape(100.dp),
+      modifier =
+        Modifier.minimumInteractiveComponentSize()
+          .testTag("settings_connectivity_test_button"),
+    ) {
+      if (isTesting) {
+        CircularProgressIndicator(
+          modifier = Modifier.size(18.dp),
+          strokeWidth = 2.dp,
+          color = MaterialTheme.colorScheme.onPrimary,
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(text = stringResource(R.string.settings_connectivity_testing))
+      } else {
+        Text(text = stringResource(if (results == null) R.string.settings_connectivity_start else R.string.settings_connectivity_retest))
+      }
+    }
+
+    if (isTesting && results == null) {
+      Text(
+        text = stringResource(R.string.settings_connectivity_testing_servers),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+
+    results?.forEach { result ->
+      SettingsGroupDivider()
+      ConnectivityTestResultRow(result = result)
+    }
+  }
+}
+
+@Composable
+private fun ConnectivityTestResultRow(result: ConnectivityProbeResult) {
+  val label =
+    when (result.targetId) {
+      ConnectivityProbe.TARGET_INFO -> stringResource(R.string.settings_connectivity_info_server)
+      ConnectivityProbe.TARGET_STREAM_1 -> stringResource(R.string.settings_connectivity_stream_1)
+      ConnectivityProbe.TARGET_STREAM_2 -> stringResource(R.string.settings_connectivity_stream_2)
+      ConnectivityProbe.TARGET_STREAM_3 -> stringResource(R.string.settings_connectivity_stream_3)
+      else -> stringResource(R.string.settings_connectivity_server)
+    }
+  val statusColor =
+    if (result.isOk) MaterialTheme.colorScheme.primary
+    else MaterialTheme.colorScheme.error
+  Row(
+    modifier =
+      Modifier.fillMaxWidth()
+        .padding(vertical = 4.dp)
+        .testTag("settings_connectivity_result_${result.targetId}"),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Box(
+      modifier =
+        Modifier.size(10.dp)
+          .clip(CircleShape)
+          .background(statusColor),
+    )
+    Column(
+      modifier = Modifier.weight(1f),
+      verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      Text(
+        text = label,
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+      Text(
+        text = connectivityResultDetail(result),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+  }
+}
+
+/**
+ * One detail line per probe: status first, then the IP from DNS, the HTTP
+ * code and the elapsed time when known. The IP keeps Latin digits (it is
+ * an address, not a number to localise); codes and times use Persian digits
+ * like the rest of Settings.
+ */
+@Composable
+private fun connectivityResultDetail(result: ConnectivityProbeResult): String {
+  val status =
+    if (result.isOk) {
+      stringResource(R.string.settings_connectivity_ok)
+    } else {
+      when (result.errorKind) {
+        ProbeErrorKind.DNS -> stringResource(R.string.settings_connectivity_err_dns)
+        ProbeErrorKind.TIMEOUT -> stringResource(R.string.settings_connectivity_err_timeout)
+        ProbeErrorKind.TLS -> stringResource(R.string.settings_connectivity_err_tls)
+        ProbeErrorKind.HTTP -> stringResource(R.string.settings_connectivity_err_http)
+        ProbeErrorKind.NETWORK -> stringResource(R.string.settings_connectivity_err_network)
+        ProbeErrorKind.UNKNOWN, null -> stringResource(R.string.settings_connectivity_err_unknown)
+      }
+    }
+  val parts =
+    mutableListOf(status).apply {
+      result.resolvedIp?.let { add("IP: $it") }
+      result.httpCode?.let { add(stringResource(R.string.settings_connectivity_code, toPersianDigitsString(it.toString()))) }
+      add(stringResource(R.string.settings_connectivity_duration, toPersianDigitsString(result.durationMs.toString())))
+    }
+  return parts.joinToString(" • ")
 }
 
 private fun formatBytesPersian(bytes: Long, unitMb: String, unitKb: String): String {
