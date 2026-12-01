@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -152,6 +153,11 @@ class PlayerActivity : ComponentActivity() {
   // M-P9: quality indices that already failed for this playback session, so the
   // auto-fallback on error never retries the same broken stream in a loop.
   private val failedQualityIndices = mutableSetOf<Int>()
+  // 1.0.4: buffer watchdog — start of the current continuous BUFFERING
+  // episode (elapsedRealtime, monotonic) and the job that fires when it
+  // lasts too long. Null / null means "not buffering right now".
+  private var bufferingStartedAtMs: Long? = null
+  private var bufferingWatchdogJob: Job? = null
   // M-P15: position/episode/quality restored from onSaveInstanceState (preferred
   // over the intent extras), plus whether the intent carried an explicit index.
   private var restoredPositionMs: Long? = null
@@ -236,6 +242,14 @@ class PlayerActivity : ComponentActivity() {
 
         override fun onPlaybackStateChanged(playbackState: Int) {
           isBufferingState = playbackState == Player.STATE_BUFFERING
+          if (playbackState == Player.STATE_BUFFERING) {
+            // 1.0.4: a continuous BUFFERING episode starts the watchdog clock.
+            noteBufferingStarted()
+          } else {
+            // Leaving BUFFERING (READY / ENDED / IDLE) ends the episode:
+            // the clock resets, so short rebuffers never trip the watchdog.
+            resetBufferingWatchdog()
+          }
           if (playbackState == Player.STATE_READY) {
             errorMessageState = null
             durationMsState = exoPlayer.duration.coerceAtLeast(0L)
@@ -279,16 +293,14 @@ class PlayerActivity : ComponentActivity() {
 
         override fun onPlayerError(error: PlaybackException) {
           isBufferingState = false
+          // 1.0.4: buffering ends here too — the watchdog clock stops; the
+          // fallback load (if any) restarts it for the new quality.
+          resetBufferingWatchdog()
           // M-P9: never surface the raw ExoPlayer message (it may embed the
           // stream URL). First try another quality that has not failed yet;
           // only once every quality has failed show the generic error card.
-          failedQualityIndices += selectedQualityIndexState
-          val nextIndex = qualityOptions.indices.firstOrNull { it !in failedQualityIndices }
-          if (nextIndex != null) {
-            val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
-            selectedQualityIndexState = nextIndex
-            loadQualityAtIndex(nextIndex, startPositionMs = resumePos)
-          } else {
+          // Same fallback path as the buffer watchdog (tryFallbackToNextQuality).
+          if (!tryFallbackToNextQuality()) {
             errorMessageState = getString(R.string.player_error_default)
           }
         }
@@ -861,10 +873,102 @@ class PlayerActivity : ComponentActivity() {
         .build()
   }
 
+  // ---- Buffer watchdog (1.0.4) -------------------------------------------
+  // ExoPlayer can sit in STATE_BUFFERING forever without ever raising
+  // onPlayerError (stalled network, dead HLS playlist); before 1.0.4 the
+  // spinner just spun. The watchdog fires after 12s of *continuous*
+  // buffering and reuses the exact onPlayerError fallback: try another
+  // quality that has not failed yet, and only when none is left show the
+  // existing error card (with its retry button) via errorMessageState.
+  // No new blocking dialog; the subtitle cue buffer, gestures, quality /
+  // speed / lock controls are untouched by this section.
+  private fun noteBufferingStarted() {
+    if (bufferingStartedAtMs == null) {
+      bufferingStartedAtMs = SystemClock.elapsedRealtime()
+    }
+    if (bufferingWatchdogJob?.isActive != true) {
+      startBufferingWatchdogJob()
+    }
+  }
+
+  private fun startBufferingWatchdogJob() {
+    bufferingWatchdogJob =
+      lifecycleScope.launch {
+        delay(BUFFERING_WATCHDOG_TIMEOUT_MS)
+        onBufferingWatchdogTimeout()
+      }
+  }
+
+  /** A new load is a new buffering episode: restart the clock for it. */
+  private fun restartBufferingWatchdog() {
+    bufferingWatchdogJob?.cancel()
+    bufferingWatchdogJob = null
+    bufferingStartedAtMs = SystemClock.elapsedRealtime()
+    startBufferingWatchdogJob()
+  }
+
+  private fun resetBufferingWatchdog() {
+    bufferingWatchdogJob?.cancel()
+    bufferingWatchdogJob = null
+    bufferingStartedAtMs = null
+  }
+
+  private fun onBufferingWatchdogTimeout() {
+    if (!::exoPlayer.isInitialized) return
+    // The job can fire a little early if BUFFERING was re-entered without
+    // an exit event: only act once 12s of continuous buffering really passed.
+    val startedAt = bufferingStartedAtMs ?: return
+    val elapsedMs = SystemClock.elapsedRealtime() - startedAt
+    if (elapsedMs < BUFFERING_WATCHDOG_TIMEOUT_MS) {
+      bufferingWatchdogJob =
+        lifecycleScope.launch {
+          delay(BUFFERING_WATCHDOG_TIMEOUT_MS - elapsedMs)
+          onBufferingWatchdogTimeout()
+        }
+      return
+    }
+    if (!isBufferingState || errorMessageState != null) return
+    // Stop the clock first: the fallback load restarts it for the new quality.
+    resetBufferingWatchdog()
+    if (tryFallbackToNextQuality()) {
+      // Non-blocking toast (same pattern as the up-next failure toast):
+      // playback continues on the next quality, the user just knows why.
+      Toast.makeText(
+        this,
+        getString(R.string.player_buffering_timeout_fallback),
+        Toast.LENGTH_SHORT,
+      ).show()
+    } else {
+      // Every quality stalled or failed: the existing error card stays,
+      // with its retry button (onRetry clears the failed set and reloads).
+      errorMessageState = getString(R.string.player_buffering_timeout)
+    }
+  }
+
+  /**
+   * Shared by onPlayerError and the buffer watchdog: marks the current
+   * quality failed and loads the first quality that has not failed yet,
+   * resuming from the current position. Returns false when no untried
+   * quality is left (caller shows the error card instead).
+   */
+  private fun tryFallbackToNextQuality(): Boolean {
+    failedQualityIndices += selectedQualityIndexState
+    val nextIndex = qualityOptions.indices.firstOrNull { it !in failedQualityIndices }
+      ?: return false
+    val resumePos =
+      if (::exoPlayer.isInitialized) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
+    selectedQualityIndexState = nextIndex
+    loadQualityAtIndex(nextIndex, startPositionMs = resumePos)
+    return true
+  }
+
   private fun loadQualityAtIndex(index: Int, startPositionMs: Long) {
     val option = qualityOptions.getOrNull(index) ?: return
     errorMessageState = null
     isBufferingState = true
+    // 1.0.4: a new load is a new buffering episode — restart the watchdog
+    // clock for it (placed after the null return: no media, no watchdog).
+    restartBufferingWatchdog()
 
     val headers = buildMap {
       if (option.referer.isNotBlank()) put("Referer", option.referer)
@@ -1114,6 +1218,7 @@ class PlayerActivity : ComponentActivity() {
   override fun onDestroy() {
     upNextCountdownJob?.cancel()
     resolveNextJob?.cancel()
+    bufferingWatchdogJob?.cancel()
     // M-P7: the last progress write runs synchronously, then the scope is cancelled
     // so no coroutine outlives the activity.
     persistContinueWatchingProgressSync()
@@ -1126,6 +1231,9 @@ class PlayerActivity : ComponentActivity() {
   }
 
   companion object {
+    // 1.0.4: continuous BUFFERING longer than this trips the watchdog.
+    private const val BUFFERING_WATCHDOG_TIMEOUT_MS = 12_000L
+
     private const val EXTRA_ANIME_ID = "extra_anime_id"
     private const val EXTRA_ANIME_TITLE = "extra_anime_title"
     private const val EXTRA_COVER_IMAGE_URL = "extra_cover_image_url"
