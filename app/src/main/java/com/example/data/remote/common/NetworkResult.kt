@@ -9,6 +9,12 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 import retrofit2.HttpException
 
 sealed interface NetworkResult<out T> {
@@ -115,4 +121,60 @@ suspend fun <T> safeNetworkCall(block: suspend () -> T): NetworkResult<T> {
   } catch (e: Exception) {
     NetworkResult.Error(NetworkFailure.Unknown(e))
   }
+}
+
+/**
+ * 1.0.4: cancellable OkHttp execution.
+ *
+ * The streaming clients used to call `Call.execute()`, which blocks its
+ * thread with no suspension point — so `withTimeoutOrNull` in the caller
+ * could never interrupt a stuck request and a resolve chain could spin for
+ * minutes. These helpers run the call with `enqueue` and cancel it when the
+ * awaiting coroutine is cancelled, so the 45 s resolve cap actually works.
+ *
+ * [fetchTextCancellable] reads the whole body on the OkHttp callback thread
+ * and throws [IllegalStateException] for a non-2xx status or an empty body,
+ * matching what the clients' old `fetchText` helpers did. [executeCancellable]
+ * returns the raw [Response] instead — for large streamed downloads (the
+ * 28 MB Bolbol index) that must never be buffered into a String; the caller
+ * owns closing it.
+ */
+suspend fun OkHttpClient.fetchTextCancellable(request: Request): String =
+  enqueueCancellable(request) { response ->
+    response.use {
+      if (!it.isSuccessful) throw IllegalStateException("HTTP ${it.code}")
+      val body = it.body?.string().orEmpty()
+      if (body.isBlank()) throw IllegalStateException("Empty response body (HTTP ${it.code})")
+      body
+    }
+  }
+
+/** Cancellable raw execution; the caller must close the returned [Response]. */
+suspend fun OkHttpClient.executeCancellable(request: Request): Response =
+  enqueueCancellable(request) { it }
+
+private suspend fun <T> OkHttpClient.enqueueCancellable(
+  request: Request,
+  onResponse: (Response) -> T,
+): T = suspendCancellableCoroutine { cont ->
+  val call = newCall(request)
+  cont.invokeOnCancellation { call.cancel() }
+  call.enqueue(object : Callback {
+    override fun onFailure(call: Call, e: IOException) {
+      if (cont.isActive) cont.resumeWithException(e)
+    }
+
+    override fun onResponse(call: Call, response: Response) {
+      if (!cont.isActive) {
+        response.close()
+        return
+      }
+      try {
+        cont.resume(onResponse(response))
+      } catch (e: Throwable) {
+        response.close()
+        if (cont.isActive) cont.resumeWithException(e)
+      }
+    }
+  })
 }
