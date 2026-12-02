@@ -278,11 +278,11 @@ class WebViewPlayerActivity : ComponentActivity() {
                       if (referer.isNotBlank()) mapOf("Referer" to referer) else emptyMap()
                     // M-P6: restore the saved state instead of reloading after rotation;
                     // if the restore fails, fall back to a fresh load.
-                    // 1.0.10: restoreState() returns a Boolean — the old
-                    // `!= null` check was true whenever a saved bundle
-                    // existed, even when the restore itself failed, so
-                    // the fresh-load fallback could never run.
-                    val restored = savedWebViewState?.let { restoreState(it) } == true
+                    // 1.0.10: WebView.restoreState() returns the restored
+                    // back-forward list, or null when the restore failed —
+                    // so `!= null` is the success check and the fresh-load
+                    // fallback below runs when it fails.
+                    val restored = savedWebViewState?.let { restoreState(it) } != null
                     savedWebViewState = null
                     if (!restored) {
                       loadUrl(initialUrl, headers)
