@@ -461,15 +461,37 @@ fun DetailsScreen(
               DetailsTrailerCard(
                 trailer = trailer,
                 onWatchTrailer = { url ->
+                  // 1.0.11: the trailer plays INSIDE the app (the
+                  // existing in-app WebView player) instead of
+                  // opening YouTube externally. External YouTube is
+                  // only the fallback when the in-app player cannot
+                  // start; the error toast is the last resort. The
+                  // card itself is already hidden when there is no
+                  // trailer URL, so no dead button is ever shown.
                   // 1.0.6 (#20): a failed trailer intent must not fail
                   // silently — the generic error string already exists
                   // (err_unknown, fa + en), so no new string is needed.
-                  runCatching {
-                    context.startActivity(
-                      Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                    )
-                  }.onFailure {
-                    toastState.show(context.getString(R.string.err_unknown), isError = true)
+                  val inAppStarted =
+                    runCatching {
+                      context.startActivity(
+                        WebViewPlayerActivity.createIntent(
+                          context = context,
+                          url = url,
+                          title = anime.displayTitle,
+                          sourceName = "",
+                          referer = "",
+                        )
+                      )
+                      true
+                    }.getOrDefault(false)
+                  if (!inAppStarted) {
+                    runCatching {
+                      context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                      )
+                    }.onFailure {
+                      toastState.show(context.getString(R.string.err_unknown), isError = true)
+                    }
                   }
                 },
               )
