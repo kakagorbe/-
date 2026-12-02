@@ -5,6 +5,7 @@ import com.example.data.local.db.dao.ContinueWatchingDao
 import com.example.data.local.db.dao.TitleMappingDao
 import com.example.data.local.db.dao.WatchlistDao
 import com.example.data.local.db.entity.BrokenLinkReportEntity
+import com.example.data.local.db.entity.TitleMappingEntity
 import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.streaming.AnimexApiClient
@@ -15,6 +16,7 @@ import com.example.data.remote.streaming.AnimexAiring
 import com.example.data.remote.streaming.AnimexItemsSort
 import com.example.data.remote.streaming.BolbolJanClient
 import com.example.data.remote.streaming.FilmjooApiClient
+import com.example.data.remote.streaming.FilmjooEpisodeEntry
 import com.example.data.remote.streaming.FilmjooSearchResult
 import com.example.data.remote.streaming.ResolvedStreamsResult
 import com.example.data.remote.streaming.SourceIds
@@ -72,6 +74,13 @@ class AnimeRepositoryImpl(
   // recovered from the mediaId alone — see [filmjooDetails]. Bounded:
   // the cache is cleared once it grows past the cap.
   private val filmjooHitCache = mutableMapOf<Int, FilmjooSearchResult>()
+
+  // 1.0.11: mediaIds whose Filmjoo slug was already persisted to the
+  // title_mappings table this process (see saveFilmjooSlug) — the
+  // details slug fallback reads it back after a process restart, when
+  // the hit cache above is empty. Process-only: the table is the
+  // durable store.
+  private val filmjooSlugSaved = mutableSetOf<Int>()
 
   override suspend fun getSourceHomeFeeds(
     forceRefresh: Boolean,
@@ -330,7 +339,19 @@ class AnimeRepositoryImpl(
           // gets the longer cap; later searches hit the disk cache.
           withTimeoutOrNull(BOLBOL_SEARCH_TIMEOUT_MS) { searchBolbol(trimmedQuery) }
         }
-      Triple(filmjoo.await(), animex.await(), bolbol.await())
+      val filmjooHits = filmjoo.await()
+      val animexHits = animex.await()
+      // 1.0.11: Bolbol Jan must not block the fast sources. Its first
+      // search can take the full 15 s cap (cold 28 MB index download)
+      // while Filmjoo/Animex already answered — so after the fast
+      // sources finish, Bolbol Jan gets a short grace and then this
+      // search goes on without it (its index download is abandoned for
+      // this search and restarts on the next one; on a warm disk cache
+      // it answers in under a second and always lands inside the
+      // grace). A timeout counts exactly like any other failure: "that
+      // source contributed nothing" (null below).
+      val bolbolHits = withTimeoutOrNull(BOLBOL_SEARCH_GRACE_MS) { bolbol.await() }
+      Triple(filmjooHits, animexHits, bolbolHits)
     }
     if (filmjooHits == null && animexHits == null && bolbolHits == null) {
       return NetworkResult.Error(
@@ -345,6 +366,26 @@ class AnimeRepositoryImpl(
         animexHits.orEmpty(),
         bolbolHits.orEmpty(),
       )
+    // 1.0.11: relevance re-rank. The merge keeps source-priority order
+    // (all Filmjoo, then Animex, then Bolbol Jan), so a poor Filmjoo
+    // match outranked an exact Animex match. Re-rank by the best
+    // normalized-title score of each hit's own titles (exact 1.0 /
+    // contains 0.9 / all-tokens 0.85 / fuzzy); sortedByDescending is
+    // stable, so equal scores keep the priority order. No extra I/O:
+    // Anime.titleCandidates is a pure computed property.
+    val normalizedQuery = TitleNormalizer.normalizeSearchText(trimmedQuery)
+    val ranked =
+      merged.sortedByDescending { anime ->
+        anime.titleCandidates.maxOfOrNull { candidate ->
+          TitleNormalizer.scoreNormalized(
+            normalizedQuery,
+            TitleNormalizer.normalizeSearchText(candidate),
+            trimmedQuery,
+            candidate,
+          )
+        }
+          ?: 0.0
+      }
     // Client-side filters, applied only where the hit carries the field:
     // search hits carry no genres and no airing status (the search models
     // have neither field), so `genre` and `status` cannot apply here and
@@ -353,9 +394,9 @@ class AnimeRepositoryImpl(
     // carry a year; Filmjoo/Bolbol hits carry none and pass through.
     val filtered =
       if (seasonYear == null) {
-        merged
+        ranked
       } else {
-        merged.filter { anime ->
+        ranked.filter { anime ->
           val kind = SourceIds.kindOf(anime.id)
           kind != SourceIds.SourceKind.ANIMEX || anime.seasonYear == seasonYear
         }
@@ -446,6 +487,11 @@ class AnimeRepositoryImpl(
               if (filmjooHitCache.size >= MAX_FILMJO0_CACHED_HITS) filmjooHitCache.clear()
               filmjooHitCache[mediaId] = hit
             }
+            // 1.0.11: persist the slug now, while it is known — after
+            // a process restart the hit cache is empty and this saved
+            // slug is what lets details recover the title (see
+            // filmjooDetailsFromSlug). Best-effort; never fails the search.
+            saveFilmjooSlug(hit, mediaId)
             filmjooSearchResultToAnime(hit, mediaId)
           }
         }
@@ -577,17 +623,97 @@ class AnimeRepositoryImpl(
       )
     val mediaId = SourceIds.filmjooMediaId(domainId)
       ?: return NetworkResult.Error(NetworkFailure.NotFound())
-    val hit =
-      synchronized(filmjooHitCache) { filmjooHitCache[mediaId] }
-        ?: findFilmjooHitForMediaId(client, domainId, mediaId)
-        ?: return NetworkResult.Error(NetworkFailure.NotFound())
-    val anime = filmjooSearchResultToAnime(hit, mediaId)
-    val episodes = fetchFilmjooAllEpisodes(client, mediaId, domainId)
-    return NetworkResult.Success(
-      anime.copy(
-        episodes = episodes,
-        episodesCount = episodes.size.takeIf { it > 0 },
+    // 1.0.11: the episode fetch needs only the mediaId, so it starts
+    // in parallel with the metadata recovery (which can take up to
+    // 15 s of re-searching saved titles) instead of waiting for it.
+    // The episode result is awaited only after the metadata is known.
+    return coroutineScope {
+      val episodesDeferred = async { fetchFilmjooAllEpisodes(client, mediaId, domainId) }
+      val hit =
+        synchronized(filmjooHitCache) { filmjooHitCache[mediaId] }
+          ?: findFilmjooHitForMediaId(client, domainId, mediaId)
+      val anime =
+        if (hit != null) {
+          filmjooSearchResultToAnime(hit, mediaId)
+        } else {
+          // 1.0.11: last resort before NotFound — the slug persisted
+          // at search time (see saveFilmjooSlug). The media page
+          // carries the Persian title, so the details page can still
+          // be built (poster/synopsis stay null, honestly).
+          filmjooDetailsFromSlug(client, domainId, mediaId)
+            ?: return@coroutineScope NetworkResult.Error(NetworkFailure.NotFound())
+        }
+      val episodes = episodesDeferred.await()
+      NetworkResult.Success(
+        anime.copy(
+          episodes = episodes,
+          episodesCount = episodes.size.takeIf { it > 0 },
+        )
       )
+    }
+  }
+
+  /**
+   * 1.0.11: persists the Filmjoo slug for [mediaId] at search time, so
+   * [filmjooDetails] can still build a details page after a process
+   * restart (when the in-memory hit cache is empty) — see
+   * [filmjooDetailsFromSlug]. Stored as a row in title_mappings
+   * (filmjooSlug column, v6) with the hit's titles, so it also feeds
+   * the saved-title recovery. Best-effort: a DAO failure must never
+   * fail the search. Process-level dedupe via [filmjooSlugSaved].
+   */
+  private suspend fun saveFilmjooSlug(hit: FilmjooSearchResult, mediaId: Int) {
+    val domainId = SourceIds.filmjooDomainId(mediaId)
+    // Same synchronized style as filmjooHitCache: search runs several
+    // hits in parallel, and a plain set is not thread-safe.
+    val isNew = synchronized(filmjooSlugSaved) { filmjooSlugSaved.add(mediaId) }
+    if (!isNew) return
+    runCatching {
+      titleMappingDao.upsert(
+        TitleMappingEntity(
+          animeId = domainId,
+          persianTitle = hit.titleFa.ifBlank { hit.titleEn },
+          englishTitle = hit.titleEn.takeIf { it.isNotBlank() },
+          romajiTitle = null,
+          preferredSourceQuery = null,
+          filmjooSlug = hit.slug,
+        )
+      )
+    }
+  }
+
+  /**
+   * 1.0.11: builds a Filmjoo Anime from the slug persisted at search
+   * time (see [saveFilmjooSlug]) when there is no cached hit and no
+   * saved title recovers one — e.g. opening a Filmjoo watchlist row
+   * after a process restart. The media page carries the Persian title
+   * (h1.ag-main-fa-title) and the English title (the <title> tag);
+   * poster/synopsis/rating are not on the page and stay null, which
+   * the details UI already handles. Null when the slug is unknown or
+   * the page yields no title — the caller then returns NotFound as
+   * before, so this path can never make a working details page worse.
+   */
+  private suspend fun filmjooDetailsFromSlug(
+    client: FilmjooApiClient,
+    domainId: Int,
+    mediaId: Int,
+  ): Anime? {
+    val slug =
+      runCatching { titleMappingDao.getForAnime(domainId) }
+        .getOrNull()
+        .orEmpty()
+        .firstOrNull { !it.filmjooSlug.isNullOrBlank() }
+        ?.filmjooSlug
+        ?: return null
+    val mediaTitle =
+      runCatching { client.fetchMediaTitle(slug) }.getOrNull() ?: return null
+    val persianTitle = mediaTitle.persianTitle?.takeIf { it.isNotBlank() } ?: return null
+    return Anime(
+      id = domainId,
+      romajiTitle = mediaTitle.englishTitle?.takeIf { it.isNotBlank() } ?: persianTitle,
+      englishTitle = mediaTitle.englishTitle?.takeIf { it.isNotBlank() },
+      displayTitle = persianTitle,
+      synonyms = listOf(persianTitle),
     )
   }
 
@@ -668,16 +794,11 @@ class AnimeRepositoryImpl(
     domainId: Int,
   ): List<Episode> {
     val collected = LinkedHashMap<Pair<Int, Int>, Episode>()
-    for (season in 1..MAX_FILMJO0_SEASONS) {
-      val entries =
-        when (
-          val result = bestEffort { client.fetchEpisodes(mediaId, season) }
-        ) {
-          is NetworkResult.Success -> result.data
-          else -> break
-        }
-      if (entries.isEmpty()) break
-      if (entries.none { it.seasonNumber == season }) break
+    // Collects one season's entries; returns false when the probe must
+    // stop after this season (empty, or clamped to another season).
+    fun collect(entries: List<FilmjooEpisodeEntry>, season: Int): Boolean {
+      if (entries.isEmpty()) return false
+      if (entries.none { it.seasonNumber == season }) return false
       entries
         .filter { it.seasonNumber == season && it.episodeNumber > 0 }
         .forEach { entry ->
@@ -689,6 +810,32 @@ class AnimeRepositoryImpl(
               seasonNumber = entry.seasonNumber,
             )
         }
+      return true
+    }
+    // 1.0.11: season 1 is fetched first (a movie / single-season title
+    // usually ends here — one round-trip, as before); seasons 2..N are
+    // then probed in parallel instead of one round-trip per season.
+    // The merge still applies the old serial rules in season order
+    // (empty / clamped / failed season ends the probe), so the result
+    // is identical to the old loop — only the waiting is gone.
+    val first =
+      when (val result = bestEffort { client.fetchEpisodes(mediaId, 1) }) {
+        is NetworkResult.Success -> result.data
+        else -> return emptyList()
+      }
+    if (!collect(first, season = 1)) return emptyList()
+    val rest = coroutineScope {
+      (2..MAX_FILMJO0_SEASONS).map { season ->
+        async {
+          when (val result = bestEffort { client.fetchEpisodes(mediaId, season) }) {
+            is NetworkResult.Success -> result.data
+            else -> emptyList()
+          }
+        }
+      }.awaitAll()
+    }
+    for ((index, entries) in rest.withIndex()) {
+      if (!collect(entries, season = index + 2)) break
     }
     return collected.values
       .sortedWith(compareBy({ it.seasonNumber ?: 0 }, { it.episodeNumber }))
@@ -708,15 +855,25 @@ class AnimeRepositoryImpl(
       ?: return NetworkResult.Error(
         NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
       )
+    // 1.0.11: the three calls only need the animexId, so they run in
+    // parallel instead of one after another (details + episodes +
+    // extras was three round-trips). Same result as before: details
+    // is required, episodes/extras stay best-effort.
+    val (detailsResult, episodesResult, extrasResult) = coroutineScope {
+      val details = async { client.fetchItemDetails(animexId) }
+      val episodes = async { bestEffort { client.fetchItemAllEpisodes(animexId) } }
+      val extras = async { bestEffort { client.fetchItemExtras(animexId) } }
+      Triple(details.await(), episodes.await(), extras.await())
+    }
     val base =
-      when (val result = client.fetchItemDetails(animexId)) {
-        is NetworkResult.Success -> result.data.toDomainAnime()
-        is NetworkResult.Error -> return result
+      when (detailsResult) {
+        is NetworkResult.Success -> detailsResult.data.toDomainAnime()
+        is NetworkResult.Error -> return detailsResult
       }
     val realEpisodes =
-      when (val result = bestEffort { client.fetchItemAllEpisodes(animexId) }) {
+      when (episodesResult) {
         is NetworkResult.Success ->
-          result.data
+          episodesResult.data
             .distinctBy { it.seasonNumber to it.episodeNumber }
             .filter { it.episodeNumber > 0 }
             .sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
@@ -731,8 +888,8 @@ class AnimeRepositoryImpl(
         else -> emptyList()
       }
     val extras =
-      when (val result = bestEffort { client.fetchItemExtras(animexId) }) {
-        is NetworkResult.Success -> result.data
+      when (extrasResult) {
+        is NetworkResult.Success -> extrasResult.data
         else -> null
       }
     val trailer =
@@ -877,6 +1034,7 @@ class AnimeRepositoryImpl(
     episodeNumber: Int,
     audioType: StreamAudioType,
     seasonNumber: Int?,
+    preferredAudioLanguage: String?,
     excludedSources: Set<StreamingSource>,
   ): NetworkResult<ResolvedStreamsResult> {
     // 1.0.2: dub removed — the audioType argument is accepted for binary
@@ -888,6 +1046,7 @@ class AnimeRepositoryImpl(
       audioType = StreamAudioType.PERSIAN_SUB,
       seasonNumber = seasonNumber,
       excludedSources = excludedSources,
+      preferredAudioLanguage = preferredAudioLanguage,
     )
   }
 
@@ -942,6 +1101,9 @@ class AnimeRepositoryImpl(
     // never a search failure.
     const val SOURCE_SEARCH_TIMEOUT_MS = 10_000L
     const val BOLBOL_SEARCH_TIMEOUT_MS = 15_000L
+    // 1.0.11: after Filmjoo/Animex have answered, how long a search
+    // waits for Bolbol Jan before going on without it (see searchAnime).
+    const val BOLBOL_SEARCH_GRACE_MS = 5_000L
     // 1.0.10: per-hit cap for the Filmjoo mediaId fetch, and the overall
     // cap for recovering a Filmjoo hit from saved titles in details.
     const val FILMJO0_MEDIA_ID_TIMEOUT_MS = 5_000L
