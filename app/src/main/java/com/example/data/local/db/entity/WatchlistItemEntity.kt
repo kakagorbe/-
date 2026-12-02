@@ -18,5 +18,9 @@ data class WatchlistItemEntity(
   val genresCsv: String,
   val notifyNewEpisodes: Boolean = true,
   val lastKnownAiredEpisode: Int = 0,
+  // 1.0.5: library status, stored as the WatchlistStatus raw name
+  // ("WATCHING", "COMPLETED", ...). Added by MIGRATION_4_5 with
+  // DEFAULT 'PLANNING', so rows saved before 1.0.5 read as planning.
+  val libraryStatus: String = "PLANNING",
   val addedAtEpochMs: Long = System.currentTimeMillis(),
 )
