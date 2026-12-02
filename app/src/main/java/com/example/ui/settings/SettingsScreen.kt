@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -80,6 +82,7 @@ import com.example.ui.components.rememberMehrToastState
 import com.example.ui.home.components.HomeSectionHeader
 import com.example.ui.home.components.toPersianDigitsString
 import com.example.ui.theme.LocalMehrColors
+import com.example.ui.theme.themePreviewAccent
 import com.example.ui.theme.toFontFamily
 
 private enum class SettingsLegalDialog {
@@ -134,17 +137,23 @@ fun SettingsScreen(
             showSeeAll = false,
           )
           SettingsGroupCard {
-            SettingsSegmentedRow(
+            // 1.0.12: seven themes now — a single segmented row would
+            // squeeze each label to ~1/7 of the width, so themes use a
+            // wrapping chip grid (each chip with its accent dot) instead.
+            SettingsThemeGrid(
               title = stringResource(R.string.settings_label_theme),
               options =
                 listOf(
                   AppThemeMode.EMERALD to stringResource(R.string.settings_theme_emerald),
                   AppThemeMode.CRIMSON to stringResource(R.string.settings_theme_crimson),
                   AppThemeMode.BLEND to stringResource(R.string.settings_theme_blend),
+                  AppThemeMode.GOLD to stringResource(R.string.settings_theme_gold),
+                  AppThemeMode.EMERALD_CINEMA to stringResource(R.string.settings_theme_emerald_cinema),
+                  AppThemeMode.VIOLET_NIGHT to stringResource(R.string.settings_theme_violet),
+                  AppThemeMode.OCEAN_CALM to stringResource(R.string.settings_theme_ocean),
                 ),
               selected = settings.themeMode,
               onSelect = viewModel::setThemeMode,
-              testTagPrefix = "settings_theme",
             )
 
             SettingsGroupDivider()
@@ -731,6 +740,93 @@ private fun <T> SettingsSegmentedRow(
               color = textColor,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * 1.0.12: theme picker as a wrapping chip grid (seven themes — a
+ * segmented row would squeeze each label). Each chip shows the theme's
+ * accent dot, so the choice is visible at a glance. Switching applies
+ * app-wide immediately through the same ThemeViewModel/settings flow
+ * as before (MainActivity reads `settings.themeMode`).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SettingsThemeGrid(
+  title: String,
+  options: List<Pair<AppThemeMode, String>>,
+  selected: AppThemeMode,
+  onSelect: (AppThemeMode) -> Unit,
+) {
+  Column(
+    modifier = Modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Text(
+      text = title,
+      style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+      color = MaterialTheme.colorScheme.onSurface,
+    )
+    FlowRow(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      options.forEachIndexed { index, (value, label) ->
+        val isSelected = value == selected
+        val bgColor by
+          animateColorAsState(
+            targetValue =
+              if (isSelected) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.surfaceContainerLow,
+            label = "theme_chip_bg_$index",
+          )
+        val textColor by
+          animateColorAsState(
+            targetValue =
+              if (isSelected) MaterialTheme.colorScheme.onPrimary
+              else MaterialTheme.colorScheme.onSurfaceVariant,
+            label = "theme_chip_text_$index",
+          )
+        Surface(
+          shape = RoundedCornerShape(100.dp),
+          color = bgColor,
+          border =
+            BorderStroke(
+              1.dp,
+              if (isSelected) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            ),
+        ) {
+          Row(
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(100.dp))
+                .clickable { onSelect(value) }
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .testTag("settings_theme_$index"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Box(
+              modifier =
+                Modifier.size(10.dp)
+                  .clip(CircleShape)
+                  .background(themePreviewAccent(value)),
+            )
+            Text(
+              text = label,
+              style =
+                MaterialTheme.typography.labelMedium.copy(
+                  fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                ),
+              color = textColor,
+              maxLines = 1,
             )
           }
         }
