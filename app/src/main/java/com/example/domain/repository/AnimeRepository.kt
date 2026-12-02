@@ -59,6 +59,9 @@ interface AnimeRepository {
     season: String? = null,
     genre: String? = null,
     genres: List<String>? = null,
+    // 1.0.5 (coordinator glue, group F's server-side exclusion): genres
+    // to exclude, server-side via FEED_QUERY $genreNotIn.
+    genreNotIn: List<String>? = null,
     page: Int = 1,
     forceRefresh: Boolean = false,
   ): NetworkResult<PagedAnimeResult>
