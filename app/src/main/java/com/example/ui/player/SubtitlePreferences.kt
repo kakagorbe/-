@@ -97,6 +97,13 @@ data class PlayerQualityOption(
   val qualityLabel: String,
   val referer: String,
   val userAgent: String,
+  // 1.0.10 (#10): subtitle file URL for this quality, when the source
+  // provides one (Filmjoo links carry subtitle_url; Animex/Bolbol pass
+  // null). Plumb from StreamLink.subtitleUrl; PlayerActivity hands it to
+  // openWithExternalPlayer so MX Player / VLC / mpv-android can show it.
+  // Null means "no external subtitle for this quality" — the branch that
+  // sends subtitles stays skipped, as before.
+  val subtitleUrl: String? = null,
 )
 
 data class PlayerUpNextState(
