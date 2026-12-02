@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.model.AppAudioLanguage
 import com.example.domain.model.AppFontStyle
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
@@ -31,6 +32,8 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
     val LANGUAGE = stringPreferencesKey("app_language")
     val NUMBER_FORMAT = stringPreferencesKey("number_format_mode")
     val DEFAULT_QUALITY = stringPreferencesKey("default_stream_quality")
+    // 1.0.11: preferred anime audio language ("ja" / "en").
+    val AUDIO_LANGUAGE = stringPreferencesKey("audio_language")
     val AUTO_PLAY_NEXT = booleanPreferencesKey("auto_play_next_episode")
     // 1.0.5 (group E): auto-skip openings/endings. Only the field is
     // added here — the Settings screen toggle is group H's.
@@ -61,6 +64,7 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
           language = AppLanguage.fromStorageKey(prefs[Keys.LANGUAGE]),
           numberFormatMode = NumberFormatMode.fromStorageKey(prefs[Keys.NUMBER_FORMAT]),
           defaultQuality = DefaultStreamQuality.fromStorageKey(prefs[Keys.DEFAULT_QUALITY]),
+          audioLanguage = AppAudioLanguage.fromStorageKey(prefs[Keys.AUDIO_LANGUAGE]),
           autoPlayNextEpisode = prefs[Keys.AUTO_PLAY_NEXT] ?: true,
           autoSkipOpenings = prefs[Keys.AUTO_SKIP_OPENINGS] ?: false,
           enableSubtitlesByDefault = prefs[Keys.ENABLE_SUBTITLES_BY_DEFAULT] ?: true,
@@ -94,6 +98,11 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
 
   override suspend fun updateDefaultQuality(quality: DefaultStreamQuality) {
     context.settingsDataStore.edit { prefs -> prefs[Keys.DEFAULT_QUALITY] = quality.storageKey }
+  }
+
+  // 1.0.11: preferred anime audio language.
+  override suspend fun updateAudioLanguage(language: AppAudioLanguage) {
+    context.settingsDataStore.edit { prefs -> prefs[Keys.AUDIO_LANGUAGE] = language.storageKey }
   }
 
   override suspend fun updateAutoPlayNextEpisode(enabled: Boolean) {
