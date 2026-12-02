@@ -31,6 +31,8 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.text.Cue
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
@@ -57,6 +59,7 @@ import com.example.data.remote.streaming.StreamingFallbackResolver
 import com.example.data.remote.streaming.StreamingSource
 import com.example.data.repository.AnimeRepositoryImpl
 import com.example.data.repository.LibraryRepositoryImpl
+import com.example.domain.model.AppAudioLanguage
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.model.DefaultStreamQuality
@@ -118,6 +121,17 @@ class PlayerActivity : ComponentActivity() {
   private var sourceName by mutableStateOf("")
   private var qualityOptions by mutableStateOf<List<PlayerQualityOption>>(emptyList())
   private var preferredQualityLabel: String = "720p"
+  // 1.0.11: audio language. [preferredAudioLanguageState] is the
+  // Settings choice (default Japanese — original audio); it is applied
+  // to the track selector as a soft preference, so a file without that
+  // track just plays its available audio. [audioTracksState] is the
+  // file's own audio tracks (from onTracksChanged); [currentAudioTrackState]
+  // is the one actually selected. A manual pick in the player overrides
+  // the preference for this episode only ([manualAudioOverride]).
+  private var preferredAudioLanguageState: AppAudioLanguage = AppAudioLanguage.JAPANESE
+  private var audioTracksState by mutableStateOf<List<PlayerAudioTrack>>(emptyList())
+  private var currentAudioTrackState by mutableStateOf<PlayerAudioTrack?>(null)
+  private var manualAudioOverride: Boolean = false
   private var autoPlayNextEpisode: Boolean = true
   private var dataSaverEnabled: Boolean = false
   private var episodePlaylist: List<Pair<Int, String>> = emptyList()
@@ -331,6 +345,13 @@ class PlayerActivity : ComponentActivity() {
           refreshPositionFromPlayer()
         }
 
+        // 1.0.11: the file's audio tracks arrive here — refresh the
+        // audio picker state (and the current-track label) whenever the
+        // track set changes (new episode, new quality, new source).
+        override fun onTracksChanged(tracks: Tracks) {
+          refreshAudioTracks()
+        }
+
         override fun onPositionDiscontinuity(
           oldPosition: Player.PositionInfo,
           newPosition: Player.PositionInfo,
@@ -423,6 +444,13 @@ class PlayerActivity : ComponentActivity() {
       // M-P5: restore the persisted playback speed.
       playbackSpeedState = initialSettings.playbackSpeed
       exoPlayer.setPlaybackSpeed(playbackSpeedState)
+      // 1.0.11: the audio-language preference (default Japanese —
+      // original audio) is applied as a soft ExoPlayer preference, so
+      // a file whose tracks include it plays it, and a file without
+      // it just plays its available audio. Persian subtitles are
+      // preferred the same way when a file carries several text tracks.
+      preferredAudioLanguageState = initialSettings.audioLanguage
+      applyAudioLanguagePreference()
       applySubtitlesEnabled(initialSettings.enableSubtitlesByDefault)
       applyDataSaverTrackLimit()
       // M-P15: a restored instance-state position wins over the intent extra.
@@ -484,6 +512,14 @@ class PlayerActivity : ComponentActivity() {
           subtitleStyle = subtitleStyleState,
           qualityOptions = qualityOptions,
           selectedQualityIndex = selectedQualityIndexState,
+          // 1.0.11: audio tracks for the AUDIO sheet + pill. The sheet
+          // writes the choice back via onAudioTrackSelected (a manual
+          // override for this episode); null clears it back to the
+          // Settings preference.
+          audioTracks = audioTracksState,
+          currentAudioTrack = currentAudioTrackState,
+          hasManualAudioOverride = manualAudioOverride,
+          onAudioTrackSelected = { track -> selectAudioTrack(track) },
           hasPreviousEpisode = findPreviousEpisode() != null,
           hasNextEpisode = findNextEpisode() != null,
           isLocked = isLockedState,
@@ -873,6 +909,9 @@ class PlayerActivity : ComponentActivity() {
           // 1.0.10: the season was dropped here before — sources with
           // per-season catalogues (Bolbol Jan) filter on it.
           seasonNumber = seasonNumber,
+          // 1.0.11: prefer streams whose audio matches the Settings
+          // choice (soft — unknown-language links keep their order).
+          preferredAudioLanguage = preferredAudioLanguageState.exoLanguage,
         )
     ) {
       is NetworkResult.Success -> {
@@ -1160,6 +1199,89 @@ class PlayerActivity : ComponentActivity() {
         .build()
   }
 
+  // ---- Audio language (1.0.11) ---------------------------------------
+  // No source states a stream's audio language, so the real language
+  // choice happens here, on the file's own audio tracks. The Settings
+  // preference is a soft ExoPlayer preference (preferredAudioLanguage):
+  // when the file has a track in that language ExoPlayer picks it, and
+  // when it does not, the file's default track plays — never silence.
+  // A manual pick in the player overrides the preference for this
+  // episode only (an explicit TrackSelectionOverride on the group; a
+  // new episode brings new track-group objects, so the stale override
+  // simply does not apply there and the preference stands).
+  private fun applyAudioLanguagePreference() {
+    if (!::trackSelector.isInitialized) return
+    trackSelector.parameters =
+      trackSelector.buildUponParameters()
+        .setPreferredAudioLanguage(preferredAudioLanguageState.exoLanguage)
+        // 1.0.11: same soft preference for subtitles — when a file
+        // carries several text tracks, the Persian one is picked.
+        .setPreferredTextLanguage("fa")
+        .build()
+  }
+
+  /**
+   * Rebuilds the audio picker state from the player's current tracks.
+   * Called from onTracksChanged (new episode / quality / source) and
+   * after a manual pick. A track's language comes from the file itself
+   * (mkv reports 3-letter codes like "jpn"/"eng" — see
+   * [normalizeAudioLanguageCode]); the selected track is the one the
+   * selector currently has. With no audio tracks at all both states
+   * stay empty/null and the UI hides the audio row.
+   */
+  private fun refreshAudioTracks() {
+    if (!::exoPlayer.isInitialized) return
+    val tracks = exoPlayer.currentTracks
+    val found = ArrayList<PlayerAudioTrack>()
+    var selected: PlayerAudioTrack? = null
+    for ((groupIndex, group) in tracks.groups.withIndex()) {
+      if (group.type != C.TRACK_TYPE_AUDIO) continue
+      for (index in 0 until group.length) {
+        if (!group.isTrackSupported(index)) continue
+        val format = group.getTrackFormat(index)
+        val track =
+          PlayerAudioTrack(
+            groupIndex = groupIndex,
+            trackIndex = index,
+            language = format.language,
+            label = format.label,
+          )
+        found += track
+        if (group.isTrackSelected(index)) selected = track
+      }
+    }
+    audioTracksState = found
+    currentAudioTrackState = selected
+  }
+
+  /**
+   * Manual audio pick from the player sheet. Sets an explicit override
+   * on the track's group, so the choice survives rebuffers and quality
+   * changes within this episode; a null track clears the override and
+   * returns to the Settings preference. The override is per-episode by
+   * construction (see [applyAudioLanguagePreference]).
+   */
+  private fun selectAudioTrack(track: PlayerAudioTrack?) {
+    if (!::trackSelector.isInitialized || !::exoPlayer.isInitialized) return
+    if (track == null) {
+      trackSelector.parameters =
+        trackSelector.buildUponParameters()
+          .clearOverrideForType(C.TRACK_TYPE_AUDIO)
+          .build()
+      manualAudioOverride = false
+    } else {
+      val group = exoPlayer.currentTracks.groups.getOrNull(track.groupIndex) ?: return
+      if (group.type != C.TRACK_TYPE_AUDIO) return
+      val override = TrackSelectionOverride(group.mediaTrackGroup, track.trackIndex)
+      trackSelector.parameters =
+        trackSelector.buildUponParameters()
+          .setOverrideForType(override)
+          .build()
+      manualAudioOverride = true
+    }
+    refreshAudioTracks()
+  }
+
   // ---- Buffer watchdog (1.0.4) -------------------------------------------
   // ExoPlayer can sit in STATE_BUFFERING forever without ever raising
   // onPlayerError (stalled network, dead HLS playlist); before 1.0.4 the
@@ -1361,6 +1483,8 @@ class PlayerActivity : ComponentActivity() {
         episodeNumber = episodeNumber,
         audioType = audioType,
         seasonNumber = seasonNumber,
+        // 1.0.11: the re-resolve keeps the audio preference too.
+        preferredAudioLanguage = preferredAudioLanguageState.exoLanguage,
         excludedSources = excludedSources.toSet(),
       )
     val resolved = (streamResult as? NetworkResult.Success)?.data ?: return false
@@ -1564,7 +1688,13 @@ class PlayerActivity : ComponentActivity() {
    * never resumes at the very end of an episode.
    */
   private fun buildProgressToPersist(): ContinueWatchingProgress? {
-    if (animeId <= 0 || !::exoPlayer.isInitialized) return null
+    // 1.0.11: the guard used to be `animeId <= 0` — but since 1.0.10
+    // every source anime id is NEGATIVE (SourceIds: filmjoo
+    // -(1_000_000+mediaId), bolbol -(2_000_000+postId), animex -id),
+    // so the guard was always true and NOTHING was ever saved — the
+    // watch-history bug. Only 0 means "no anime" (the field's initial
+    // value); a negative id is a real anime.
+    if (animeId == 0 || !::exoPlayer.isInitialized) return null
     val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
     val dur = exoPlayer.duration.coerceAtLeast(0L)
     if (pos <= 0L) return null
