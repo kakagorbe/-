@@ -68,5 +68,9 @@ data class TitleMapping(
   val englishTitle: String? = null,
   val romajiTitle: String? = null,
   val preferredSourceQuery: String? = null,
+  // 1.0.11: the Filmjoo page slug for this anime, persisted at search
+  // time (see TitleMappingEntity.filmjooSlug). Null for manual mappings
+  // and for non-Filmjoo titles.
+  val filmjooSlug: String? = null,
   val updatedAtEpochMs: Long = System.currentTimeMillis(),
 )
