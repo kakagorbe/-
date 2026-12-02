@@ -57,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,6 +67,7 @@ import com.example.R
 import com.example.data.remote.common.ConnectivityProbe
 import com.example.data.remote.common.ConnectivityProbeResult
 import com.example.data.remote.common.ProbeErrorKind
+import com.example.domain.model.AppAudioLanguage
 import com.example.domain.model.AppFontStyle
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
@@ -78,6 +80,7 @@ import com.example.ui.components.rememberMehrToastState
 import com.example.ui.home.components.HomeSectionHeader
 import com.example.ui.home.components.toPersianDigitsString
 import com.example.ui.theme.LocalMehrColors
+import com.example.ui.theme.toFontFamily
 
 private enum class SettingsLegalDialog {
   ABOUT_US,
@@ -157,6 +160,10 @@ fun SettingsScreen(
               selected = settings.fontStyle,
               onSelect = viewModel::setFontStyle,
               testTagPrefix = "settings_font",
+              // 1.0.11: each option label renders in its own font, so the
+              // difference is visible right here in the picker (the three
+              // Persian fonts look close at a glance in body text).
+              labelFontFamily = { it.toFontFamily() },
             )
 
             SettingsGroupDivider()
@@ -210,6 +217,27 @@ fun SettingsScreen(
               selected = settings.defaultQuality,
               onSelect = viewModel::setDefaultQuality,
               testTagPrefix = "settings_quality",
+            )
+
+            SettingsGroupDivider()
+
+            // 1.0.11: audio language — the anime's original audio is
+            // Japanese; some files also carry an English audio track.
+            // The choice applies in the player (preferred audio track);
+            // when the chosen language is not in the file, the available
+            // audio plays instead. Persian dub is not offered (removed
+            // in 1.0.2).
+            SettingsSegmentedRow(
+              title = stringResource(R.string.settings_label_audio_language),
+              subtitle = stringResource(R.string.settings_audio_language_desc),
+              options =
+                listOf(
+                  AppAudioLanguage.JAPANESE to stringResource(R.string.settings_audio_japanese),
+                  AppAudioLanguage.ENGLISH to stringResource(R.string.settings_audio_english),
+                ),
+              selected = settings.audioLanguage,
+              onSelect = viewModel::setAudioLanguage,
+              testTagPrefix = "settings_audio_language",
             )
 
             SettingsGroupDivider()
@@ -630,6 +658,11 @@ private fun <T> SettingsSegmentedRow(
   selected: T,
   onSelect: (T) -> Unit,
   testTagPrefix: String,
+  // 1.0.11: optional hint line under the title, and an optional per-option
+  // font family — the font row renders each label in its own font so the
+  // difference is visible in the picker itself.
+  subtitle: String? = null,
+  labelFontFamily: ((T) -> FontFamily)? = null,
 ) {
   Column(
     modifier = Modifier.fillMaxWidth(),
@@ -640,6 +673,14 @@ private fun <T> SettingsSegmentedRow(
       style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
       color = MaterialTheme.colorScheme.onSurface,
     )
+
+    if (subtitle != null) {
+      Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
 
     Surface(
       modifier = Modifier.fillMaxWidth(),
@@ -683,6 +724,8 @@ private fun <T> SettingsSegmentedRow(
               text = label,
               style =
                 MaterialTheme.typography.labelMedium.copy(
+                  fontFamily = labelFontFamily?.invoke(value)
+                    ?: MaterialTheme.typography.labelMedium.fontFamily,
                   fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                 ),
               color = textColor,
