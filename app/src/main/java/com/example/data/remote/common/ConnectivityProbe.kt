@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.SystemClock
-import com.example.data.remote.anilist.AniListApiService
 import com.example.data.remote.common.executeCancellable
 import com.example.data.remote.streaming.AnimexApiClient
 import com.example.data.remote.streaming.BolbolJanClient
@@ -32,27 +31,27 @@ import okhttp3.RequestBody.Companion.toRequestBody
 /**
  * Connectivity probe for the Settings "test connection" section (1.0.4).
  *
- * Probes 4 endpoints in parallel — the info server (AniList GraphQL) and
- * the 3 playback servers — and reports, per endpoint, the IP returned by
- * DNS, the HTTP status code, the elapsed time, and the failure kind in
- * Persian terms (DNS / timeout / TLS / HTTP code / network). The point is
- * diagnosis: when playback stalls, this shows whether the user's network
- * can reach the servers at all, or whether the problem is in the app.
+ * Probes 4 endpoints in parallel — the info server (Animex home API, the
+ * metadata source since 1.0.10) and the 3 playback servers — and reports,
+ * per endpoint, the IP returned by DNS, the HTTP status code, the elapsed
+ * time, and the failure kind in Persian terms (DNS / timeout / TLS / HTTP
+ * code / network). The point is diagnosis: when playback stalls, this
+ * shows whether the user's network can reach the servers at all, or
+ * whether the problem is in the app.
  *
  * Design notes:
  * - Base URLs come from the existing clients' constants
- *   ([AniListApiService.BASE_URL], [FilmjooApiClient.FILMJOO_BASE],
- *   [BolbolJanClient.BOLBOL_BASE], [AnimexApiClient.ANIMEX_BASE]); no URL
- *   is hardcoded here. User-visible labels are generic ("info server",
+ *   ([AnimexApiClient.ANIMEX_BASE], [FilmjooApiClient.FILMJOO_BASE],
+ *   [BolbolJanClient.BOLBOL_BASE]); the info target is the Animex home
+ *   endpoint (`/wp-json/app/v1/home`). No URL is hardcoded here.
+ *   User-visible labels are generic ("info server",
  *   "playback server 1/2/3") and live in SettingsScreen — no source brand
  *   name ever reaches the UI.
- * - The info server is a POST-only GraphQL API, so it is probed with a
- *   minimal `{ __typename }` query (a GET would answer 4xx even when the
- *   server is healthy). The playback servers are probed with a plain GET
- *   on their base URL. Any 2xx/3xx answer counts as reachable; a 4xx/5xx
- *   answer counts as an HTTP failure and its code is reported.
+ * - All four targets are probed with a plain GET on their URL. Any
+ *   2xx/3xx answer counts as reachable; a 4xx/5xx answer counts as an
+ *   HTTP failure and its code is reported.
  * - Own OkHttpClient with ~10s timeouts and no interceptors. It must
- *   never be the AniList client from NetworkModule: its rate-limit
+ *   never be a client carrying a rate-limit interceptor: such an
  *   interceptor can sleep up to 120s on a 429, which would break the
  *   "short timeout" contract of this probe. The browser User-Agent is
  *   reused ([JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT]) so the
@@ -97,9 +96,6 @@ object ConnectivityProbe {
   private const val PROBE_TIMEOUT_SECONDS = 10L
   private const val DNS_GRACE_MS = 1_500L
 
-  // Minimal GraphQL query: any healthy server answers 200 with data.
-  private const val ANILIST_PROBE_BODY = """{"query":"{ __typename }"}"""
-
   private data class ProbeTarget(
     val id: String,
     val url: String,
@@ -115,8 +111,9 @@ object ConnectivityProbe {
     listOf(
       ProbeTarget(
         id = TARGET_INFO,
-        url = AniListApiService.BASE_URL,
-        postBody = ANILIST_PROBE_BODY,
+        // 1.0.10: the info server is the Animex home endpoint now
+        // (AniList is gone) — a plain GET, like the playback targets.
+        url = "${AnimexApiClient.ANIMEX_BASE}/wp-json/app/v1/home",
       ),
       ProbeTarget(id = TARGET_STREAM_1, url = FilmjooApiClient.FILMJOO_BASE),
       ProbeTarget(id = TARGET_STREAM_2, url = BolbolJanClient.BOLBOL_BASE),
