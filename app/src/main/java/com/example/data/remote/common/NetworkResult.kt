@@ -86,7 +86,18 @@ sealed class NetworkFailure(
     NetworkFailure("خطای غیرمنتظره رخ داد. لطفاً دوباره تلاش کنید.", R.string.err_unknown, cause)
 }
 
-inline fun <T, R> NetworkResult<T>.map(transform: (T) -> R): NetworkResult<R> =
+/**
+ * 1.0.6: typed HTTP error. [fetchTextCancellable] used to throw a plain
+ * [IllegalStateException] for a non-2xx status, which [safeNetworkCall]
+ * folded into [NetworkFailure.Unknown] — so the `HttpError` branch of
+ * `failureReason` in StreamingSourceProvider (the "خطای سرور (کد …)"
+ * message) was unreachable and every server error showed as "unknown
+ * error". A non-2xx response now throws [HttpStatusException] and
+ * [safeNetworkCall] maps it to [NetworkFailure.HttpError] with the real
+ * status code. Deliberately NOT an [IOException]: that would be caught
+ * by the NoInternet branch below.
+ */
+class HttpStatusException(val code: Int) : Exception("HTTP $code")
   when (this) {
     is NetworkResult.Success -> NetworkResult.Success(transform(data), fromCache)
     is NetworkResult.Error -> this
@@ -112,6 +123,10 @@ suspend fun <T> safeNetworkCall(block: suspend () -> T): NetworkResult<T> {
         else -> NetworkFailure.HttpError(code, e.message(), e)
       }
     NetworkResult.Error(failure)
+  } catch (e: HttpStatusException) {
+    // 1.0.6: non-2xx from fetchTextCancellable (OkHttp path, no Retrofit
+    // HttpException) — same HttpError mapping, so the server code survives.
+    NetworkResult.Error(NetworkFailure.HttpError(e.code, e.message, e))
   } catch (e: JsonDataException) {
     NetworkResult.Error(NetworkFailure.ParsingError(e))
   } catch (e: JsonEncodingException) {
@@ -133,8 +148,10 @@ suspend fun <T> safeNetworkCall(block: suspend () -> T): NetworkResult<T> {
  * awaiting coroutine is cancelled, so the 45 s resolve cap actually works.
  *
  * [fetchTextCancellable] reads the whole body on the OkHttp callback thread
- * and throws [IllegalStateException] for a non-2xx status or an empty body,
- * matching what the clients' old `fetchText` helpers did. [executeCancellable]
+ * and throws [HttpStatusException] for a non-2xx status (mapped to
+ * [NetworkFailure.HttpError] by [safeNetworkCall]) or an
+ * [IllegalStateException] for an empty body, matching what the clients' old
+ * `fetchText` helpers did. [executeCancellable]
  * returns the raw [Response] instead — for large streamed downloads (the
  * 28 MB Bolbol index) that must never be buffered into a String; the caller
  * owns closing it.
@@ -142,7 +159,7 @@ suspend fun <T> safeNetworkCall(block: suspend () -> T): NetworkResult<T> {
 suspend fun OkHttpClient.fetchTextCancellable(request: Request): String =
   enqueueCancellable(request) { response ->
     response.use {
-      if (!it.isSuccessful) throw IllegalStateException("HTTP ${it.code}")
+      if (!it.isSuccessful) throw HttpStatusException(it.code)
       val body = it.body?.string().orEmpty()
       if (body.isBlank()) throw IllegalStateException("Empty response body (HTTP ${it.code})")
       body
