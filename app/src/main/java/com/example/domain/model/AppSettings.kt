@@ -70,12 +70,34 @@ enum class DefaultStreamQuality(val storageKey: String, val label: String) {
   }
 }
 
+/**
+ * 1.0.11: the anime audio language the user prefers. The sources only
+ * ever carry the ORIGINAL audio (Persian dub was removed in 1.0.2 and
+ * stays removed): an anime's original audio is Japanese, and some files
+ * (animex .mkv) carry an extra English audio track as well. The
+ * preference is applied in the player through ExoPlayer's preferred
+ * audio language, and the player also lets the user switch between the
+ * file's real audio tracks per episode. [exoLanguage] is the BCP 47 code
+ * ExoPlayer expects ("ja" / "en").
+ */
+enum class AppAudioLanguage(val storageKey: String, val exoLanguage: String) {
+  JAPANESE("ja", "ja"),
+  ENGLISH("en", "en");
+
+  companion object {
+    fun fromStorageKey(value: String?): AppAudioLanguage =
+      entries.firstOrNull { it.storageKey == value } ?: JAPANESE
+  }
+}
+
 data class UserSettings(
   val themeMode: AppThemeMode = AppThemeMode.EMERALD,
   val fontStyle: AppFontStyle = AppFontStyle.VAZIRMATN,
   val language: AppLanguage = AppLanguage.PERSIAN,
   val numberFormatMode: NumberFormatMode = NumberFormatMode.AUTO,
   val defaultQuality: DefaultStreamQuality = DefaultStreamQuality.Q720P,
+  // 1.0.11: preferred anime audio language (Japanese original by default).
+  val audioLanguage: AppAudioLanguage = AppAudioLanguage.JAPANESE,
   val autoPlayNextEpisode: Boolean = true,
   // 1.0.5 (group E): auto-skip openings/endings in the player. Off by
   // default: skipping without asking would surprise users who watch the
