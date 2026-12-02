@@ -486,6 +486,9 @@ fun DetailsEpisodeCard(
             maxLines = 1,
           )
         }
+        // 1.0.13 fix: MaterialTheme.colorScheme is @Composable — it cannot
+        // be read inside drawBehind (DrawScope). Read it here instead.
+        val notchColor = MaterialTheme.colorScheme.background
         Box(
           modifier =
             Modifier.width(1.dp)
@@ -501,12 +504,12 @@ fun DetailsEpisodeCard(
                 // Punched notches on the card's edges (row padding = 12dp).
                 val notchR = 6.dp.toPx()
                 drawCircle(
-                  color = MaterialTheme.colorScheme.background,
+                  color = notchColor,
                   radius = notchR,
                   center = Offset(size.width / 2f, -12.dp.toPx()),
                 )
                 drawCircle(
-                  color = MaterialTheme.colorScheme.background,
+                  color = notchColor,
                   radius = notchR,
                   center = Offset(size.width / 2f, size.height + 12.dp.toPx()),
                 )
