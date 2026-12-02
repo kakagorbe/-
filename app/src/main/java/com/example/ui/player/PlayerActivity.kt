@@ -718,6 +718,11 @@ class PlayerActivity : ComponentActivity() {
   private fun playAdjacentEpisode(targetNumber: Int, targetTitle: String) {
     if (targetNumber == episodeNumber) return
     resolveNextJob?.cancel()
+    // 1.0.6: the previous episode's watchdog is still armed (set by
+    // loadQualityAtIndex via restartBufferingWatchdog); without a reset
+    // here it could fire mid-resolve of the NEW episode and run
+    // tryFallbackToNextQuality for the OLD one, with a misleading toast.
+    resetBufferingWatchdog()
     isBufferingState = true
     resolveNextJob =
       lifecycleScope.launch {
@@ -975,16 +980,18 @@ class PlayerActivity : ComponentActivity() {
   //   key, so VLC starts from the beginning instead (the user can seek
   //   there). One key cannot carry both types, and Int honours two of
   //   the three players.
-  // - Subtitles, only when a subtitle URL is available: MX Player and
-  //   mpv-android take "subs" (Uri[]) + "subs.enable" (Uri[], the ones
-  //   shown immediately) + "subs.name" (String[]); VLC takes
-  //   "subtitles_location" (String, path of the subtitle file).
-  //   TODAY THERE IS NO SUBTITLE URL AT THE PLAYER LAYER: Filmjoo
-  //   returns one (subtitle_url) but StreamLink drops it and
-  //   PlayerQualityOption carries no subtitle field, so the call below
-  //   passes null and no subtitle extra is sent. Plumbing it needs a
-  //   subtitleUrl on StreamLink + the providers (group J's unified
-  //   model), not a change here.
+  // - Subtitles: NOT sent. MX Player and mpv-android take "subs"
+  //   (Uri[]) + "subs.enable" (Uri[], the ones shown immediately) +
+  //   "subs.name" (String[]); VLC takes "subtitles_location" (String,
+  //   path of the subtitle file). The branch that sent them was dead
+  //   and was removed in 1.0.6 — it could never run, because no
+  //   subtitle URL reaches the player layer: Filmjoo parses one
+  //   (FilmjooEpisodeEntry.subtitleUrl) but toStreamLinks drops it and
+  //   StreamLink has no subtitleUrl field, so PlayerQualityOption can
+  //   never carry one either. Plumbing it needs StreamLink.subtitleUrl
+  //   + the providers (the unified-model round), then a subtitleUrl on
+  //   PlayerQualityOption and an argument here; until then the external
+  //   player plays without subtitles.
   // - Headers are NOT sent: no documented extra carries Referer /
   //   User-Agent to MX Player, VLC or mpv-android. Links that only
   //   work with the in-app headers may therefore fail outside — the
@@ -992,7 +999,7 @@ class PlayerActivity : ComponentActivity() {
   // - MIME type: HLS playlists go as "application/x-mpegURL", .mkv as
   //   "video/x-matroska", everything else as "video/*" (the chooser
   //   then offers every video app, not just the ones above).
-  private fun openWithExternalPlayer(subtitleUrl: String? = null) {
+  private fun openWithExternalPlayer() {
     val option = qualityOptions.getOrNull(selectedQualityIndexState) ?: return
     val videoUri = Uri.parse(option.url)
     val mimeType =
@@ -1008,16 +1015,6 @@ class PlayerActivity : ComponentActivity() {
         setDataAndType(videoUri, mimeType)
         putExtra("title", "$animeTitle - $episodeTitle")
         putExtra("position", positionMs.toInt())
-        if (!subtitleUrl.isNullOrBlank()) {
-          val subtitleUri = Uri.parse(subtitleUrl)
-          val subtitleUris = arrayOf<android.os.Parcelable>(subtitleUri)
-          // MX Player + mpv-android.
-          putExtra("subs", subtitleUris)
-          putExtra("subs.enable", subtitleUris)
-          putExtra("subs.name", arrayOf(episodeTitle))
-          // VLC.
-          putExtra("subtitles_location", subtitleUrl)
-        }
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
       }
     try {
