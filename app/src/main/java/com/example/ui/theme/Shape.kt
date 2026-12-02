@@ -47,4 +47,24 @@ fun shapesForTheme(themeMode: AppThemeMode): Shapes =
         large = RoundedCornerShape(28.dp),
         extraLarge = RoundedCornerShape(40.dp),
       )
+    // 1.0.12: the four new themes reuse the existing shape families —
+    // soft for the warm/calm ones, mixed for violet, sharp for ocean.
+    AppThemeMode.GOLD -> MehrShapes
+    AppThemeMode.EMERALD_CINEMA -> MehrShapes
+    AppThemeMode.VIOLET_NIGHT ->
+      Shapes(
+        extraSmall = RoundedCornerShape(2.dp),
+        small = RoundedCornerShape(12.dp),
+        medium = RoundedCornerShape(20.dp),
+        large = RoundedCornerShape(28.dp),
+        extraLarge = RoundedCornerShape(40.dp),
+      )
+    AppThemeMode.OCEAN_CALM ->
+      Shapes(
+        extraSmall = RoundedCornerShape(2.dp),
+        small = RoundedCornerShape(4.dp),
+        medium = RoundedCornerShape(8.dp),
+        large = RoundedCornerShape(12.dp),
+        extraLarge = RoundedCornerShape(16.dp),
+      )
   }
