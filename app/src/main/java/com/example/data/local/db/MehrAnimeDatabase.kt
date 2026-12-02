@@ -31,7 +31,7 @@ import com.example.data.local.db.entity.WatchlistItemEntity
       // 1.0.2: "broken link" reports (new table, local only).
       BrokenLinkReportEntity::class,
     ],
-  version = 4,
+  version = 5,
   exportSchema = false,
 )
 abstract class MehrAnimeDatabase : RoomDatabase() {
@@ -159,6 +159,25 @@ abstract class MehrAnimeDatabase : RoomDatabase() {
         }
       }
 
+    /**
+     * 1.0.5: adds the `libraryStatus` column to `watchlist_items` only.
+     * Same safe shape as MIGRATION_2_3 / MIGRATION_3_4: one additive
+     * ALTER TABLE, no table is rebuilt and no row is deleted — users
+     * upgrading from v4 keep their whole watchlist, and every existing
+     * row reads as 'PLANNING' (the NOT NULL DEFAULT). No destructive
+     * fallback is used anywhere: losing the library on upgrade would
+     * be worse than a default status.
+     */
+    val MIGRATION_4_5 =
+      object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            "ALTER TABLE `watchlist_items` " +
+              "ADD COLUMN `libraryStatus` TEXT NOT NULL DEFAULT 'PLANNING'"
+          )
+        }
+      }
+
     @Volatile private var instance: MehrAnimeDatabase? = null
 
     fun getInstance(context: Context): MehrAnimeDatabase {
@@ -170,7 +189,7 @@ abstract class MehrAnimeDatabase : RoomDatabase() {
                 MehrAnimeDatabase::class.java,
                 DATABASE_NAME,
               )
-              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
               .build()
               .also { instance = it }
         }
