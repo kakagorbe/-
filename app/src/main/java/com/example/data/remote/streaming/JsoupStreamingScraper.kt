@@ -128,9 +128,10 @@ class JsoupStreamingScraper(
   // helpers — the old blocking execute() ignored coroutine cancellation,
   // so the 45 s resolve cap could not stop a hung scrape. Both callers
   // are inside suspend scrapeEpisodeStreams, so no caller changes.
-  // fetchTextCancellable throws the same IllegalStateExceptions
-  // ("HTTP ${code}" / "Empty response body (HTTP ${code})"), and the
-  // request URL is never embedded in an error (URLs can carry queries).
+  // fetchTextCancellable throws HttpStatusException for a non-2xx
+  // status ("HTTP ${code}") or IllegalStateException for an empty body,
+  // and the request URL is never embedded in an error (URLs can carry
+  // queries).
   private suspend fun fetchHtml(searchUrl: String, referer: String): String {
     val request =
       Request.Builder()
