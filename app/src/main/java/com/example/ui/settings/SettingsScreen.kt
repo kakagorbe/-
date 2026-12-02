@@ -28,11 +28,11 @@ import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.DataSaverOn
 import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -245,17 +245,6 @@ fun SettingsScreen(
               testTag = "settings_toggle_data_saver",
             )
 
-            SettingsGroupDivider()
-
-            // M-P12: the notifications setting finally has a toggle wired to it.
-            SettingsToggleRow(
-              icon = Icons.Outlined.Notifications,
-              title = stringResource(R.string.settings_notifications),
-              subtitle = stringResource(R.string.settings_notifications_desc),
-              checked = settings.notificationsEnabled,
-              onCheckedChange = viewModel::setNotificationsEnabled,
-              testTag = "settings_toggle_notifications",
-            )
           }
         }
       }
@@ -331,6 +320,50 @@ fun SettingsScreen(
               results = connectivityResults,
               isTesting = isTestingConnectivity,
               onRunTest = viewModel::runConnectivityTest,
+            )
+          }
+        }
+      }
+
+      // 3b. Playback sources (1.0.5): generic on/off per source, brand-free
+      // labels. These toggles only persist the choice; wiring them into
+      // probeProviders is wave 2.
+      item(key = "section_playback_sources") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          HomeSectionHeader(
+            title = stringResource(R.string.settings_section_playback_sources),
+            showSeeAll = false,
+          )
+          SettingsGroupCard {
+            SettingsToggleRow(
+              icon = Icons.Rounded.PlayArrow,
+              title = stringResource(R.string.settings_playback_source_1),
+              subtitle = stringResource(R.string.settings_playback_source_1_desc),
+              checked = settings.playbackSource1Enabled,
+              onCheckedChange = viewModel::setPlaybackSource1Enabled,
+              testTag = "settings_toggle_playback_source_1",
+            )
+
+            SettingsGroupDivider()
+
+            SettingsToggleRow(
+              icon = Icons.Rounded.PlayArrow,
+              title = stringResource(R.string.settings_playback_source_2),
+              subtitle = stringResource(R.string.settings_playback_source_2_desc),
+              checked = settings.playbackSource2Enabled,
+              onCheckedChange = viewModel::setPlaybackSource2Enabled,
+              testTag = "settings_toggle_playback_source_2",
+            )
+
+            SettingsGroupDivider()
+
+            SettingsToggleRow(
+              icon = Icons.Rounded.PlayArrow,
+              title = stringResource(R.string.settings_playback_source_3),
+              subtitle = stringResource(R.string.settings_playback_source_3_desc),
+              checked = settings.playbackSource3Enabled,
+              onCheckedChange = viewModel::setPlaybackSource3Enabled,
+              testTag = "settings_toggle_playback_source_3",
             )
           }
         }
