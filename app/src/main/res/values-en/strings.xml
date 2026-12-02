@@ -190,6 +190,8 @@
     <string name="settings_connectivity_err_unknown">Unknown error</string>
     <string name="settings_connectivity_code">Code %1$s</string>
     <string name="settings_connectivity_duration">%1$s ms</string>
+    <string name="settings_connectivity_host">Host: %1$s</string>
+    <string name="settings_connectivity_failover">failover active</string>
 
     <string name="settings_label_theme">App theme</string>
     <string name="settings_theme_emerald">Emerald</string>
