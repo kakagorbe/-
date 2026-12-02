@@ -47,6 +47,8 @@ import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -108,6 +110,8 @@ import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.remote.aniskip.SkipInterval
+import com.example.data.remote.aniskip.SkipKind
 import com.example.ui.components.localizeQualityLabel
 import com.example.ui.home.components.toPersianDigitsString
 import com.example.ui.home.components.toPersianNumber
@@ -121,6 +125,7 @@ private enum class PlayerSheetType {
   SPEED,
   SUBTITLE,
   QUALITY,
+  MORE,
 }
 
 private enum class GestureFeedbackKind {
@@ -160,6 +165,15 @@ fun PlayerScreen(
   upNextState: PlayerUpNextState? = null,
   onPlayNextNow: () -> Unit = {},
   onCancelUpNext: () -> Unit = {},
+  // 1.0.5: the skip window the current position falls in (null when
+  // outside any window), the auto-skip setting, and the external
+  // player action. All default to "feature off" so older callers keep
+  // compiling unchanged.
+  skipWindow: SkipInterval? = null,
+  autoSkipOpenings: Boolean = false,
+  onSkipWindow: (SkipInterval) -> Unit = {},
+  onAutoSkipOpeningsChanged: (Boolean) -> Unit = {},
+  onPlayWithExternalPlayer: () -> Unit = {},
   onBackClick: () -> Unit,
   onPlayPauseToggle: () -> Unit,
   onSeekTo: (Long) -> Unit,
@@ -989,9 +1003,62 @@ fun PlayerScreen(
                 onClick = onToggleLock,
                 testTag = "player_lock_chip",
               )
+
+              // 1.0.5: more menu — external player + auto-skip toggle.
+              PlayerControlPill(
+                icon = Icons.Rounded.MoreVert,
+                label = stringResource(R.string.player_more_options),
+                borderBrush = neonGlassBorderBrush,
+                onClick = { activeSheet = PlayerSheetType.MORE },
+                testTag = "player_more_chip",
+              )
             }
           }
         }
+      }
+    }
+
+    // 1.0.5: skip button, Netflix-style, bottom-end above the bottom
+    // bar. It shows only while the position is inside a window
+    // (skipWindow is null otherwise) — with auto-skip on it is rarely
+    // seen, because the position jumps past the window end; if the user
+    // seeks back into the window, this button is their way out. It
+    // stays visible when the controls auto-hide (like Netflix) and
+    // hides while locked, in an error state, or with a sheet open.
+    // It sits above the controls overlay in composition order, so the
+    // gradient never dims it. The Up Next card uses the same slot, but
+    // the two never coincide: Up Next only appears at STATE_ENDED,
+    // when the position is at/past every window end.
+    if (skipWindow != null && errorMessage == null && !isLocked && activeSheet == null) {
+      Button(
+        onClick = { onSkipWindow(skipWindow) },
+        shape = RoundedCornerShape(100.dp),
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = Color.White,
+            contentColor = Color.Black,
+          ),
+        modifier =
+          Modifier.align(Alignment.BottomEnd)
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 88.dp)
+            .minimumInteractiveComponentSize()
+            .testTag("player_skip_button"),
+      ) {
+        Text(
+          text =
+            stringResource(
+              if (skipWindow.kind == SkipKind.OPENING) R.string.player_skip_opening
+              else R.string.player_skip_ending
+            ),
+          maxLines = 1,
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Icon(
+          imageVector = Icons.Rounded.SkipNext,
+          contentDescription = null,
+          modifier = Modifier.size(18.dp),
+        )
       }
     }
 
@@ -1486,6 +1553,107 @@ fun PlayerScreen(
                 }
               }
             }
+            Spacer(modifier = Modifier.height(12.dp))
+          }
+        }
+      }
+
+      PlayerSheetType.MORE -> {
+        ModalBottomSheet(
+          onDismissRequest = { activeSheet = null },
+          containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+          Column(
+            modifier =
+              Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Text(
+              text = stringResource(R.string.player_more_options),
+              style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+
+            // External player: hands the current stream to another video
+            // app through a system chooser (same row style as quality).
+            Surface(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .minimumInteractiveComponentSize()
+                  .clip(RoundedCornerShape(16.dp))
+                  .clickable {
+                    activeSheet = null
+                    onPlayWithExternalPlayer()
+                  }
+                  .testTag("player_external_player_row"),
+              shape = RoundedCornerShape(16.dp),
+              color = MaterialTheme.colorScheme.surfaceContainerHigh,
+              border =
+                BorderStroke(
+                  width = 1.dp,
+                  color = MaterialTheme.colorScheme.outlineVariant,
+                ),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.OpenInNew,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(22.dp),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                  Text(
+                    text = stringResource(R.string.player_external_player),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                  Text(
+                    text = stringResource(R.string.player_external_player_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+            }
+
+            // Auto-skip openings/endings: persisted in the shared
+            // settings store (same row style as the subtitle toggle).
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(
+                modifier = Modifier.weight(1f).padding(end = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                Text(
+                  text = stringResource(R.string.player_auto_skip_openings),
+                  style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = stringResource(R.string.player_auto_skip_openings_desc),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              Switch(
+                checked = autoSkipOpenings,
+                onCheckedChange = onAutoSkipOpeningsChanged,
+                colors =
+                  SwitchDefaults.colors(
+                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                    checkedTrackColor = MaterialTheme.colorScheme.primary,
+                  ),
+                modifier = Modifier.testTag("player_auto_skip_toggle"),
+              )
+            }
+
             Spacer(modifier = Modifier.height(12.dp))
           }
         }
