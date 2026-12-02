@@ -216,8 +216,6 @@
     <string name="settings_enable_subtitles_desc">Show subtitles automatically when video playback starts</string>
     <string name="settings_data_saver">Data saver</string>
     <string name="settings_data_saver_desc">Reduce data usage for images and videos</string>
-    <string name="settings_notifications">Notifications</string>
-    <string name="settings_notifications_desc">Show download completion notifications</string>
 
     <string name="settings_clear_image_cache">Clear image cache</string>
     <string name="settings_clear_image_cache_desc">Delete temporary poster and banner files (%1$s)</string>
@@ -319,7 +317,7 @@
     <string name="details_season_third">Season 3</string>
     <string name="details_share">Share</string>
     <string name="cd_share_anime">Share anime</string>
-    <string name="details_share_text">Watch “%1$s” on Mehr Anime:\n%2$s</string>
+    <string name="details_share_text">Watch “%1$s” on Mehr Anime</string>
     <string name="details_related_anime_title">Related Anime</string>
     <string name="cd_episode_downloaded">Download completed</string>
     <string name="cd_episode_downloading">Downloading</string>
