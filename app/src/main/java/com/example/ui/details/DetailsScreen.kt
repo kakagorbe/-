@@ -70,15 +70,21 @@ import com.example.data.remote.streaming.StreamAudioType
 import com.example.data.remote.streaming.StreamingSource
 import com.example.domain.model.Anime
 import com.example.domain.model.Episode
+import com.example.domain.model.WatchlistStatus
 import com.example.ui.components.MehrToastHost
 import com.example.ui.components.rememberMehrToastState
 import com.example.ui.details.components.DetailsActionSection
+import com.example.ui.details.components.DetailsCharactersRow
+import com.example.ui.details.components.DetailsCountdownCard
 import com.example.ui.details.components.DetailsEpisodeCard
 import com.example.ui.details.components.DetailsHeroHeader
 import com.example.ui.details.components.DetailsLoadingShimmer
 import com.example.ui.details.components.DetailsRelatedAnimeRow
 import com.example.ui.details.components.DetailsSeasonTabsRow
+import com.example.ui.details.components.DetailsStudioRow
 import com.example.ui.details.components.DetailsSynopsisCard
+import com.example.ui.details.components.DetailsTrailerCard
+import com.example.ui.details.components.DetailsWatchlistStatusRow
 import com.example.ui.home.components.HomeSectionHeader
 import com.example.ui.home.components.toPersianNumber
 import com.example.ui.player.PlayerActivity
@@ -107,6 +113,9 @@ fun DetailsScreen(
   val streamResolutionState by viewModel.streamResolutionState.collectAsStateWithLifecycle()
   var mappingDialogTarget by remember { mutableStateOf<StreamResolutionState.Failed?>(null) }
   var pendingDownloadTarget by remember { mutableStateOf<Episode?>(null) }
+  // 1.0.5: library-status dialog (same AlertDialog + radio-row pattern
+  // as the download quality picker below).
+  var statusDialogOpen by remember { mutableStateOf(false) }
   val toastState = rememberMehrToastState()
 
   val notificationPermissionLauncher =
@@ -174,6 +183,19 @@ fun DetailsScreen(
         context.getString(
           if (nowInWatchlist) R.string.details_watchlist_added_toast
           else R.string.details_watchlist_removed_toast
+        )
+      )
+    }
+  }
+
+  // 1.0.5: the status toast comes only from the stored result, never
+  // optimistically on tap — same rule as the watchlist toggle above.
+  LaunchedEffect(Unit) {
+    viewModel.watchlistStatusChanged.collect { status ->
+      toastState.show(
+        context.getString(
+          R.string.library_status_updated,
+          context.getString(status.labelRes),
         )
       )
     }
@@ -387,8 +409,58 @@ fun DetailsScreen(
             )
           }
 
+          // 1.0.5: library status — only while the anime is in the
+          // watchlist. The row shows the current status; the dialog
+          // (below, same pattern as the quality picker) changes it.
+          if (state.isInWatchlist) {
+            item(key = "details_watchlist_status") {
+              DetailsWatchlistStatusRow(
+                currentStatus = state.watchlistStatus ?: WatchlistStatus.PLANNING,
+                onChangeStatusClick = { statusDialogOpen = true },
+              )
+            }
+          }
+
+          // 1.0.5: countdown to the next episode — only for a
+          // currently-airing anime with a known future airing time.
+          // A null timeUntilAiringSec means "unknown", never "now".
+          val nextAiring = anime.nextAiringEpisode
+          if (nextAiring != null &&
+            nextAiring.timeUntilAiringSec != null &&
+            nextAiring.timeUntilAiringSec > 0L
+          ) {
+            item(key = "details_next_airing") {
+              DetailsCountdownCard(nextAiring = nextAiring)
+            }
+          }
+
           item(key = "details_synopsis") {
             DetailsSynopsisCard(description = anime.description)
+          }
+
+          // 1.0.5: animation studio (already in the details query +
+          // mapper) and trailer (separate extras query — the card is
+          // hidden until the extras land, so the screen never waits
+          // on them).
+          anime.studioName?.takeIf { it.isNotBlank() }?.let { studioName ->
+            item(key = "details_studio") {
+              DetailsStudioRow(studioName = studioName)
+            }
+          }
+
+          anime.trailer?.takeIf { it.watchUrl != null }?.let { trailer ->
+            item(key = "details_trailer") {
+              DetailsTrailerCard(
+                trailer = trailer,
+                onWatchTrailer = { url ->
+                  runCatching {
+                    context.startActivity(
+                      Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                    )
+                  }
+                },
+              )
+            }
           }
 
           item(key = "details_seasons") {
@@ -478,6 +550,14 @@ fun DetailsScreen(
             }
           }
 
+          // 1.0.5: characters (separate extras query — hidden until
+          // the extras land). Relations below were already a row.
+          if (anime.characters.isNotEmpty()) {
+            item(key = "details_characters") {
+              DetailsCharactersRow(characters = anime.characters)
+            }
+          }
+
           if (anime.relations.isNotEmpty()) {
             item(key = "details_related_anime") {
               DetailsRelatedAnimeRow(
@@ -544,6 +624,21 @@ fun DetailsScreen(
       )
     }
 
+    // 1.0.5: library-status picker (same AlertDialog + radio-row
+    // pattern as the quality picker above). The status is saved only
+    // on confirm, and the toast comes from the ViewModel result.
+    if (statusDialogOpen) {
+      val successState = uiState as? DetailsUiState.Success
+      WatchlistStatusDialog(
+        currentStatus = successState?.watchlistStatus ?: WatchlistStatus.PLANNING,
+        onConfirm = { status ->
+          statusDialogOpen = false
+          viewModel.setWatchlistStatus(status)
+        },
+        onDismiss = { statusDialogOpen = false },
+      )
+    }
+
     // Custom Title Mapping Dialog (persists to Room TitleMappingEntity & retries)
     val mappingFailed = mappingDialogTarget
     if (mappingFailed != null) {
@@ -599,6 +694,73 @@ private fun highestWatchedText(
       toPersianNumber(highest.episodeNumber),
     )
   }
+}
+
+@Composable
+private fun WatchlistStatusDialog(
+  currentStatus: WatchlistStatus,
+  onConfirm: (WatchlistStatus) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  var selected by remember(currentStatus) { mutableStateOf(currentStatus) }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    title = {
+      Text(
+        text = stringResource(R.string.library_status_dialog_title),
+        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+      )
+    },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        WatchlistStatus.entries.forEach { status ->
+          Row(
+            modifier =
+              Modifier.fillMaxWidth()
+                .selectable(
+                  selected = selected == status,
+                  onClick = { selected = status },
+                  role = Role.RadioButton,
+                )
+                .minimumInteractiveComponentSize()
+                .testTag("watchlist_status_option_${status.name.lowercase()}"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            RadioButton(
+              selected = selected == status,
+              onClick = { selected = status },
+            )
+            Text(
+              text = stringResource(status.labelRes),
+              style = MaterialTheme.typography.bodyLarge,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+          }
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = { onConfirm(selected) },
+        shape = RoundedCornerShape(100.dp),
+        modifier =
+          Modifier.minimumInteractiveComponentSize().testTag("watchlist_status_confirm"),
+      ) {
+        Text(text = stringResource(R.string.action_save))
+      }
+    },
+    dismissButton = {
+      TextButton(
+        onClick = onDismiss,
+        modifier = Modifier.minimumInteractiveComponentSize().testTag("watchlist_status_cancel"),
+      ) {
+        Text(text = stringResource(R.string.action_cancel))
+      }
+    },
+  )
 }
 
 @Composable
