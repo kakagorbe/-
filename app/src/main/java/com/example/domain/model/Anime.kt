@@ -70,6 +70,14 @@ data class Episode(
    * "قسمت N" — no source provides real Persian episode titles.
    */
   val seasonNumber: Int? = null,
+  /**
+   * 1.0.12: file size in bytes when the source reports one (Animex
+   * download groups carry it; Filmjoo episode entries carry it as a
+   * string, parsed by the repository). Null when unknown (Bolbol Jan
+   * reports none) — the UI hides the size line then instead of
+   * guessing.
+   */
+  val fileSizeBytes: Long? = null,
 )
 
 data class RelatedAnime(
@@ -82,27 +90,6 @@ data class RelatedAnime(
   val episodesCount: Int?,
   val seasonYear: Int?,
 )
-
-/**
- * 1.0.5: trailer of an anime, from the Animex `/extras` endpoint (1.0.10;
- * it used to come from AniList `Media.trailer`). [videoId] is the
- * site's own id (e.g. the YouTube video id); [watchUrl] is null for
- * sites the app does not know how to open — the trailer card is hidden
- * then.
- */
-data class AnimeTrailer(
-  val site: String,
-  val videoId: String,
-  val thumbnailUrl: String? = null,
-) {
-  val watchUrl: String?
-    get() =
-      when (site.lowercase()) {
-        "youtube" -> "https://www.youtube.com/watch?v=$videoId"
-        "dailymotion" -> "https://www.dailymotion.com/video/$videoId"
-        else -> null
-      }
-}
 
 /**
  * 1.0.5: one character of an anime, from the Animex `/extras` endpoint
@@ -145,11 +132,9 @@ data class Anime(
   val studioName: String? = null,
   val episodes: List<Episode> = emptyList(),
   val relations: List<RelatedAnime> = emptyList(),
-  // 1.0.5: trailer + characters — null / empty until the extras fetch
-  // fills them in (see AnimeTrailer / AnimeCharacter). The details UI
-  // hides both sections while they are absent, so an anime without them
-  // still renders exactly as before.
-  val trailer: AnimeTrailer? = null,
+  // 1.0.5: characters — empty until the extras fetch fills them in
+  // (see AnimeCharacter). 1.0.12: the trailer is gone entirely (Amin
+  // asked to remove it) — no trailer field any more.
   val characters: List<AnimeCharacter> = emptyList(),
 ) {
   val titleCandidates: List<String>
