@@ -78,6 +78,17 @@ data class StreamLink(
    * subtitle branch stays skipped.
    */
   val subtitleUrl: String? = null,
+  /**
+   * 1.0.11: BCP 47 language of this stream's audio when the source states
+   * it ("ja", "en", …); null when the source says nothing about the
+   * language. Today all three sources leave it null — Filmjoo only says
+   * "original" vs dubbed, animex only says sub vs dub, Bolbol Jan says
+   * nothing — so the resolver treats null as "unknown, keep in place"
+   * and the real language choice happens in the player (ExoPlayer's
+   * audio-track selection on the file's own tracks). Never Persian dub:
+   * dub links are dropped at parse time and must never be relabelled.
+   */
+  val audioLanguage: String? = null,
 )
 
 /**
