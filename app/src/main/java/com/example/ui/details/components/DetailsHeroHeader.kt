@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
@@ -53,7 +55,9 @@ import com.example.ui.home.components.neonEdgeGlow
 import com.example.ui.home.components.parseHexColorOrNull
 import com.example.ui.home.components.rememberNeonPulseAlpha
 import com.example.ui.home.components.toPersianNumber
+import com.example.ui.theme.HeroFrame
 import com.example.ui.theme.LocalMehrColors
+import com.example.ui.theme.LocalMehrThemeStyle
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -69,10 +73,16 @@ fun DetailsHeroHeader(
   modifier: Modifier = Modifier,
 ) {
   val mehrColors = LocalMehrColors.current
+  // 1.0.13 (Phase 3): the hero is framed per theme — double gold
+  // frame (Royal / Emerald Cinema / Blend / Gold), cut corners +
+  // glow (Crimson / Neon), glass (Violet / Glass), thick white
+  // frame + red shadow (Manga). The banner layout itself is
+  // untouched; only its framing changes.
+  val themeStyle = LocalMehrThemeStyle.current
   val pulseAlpha = rememberNeonPulseAlpha()
   val bgColor = MaterialTheme.colorScheme.background
   val accentColor = parseHexColorOrNull(anime.accentColorHex) ?: MaterialTheme.colorScheme.primary
-  val posterShape = RoundedCornerShape(20.dp)
+  val posterShape = themeStyle.posterShape
   // m-P13: shared placeholder/error/fallback paint for banner and poster.
   val imageFallback = ColorPainter(MaterialTheme.colorScheme.surfaceContainerLow)
 
@@ -113,6 +123,61 @@ fun DetailsHeroHeader(
               )
             )
       )
+
+      // 1.0.13: double gold frame — outer gold rule at the banner's
+      // edge + an inset gold rule (the "curtain frame") + a gold line
+      // along the banner's bottom. Glass themes get a translucent
+      // white rule instead.
+      if (themeStyle.heroFrame == HeroFrame.DOUBLE_GOLD) {
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .padding(6.dp)
+              .border(
+                width = 1.dp,
+                color = mehrColors.goldAccent.copy(alpha = 0.7f),
+                shape = RoundedCornerShape(8.dp),
+              )
+        )
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .padding(10.dp)
+              .border(
+                width = 1.dp,
+                color = mehrColors.goldAccent.copy(alpha = 0.35f),
+                shape = RoundedCornerShape(6.dp),
+              )
+        )
+        Box(
+          modifier =
+            Modifier.align(Alignment.BottomCenter)
+              .fillMaxWidth()
+              .height(2.dp)
+              .background(
+                Brush.horizontalGradient(
+                  colors =
+                    listOf(
+                      Color.Transparent,
+                      mehrColors.goldAccent.copy(alpha = 0.9f),
+                      Color.Transparent,
+                    )
+                )
+              )
+        )
+      }
+      if (themeStyle.heroFrame == HeroFrame.GLASS) {
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .padding(6.dp)
+              .border(
+                width = 1.dp,
+                color = Color.White.copy(alpha = 0.25f),
+                shape = RoundedCornerShape(12.dp),
+              )
+        )
+      }
 
       // Top overlay glassmorphic back button
       Surface(
@@ -162,13 +227,49 @@ fun DetailsHeroHeader(
               animatedVisibilityScope = animatedVisibilityScope,
             )
             .clip(posterShape)
-            .neonEdgeGlow(
-              shape = posterShape,
-              enabled = true,
-              accentColor = MaterialTheme.colorScheme.primary,
-              secondaryAccent = accentColor,
-              pulseAlpha = pulseAlpha,
-              borderWidth = 1.dp,
+            .then(
+              when (themeStyle.heroFrame) {
+                // Cut corners + glow edge in the theme's glow colour.
+                HeroFrame.CLIPPED ->
+                  Modifier.neonEdgeGlow(
+                    shape = posterShape,
+                    enabled = true,
+                    accentColor = themeStyle.glowColor ?: MaterialTheme.colorScheme.primary,
+                    secondaryAccent = accentColor,
+                    pulseAlpha = pulseAlpha,
+                    borderWidth = 1.dp,
+                  )
+                // Thick white frame + red offset shadow.
+                HeroFrame.THICK_WHITE ->
+                  Modifier.shadow(
+                    elevation = 8.dp,
+                    shape = posterShape,
+                    spotColor = Color(0xFFE62E2E),
+                    ambientColor = Color(0xFFE62E2E),
+                  ).border(
+                    width = 1.6.dp,
+                    color = Color.White,
+                    shape = posterShape,
+                  )
+                // Double-gold themes: a gold frame on the poster itself.
+                HeroFrame.DOUBLE_GOLD ->
+                  Modifier.border(
+                    width = 1.5.dp,
+                    color = mehrColors.goldAccent.copy(alpha = 0.85f),
+                    shape = posterShape,
+                  )
+                // Glass and unframed themes keep the existing glow.
+                HeroFrame.GLASS,
+                HeroFrame.NONE ->
+                  Modifier.neonEdgeGlow(
+                    shape = posterShape,
+                    enabled = true,
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    secondaryAccent = accentColor,
+                    pulseAlpha = pulseAlpha,
+                    borderWidth = 1.dp,
+                  )
+              }
             ),
       )
 
