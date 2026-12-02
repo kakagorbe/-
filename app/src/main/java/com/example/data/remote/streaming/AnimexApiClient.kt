@@ -4,6 +4,7 @@ import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.common.fetchTextCancellable
 import com.example.data.remote.common.safeNetworkCall
 import com.example.domain.model.Anime
+import com.example.domain.model.AnimeCharacter
 import com.example.domain.model.AnimeFormat
 import com.example.domain.model.AnimeStatus
 import com.example.domain.model.Episode
@@ -112,6 +113,40 @@ data class AnimexHome(
   val featured: List<AnimexHomeItem>,
   val latestEpisodes: List<AnimexHomeItem>,
   val popularWeek: List<AnimexHomeItem>,
+)
+
+/**
+ * 1.0.10: server sorts for `/wp-json/app/v1/items`. ONLY these two exist
+ * server-side (verified live 2026-12-02) — `popular` / `trending` answer
+ * with an error response, so they are deliberately not offered here.
+ */
+enum class AnimexItemsSort(val param: String) {
+  LATEST("latest"),
+  RATING("rating"),
+}
+
+/** 1.0.10: server airing filter for `/wp-json/app/v1/items`. */
+enum class AnimexAiring(val param: String) {
+  AIRING("airing"),
+  ENDED("ended"),
+}
+
+/** 1.0.10: one page of `/wp-json/app/v1/items`. */
+data class AnimexItemsPage(
+  val items: List<AnimexHomeItem>,
+  val hasNextPage: Boolean,
+  val totalPages: Int,
+)
+
+/**
+ * 1.0.10: trailer + characters for one item (`/items/{id}/extras`).
+ * Parsed defensively — the endpoint is best-effort and any of its fields
+ * may be absent, so a missing trailer is null (not an error) and a
+ * missing/odd characters list is empty.
+ */
+data class AnimexExtras(
+  val trailerVideoId: String?,
+  val characters: List<AnimeCharacter>,
 )
 
 data class AnimexEpisodeEntry(
@@ -319,6 +354,127 @@ class AnimexApiClient(
     }
 
   /**
+   * 1.0.10: the weekly schedule (`GET $ANIMEX_BASE/wp-json/app/v1/schedule`,
+   * verified live 2026-12-02). `data` holds 7 days (day 0 = شنبه) of
+   * items in the same shape as home items, plus `latest_episode` as an
+   * object `{season, number, at}`. Returns the items flattened in day
+   * order as returned, deduped by id (an item airing twice in a week
+   * appears once, at its first day). Never throws: any failure is a
+   * [NetworkResult.Error].
+   */
+  suspend fun fetchSchedule(): NetworkResult<List<AnimexHomeItem>> =
+    withContext(Dispatchers.IO) {
+      safeNetworkCall {
+        val root = JSONObject(fetchText("$ANIMEX_BASE/wp-json/app/v1/schedule"))
+        val data = root.optJSONArray("data") ?: JSONArray()
+        val seenIds = HashSet<Int>()
+        buildList {
+          for (d in 0 until data.length()) {
+            val day = data.opt(d) ?: continue
+            // Each day is either an array of items directly, or an object
+            // carrying the array under `items` / `data` / `list` — or, in
+            // the degenerate case, a single item object itself.
+            val itemsArray: JSONArray? =
+              when (day) {
+                is JSONArray -> day
+                is JSONObject ->
+                  day.optJSONArray("items")
+                    ?: day.optJSONArray("data")
+                    ?: day.optJSONArray("list")
+                    ?: if (day.has("id")) JSONArray().put(day) else null
+                else -> null
+              }
+            for (item in parseHomeItems(itemsArray)) {
+              if (seenIds.add(item.id)) add(item)
+            }
+          }
+        }
+      }
+    }
+
+  /**
+   * 1.0.10: one catalogue page (`GET $ANIMEX_BASE/wp-json/app/v1/items`,
+   * verified live 2026-12-02). Always `type=anime`; [sort] is one of the
+   * two server sorts (there is no popularity/trending sort); [airing],
+   * [genre] (Persian, server-side) and [year] are optional filters.
+   * Pagination comes from `meta.total_pages`. Never throws: any failure
+   * is a [NetworkResult.Error].
+   */
+  suspend fun fetchItemsPage(
+    sort: AnimexItemsSort = AnimexItemsSort.LATEST,
+    airing: AnimexAiring? = null,
+    genre: String? = null,
+    year: Int? = null,
+    page: Int = 1,
+    perPage: Int = ITEMS_PER_PAGE,
+  ): NetworkResult<AnimexItemsPage> =
+    withContext(Dispatchers.IO) {
+      safeNetworkCall {
+        val params =
+          buildList {
+            add("type=anime")
+            add("sort=${sort.param}")
+            add("per_page=${perPage.coerceIn(1, 100)}")
+            add("page=${page.coerceAtLeast(1)}")
+            airing?.let { add("airing=${it.param}") }
+            genre?.takeIf { it.isNotBlank() }?.let {
+              add("genre=${URLEncoder.encode(it.trim(), "UTF-8")}")
+            }
+            year?.takeIf { it > 0 }?.let { add("year=$it") }
+          }
+        val root =
+          JSONObject(fetchText("$ANIMEX_BASE/wp-json/app/v1/items?${params.joinToString("&")}"))
+        val items = parseHomeItems(root.optJSONArray("data"))
+        val meta = root.optJSONObject("meta")
+        val totalPages = meta?.optInt("total_pages")?.takeIf { it > 0 }
+        val currentPage = meta?.optInt("page")?.takeIf { it > 0 } ?: page.coerceAtLeast(1)
+        AnimexItemsPage(
+          items = items,
+          // With meta, hasNext follows total_pages; without meta (older
+          // shape), a full page hints there may be more.
+          hasNextPage =
+            if (totalPages != null) currentPage < totalPages
+            else items.size >= perPage,
+          totalPages = totalPages ?: 1,
+        )
+      }
+    }
+
+  /**
+   * 1.0.10: the genre list (`GET $ANIMEX_BASE/wp-json/app/v1/genres`,
+   * verified live 2026-12-02). `data.all` maps Persian genre name to
+   * title count; the names come back most-populated first. Never throws:
+   * any failure is a [NetworkResult.Error]; an unexpected shape is an
+   * empty success, not an error.
+   */
+  suspend fun fetchGenres(): NetworkResult<List<String>> =
+    withContext(Dispatchers.IO) {
+      safeNetworkCall {
+        val root = JSONObject(fetchText("$ANIMEX_BASE/wp-json/app/v1/genres"))
+        val data = root.optJSONObject("data") ?: JSONObject()
+        val all = data.optJSONObject("all")
+        if (all != null) {
+          val counted = ArrayList<Pair<String, Int>>()
+          val keys = all.keys()
+          while (keys.hasNext()) {
+            val name = keys.next()
+            if (name.isNotBlank()) counted.add(name to all.optInt(name, 0))
+          }
+          counted.sortedByDescending { it.second }.map { it.first }
+        } else {
+          // Fallback shape: a plain array of genre names.
+          val array = data.optJSONArray("genres") ?: data.optJSONArray("data")
+          if (array == null) emptyList()
+          else buildList {
+            for (i in 0 until array.length()) {
+              array.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+            }
+          }
+        }
+      }
+    }
+
+  /**
    * 1.0.9: full item for the details page of a fallback (negative-id)
    * home item (`GET $ANIMEX_BASE/wp-json/app/v1/items/{id}`, verified
    * live 2026-12-02). Same fields as a home item, plus `episodes_total`
@@ -333,6 +489,102 @@ class AnimexApiClient(
           ?: throw NoSuchElementException("Animex item $itemId not found.")
       }
     }
+
+  /**
+   * 1.0.10: ALL episode entries of one item, across all download groups,
+   * sub-only (same [parseGroupSources] + season derivation as episode
+   * resolve). Sorted by season, then episode number, then preferred
+   * quality first (720p, 1080p, 480p — see [animexQualityRank]), so the
+   * repository can group them into domain episodes directly. An item
+   * with no download groups is an empty success (the repository falls
+   * back to 1..aired). Never throws: any failure is a
+   * [NetworkResult.Error].
+   */
+  suspend fun fetchItemAllEpisodes(
+    itemId: Int,
+  ): NetworkResult<List<AnimexEpisodeEntry>> =
+    withContext(Dispatchers.IO) {
+      safeNetworkCall {
+        fetchItemGroups(itemId)
+          .flatMap { it.second }
+          .sortedWith(
+            compareBy<AnimexEpisodeEntry> { it.seasonNumber }
+              .thenBy { it.episodeNumber }
+              .thenByDescending { animexQualityRank(it.quality) }
+          )
+      }
+    }
+
+  /**
+   * 1.0.10: trailer + characters for one item
+   * (`GET $ANIMEX_BASE/wp-json/app/v1/items/{id}/extras`, verified to
+   * exist 2026-12-01). Parsed defensively: the endpoint's exact field
+   * shapes were not pinned down live, so the trailer is read from
+   * `trailer` as an object (`video_id` / `youtube_id` / `id` / `key`) or
+   * a bare string, and characters from a `characters` array with
+   * best-effort key fallbacks (`name`, `image` / `image_url`,
+   * `voice_actor` …). Anything missing yields null / an empty list —
+   * never an error, never a throw. The repository maps the domain
+   * [AnimeCharacter]s / trailer from here.
+   */
+  suspend fun fetchItemExtras(itemId: Int): NetworkResult<AnimexExtras> =
+    withContext(Dispatchers.IO) {
+      safeNetworkCall {
+        val root = JSONObject(fetchText("$ANIMEX_BASE/wp-json/app/v1/items/$itemId/extras"))
+        val data = root.optJSONObject("data") ?: root.optJSONObject("extras") ?: JSONObject()
+        AnimexExtras(
+          trailerVideoId = parseTrailerVideoId(data),
+          characters = parseExtrasCharacters(data),
+        )
+      }
+    }
+
+  private fun parseTrailerVideoId(data: JSONObject): String? {
+    val trailer = data.opt("trailer") ?: data.opt("trailer_id") ?: return null
+    if (trailer is String) return trailer.takeIf { it.isNotBlank() }
+    if (trailer is JSONObject) {
+      for (key in listOf("video_id", "youtube_id", "videoId", "youtubeId", "id", "key")) {
+        trailer.optString(key).takeIf { it.isNotBlank() }?.let { return it }
+      }
+      // A full watch URL still carries the id.
+      trailer.optString("url").takeIf { it.isNotBlank() }?.let { url ->
+        Regex("""[?&]v=([\w-]{6,})""").find(url)?.groupValues?.getOrNull(1)?.let { return it }
+        url.substringAfterLast("/").takeIf { it.isNotBlank() }?.let { return it }
+      }
+    }
+    return null
+  }
+
+  private fun parseExtrasCharacters(data: JSONObject): List<AnimeCharacter> {
+    val array =
+      data.optJSONArray("characters")
+        ?: data.optJSONArray("cast")
+        ?: return emptyList()
+    return buildList {
+      for (i in 0 until array.length()) {
+        val obj = array.optJSONObject(i) ?: continue
+        val name = obj.optString("name").takeIf { it.isNotBlank() } ?: continue
+        add(
+          AnimeCharacter(
+            id = obj.optInt("id", 0),
+            name = name,
+            nativeName =
+              obj.optString("native_name").takeIf { it.isNotBlank() }
+                ?: obj.optString("name_native").takeIf { it.isNotBlank() },
+            role = obj.optString("role").takeIf { it.isNotBlank() } ?: "SUPPORTING",
+            imageUrl =
+              obj.optString("image").takeIf { it.isNotBlank() }
+                ?: obj.optString("image_url").takeIf { it.isNotBlank() }
+                ?: obj.optString("poster").takeIf { it.isNotBlank() },
+            voiceActorName =
+              obj.optString("voice_actor").takeIf { it.isNotBlank() }
+                ?: obj.optString("voice_actor_name").takeIf { it.isNotBlank() }
+                ?: obj.optString("voiceActor").takeIf { it.isNotBlank() },
+          )
+        )
+      }
+    }
+  }
 
   private fun parseHomeItems(array: JSONArray?): List<AnimexHomeItem> {
     if (array == null) return emptyList()
@@ -363,7 +615,15 @@ class AnimexApiClient(
       poster = obj.optString("poster").takeIf { it.isNotBlank() },
       year = obj.optInt("year").takeIf { it != 0 },
       genres = genres,
-      malRate = if (obj.isNull("mal_rate")) null else obj.optDouble("mal_rate"),
+      // 1.0.10: optDouble returns 0.0 when the key is absent — the same
+      // "no rating becomes 0" bug Filmjoo had (fixed in 1.0.6). Check
+      // presence first so a missing mal_rate stays null (unknown).
+      malRate =
+        if (obj.has("mal_rate") && !obj.isNull("mal_rate")) {
+          obj.optDouble("mal_rate").takeIf { !it.isNaN() }
+        } else {
+          null
+        },
       episodesAired = obj.optInt("episodes_aired").takeIf { it != 0 },
       episodesTotal = obj.optInt("episodes_total").takeIf { it != 0 },
       seasons = obj.optInt("seasons").takeIf { it != 0 },
@@ -371,7 +631,17 @@ class AnimexApiClient(
       subStatus = obj.optString("sub_status").takeIf { it.isNotBlank() },
       backdrop = obj.optString("backdrop").takeIf { it.isNotBlank() },
       synopsis = obj.optString("synopsis").takeIf { it.isNotBlank() },
-      latestEpisode = obj.optInt("latest_episode").takeIf { it != 0 },
+      // 1.0.10: latest_episode is an int in list responses but an object
+      // {season, number, at} in the schedule — read the number either way.
+      latestEpisode =
+        when {
+          obj.isNull("latest_episode") -> null
+          obj.opt("latest_episode") is JSONObject ->
+            obj.optJSONObject("latest_episode")?.optInt("number")?.takeIf { it != 0 }
+          obj.opt("latest_episode") is Number ->
+            (obj.opt("latest_episode") as Number).toInt().takeIf { it != 0 }
+          else -> obj.optInt("latest_episode").takeIf { it != 0 }
+        },
     )
   }
 
@@ -386,21 +656,8 @@ class AnimexApiClient(
     episodeNumber: Int,
     preferredSeason: Int?,
   ): List<AnimexEpisodeEntry> {
-    val body = fetchText("$ANIMEX_BASE/wp-json/app/v1/items/$itemId")
-    val root = JSONObject(body)
-    val data = root.optJSONObject("data") ?: return emptyList()
-    val groups = data.optJSONArray("download_groups") ?: JSONArray()
-
     // Parse every group first: season derivation needs the group index.
-    val groupedEntries = ArrayList<Pair<Int, List<AnimexEpisodeEntry>>>()
-    for (g in 0 until groups.length()) {
-      val group = groups.optJSONObject(g) ?: continue
-      val groupTitle = group.optString("title")
-      val season = seasonNumberFromGroupTitle(groupTitle, g + 1)
-      val groupNote = group.optString("note")
-      val entries = parseGroupSources(group, season, groupNote)
-      if (entries.isNotEmpty()) groupedEntries.add(season to entries)
-    }
+    val groupedEntries = fetchItemGroups(itemId)
     if (groupedEntries.isEmpty()) return emptyList()
 
     val matchingSeason =
@@ -411,6 +668,33 @@ class AnimexApiClient(
       }
     val pool = matchingSeason ?: groupedEntries.flatMap { it.second }
     return pool.filter { it.episodeNumber == episodeNumber }
+  }
+
+  /**
+   * Fetches one item's download groups and parses each group's quality
+   * sources into episode entries. Returns (derived season, entries) per
+   * group that yielded at least one subtitled entry, in group order.
+   * Shared by episode resolve ([fetchItemEpisodes]) and the details page
+   * ([fetchItemAllEpisodes]).
+   */
+  private suspend fun fetchItemGroups(
+    itemId: Int,
+  ): List<Pair<Int, List<AnimexEpisodeEntry>>> {
+    val body = fetchText("$ANIMEX_BASE/wp-json/app/v1/items/$itemId")
+    val root = JSONObject(body)
+    val data = root.optJSONObject("data") ?: return emptyList()
+    val groups = data.optJSONArray("download_groups") ?: JSONArray()
+
+    return buildList {
+      for (g in 0 until groups.length()) {
+        val group = groups.optJSONObject(g) ?: continue
+        val groupTitle = group.optString("title")
+        val season = seasonNumberFromGroupTitle(groupTitle, g + 1)
+        val groupNote = group.optString("note")
+        val entries = parseGroupSources(group, season, groupNote)
+        if (entries.isNotEmpty()) add(season to entries)
+      }
+    }
   }
 
   /** Parses the quality sources of one download group into episode entries. */
@@ -424,7 +708,10 @@ class AnimexApiClient(
       for (i in 0 until sources.length()) {
         val source = sources.optJSONObject(i) ?: continue
         // Only free, unlocked sources: paid/locked entries are unusable.
-        if (source.optString("access") != "free") continue
+        // 1.0.10: the access check only applies when the field is present
+        // — a source without an `access` field used to be dropped here
+        // even though it was perfectly usable.
+        if (source.has("access") && source.optString("access") != "free") continue
         if (source.optBoolean("locked", false)) continue
         val quality = source.optString("resolution").takeIf { it.isNotBlank() }
           ?: source.optString("label").takeIf { it.isNotBlank() }
@@ -508,6 +795,8 @@ class AnimexApiClient(
     // animex links carry no token/expiry, so a longer cache is safe.
     private const val EPISODE_CACHE_TTL_MS = 30 * 60 * 1000L
     private const val MAX_CACHE_ENTRIES = 32
+    // 1.0.10: catalogue page size for fetchItemsPage.
+    private const val ITEMS_PER_PAGE = 20
 
     private const val PERSIAN_DIGITS = "۰۱۲۳۴۵۶۷۸۹"
 
@@ -562,6 +851,8 @@ fun List<AnimexEpisodeEntry>.toStreamLinks(
         downloadUrl = entry.url,
         displayName = entry.fileName.takeIf { it.isNotBlank() },
         seasonNumber = entry.seasonNumber,
+        // 1.0.10: animex subtitles are embedded in the .mkv — there is no
+        // separate subtitle file, so subtitleUrl stays null.
       )
     }
     // Prefer 720p for playback (smallest good-quality file), then 1080p,
