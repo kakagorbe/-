@@ -139,13 +139,13 @@ data class AnimexItemsPage(
 )
 
 /**
- * 1.0.10: trailer + characters for one item (`/items/{id}/extras`).
- * Parsed defensively — the endpoint is best-effort and any of its fields
- * may be absent, so a missing trailer is null (not an error) and a
- * missing/odd characters list is empty.
+ * 1.0.10: characters for one item (`/items/{id}/extras`). Parsed
+ * defensively — the endpoint is best-effort and any of its fields may
+ * be absent, so a missing/odd characters list is empty. 1.0.12: the
+ * trailer is gone entirely (Amin asked to remove it) — the extras
+ * fetch only carries characters now.
  */
 data class AnimexExtras(
-  val trailerVideoId: String?,
   val characters: List<AnimeCharacter>,
 )
 
@@ -533,27 +533,10 @@ class AnimexApiClient(
         val root = JSONObject(fetchText("$ANIMEX_BASE/wp-json/app/v1/items/$itemId/extras"))
         val data = root.optJSONObject("data") ?: root.optJSONObject("extras") ?: JSONObject()
         AnimexExtras(
-          trailerVideoId = parseTrailerVideoId(data),
           characters = parseExtrasCharacters(data),
         )
       }
     }
-
-  private fun parseTrailerVideoId(data: JSONObject): String? {
-    val trailer = data.opt("trailer") ?: data.opt("trailer_id") ?: return null
-    if (trailer is String) return trailer.takeIf { it.isNotBlank() }
-    if (trailer is JSONObject) {
-      for (key in listOf("video_id", "youtube_id", "videoId", "youtubeId", "id", "key")) {
-        trailer.optString(key).takeIf { it.isNotBlank() }?.let { return it }
-      }
-      // A full watch URL still carries the id.
-      trailer.optString("url").takeIf { it.isNotBlank() }?.let { url ->
-        Regex("""[?&]v=([\w-]{6,})""").find(url)?.groupValues?.getOrNull(1)?.let { return it }
-        url.substringAfterLast("/").takeIf { it.isNotBlank() }?.let { return it }
-      }
-    }
-    return null
-  }
 
   private fun parseExtrasCharacters(data: JSONObject): List<AnimeCharacter> {
     val array =
