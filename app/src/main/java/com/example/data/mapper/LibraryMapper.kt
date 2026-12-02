@@ -11,6 +11,7 @@ import com.example.domain.model.AnimeStatus
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.model.TitleMapping
 import com.example.domain.model.WatchlistAnime
+import com.example.domain.model.WatchlistStatus
 import com.example.domain.repository.EpisodeProgress
 
 object LibraryMapper {
@@ -30,10 +31,16 @@ object LibraryMapper {
       genres = genresCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() },
       notifyNewEpisodes = notifyNewEpisodes,
       lastKnownAiredEpisode = lastKnownAiredEpisode,
+      // 1.0.5: unknown stored values fall back to PLANNING (see
+      // WatchlistStatus.fromRaw) — an old row can never break the list.
+      libraryStatus = WatchlistStatus.fromRaw(libraryStatus),
       addedAtEpochMs = addedAtEpochMs,
     )
 
-  fun Anime.toWatchlistEntity(notifyNewEpisodes: Boolean = true): WatchlistItemEntity {
+  fun Anime.toWatchlistEntity(
+    notifyNewEpisodes: Boolean = true,
+    libraryStatus: WatchlistStatus = WatchlistStatus.PLANNING,
+  ): WatchlistItemEntity {
     val knownAired =
       nextAiringEpisode?.let { (it.episode - 1).coerceAtLeast(0) }
         ?: episodes.count { it.isAired }
@@ -51,6 +58,7 @@ object LibraryMapper {
       genresCsv = genres.joinToString(","),
       notifyNewEpisodes = notifyNewEpisodes,
       lastKnownAiredEpisode = knownAired,
+      libraryStatus = libraryStatus.raw,
     )
   }
 
