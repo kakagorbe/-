@@ -104,9 +104,11 @@ object TitleNormalizer {
     if (normalizedTitle == normalizedQuery) return 1.0
     if (normalizedTitle.contains(normalizedQuery)) return 0.9
     val queryTokens = normalizedQuery.split(' ').filter { it.length >= 2 }
+    // 1.0.10: the title token set is built once, not once per query token.
+    val titleTokens = normalizedTitle.split(' ').toSet()
     if (
       queryTokens.isNotEmpty() &&
-        queryTokens.all { it in normalizedTitle.split(' ').toSet() }
+        queryTokens.all { it in titleTokens }
     ) {
       return 0.85
     }
