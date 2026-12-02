@@ -8,6 +8,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -61,6 +63,8 @@ import com.example.R
 import com.example.domain.model.Anime
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.model.WatchlistAnime
+import com.example.domain.model.WatchlistStatus
+import com.example.domain.repository.EpisodeProgress
 import com.example.ui.components.MehrLottieEmptyState
 import com.example.ui.home.components.AnimePosterGridCard
 import com.example.ui.home.components.HomeSectionHeader
@@ -83,6 +87,9 @@ fun LibraryScreen(
   val watchlist by viewModel.watchlist.collectAsStateWithLifecycle()
   val historyItems by viewModel.continueWatching.collectAsStateWithLifecycle()
   val sortMode by viewModel.sortMode.collectAsStateWithLifecycle()
+  // 1.0.5: library-status filter (watchlist tab only) + per-status counts.
+  val statusFilter by viewModel.statusFilter.collectAsStateWithLifecycle()
+  val statusCounts by viewModel.statusCounts.collectAsStateWithLifecycle()
   // Both survive rotation: the tab (enum is saveable) and the pending removal,
   // which is keyed by anime id and resolved against the current list.
   var selectedTab by rememberSaveable(initialTab) { mutableStateOf(initialTab) }
@@ -110,6 +117,18 @@ fun LibraryScreen(
         onSelectMode = viewModel::setSortMode,
       )
 
+      // 1.0.5: status chips — watchlist tab only; the history tab has no
+      // statuses to filter by.
+      if (selectedTab == LibraryTab.WATCHLIST) {
+        LibraryStatusFilterRow(
+          selectedStatus = statusFilter,
+          // "All" count is the unfiltered total, not the filtered list size.
+          totalCount = statusCounts.values.sum(),
+          counts = statusCounts,
+          onSelectStatus = viewModel::setStatusFilter,
+        )
+      }
+
       when (selectedTab) {
         LibraryTab.WATCHLIST -> {
           val list = watchlist
@@ -122,17 +141,35 @@ fun LibraryScreen(
               PosterGridShimmerSkeleton(rows = 3)
             }
           } else if (list.isEmpty()) {
-            Box(
-              modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 24.dp),
-              contentAlignment = Alignment.Center,
-            ) {
-              MehrLottieEmptyState(
-                title = stringResource(R.string.library_empty_title),
-                subtitle = stringResource(R.string.empty_state_discover_message),
-                ctaLabel = stringResource(R.string.empty_state_discover_cta),
-                onCtaClick = onDiscoverAnimeClick,
-                modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp).testTag("library_empty_state"),
-              )
+            // 1.0.5: a status filter that matches nothing is a different
+            // empty state from an empty watchlist — its CTA clears the
+            // filter instead of sending the user off to discover anime.
+            if (statusFilter != null) {
+              Box(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 24.dp),
+                contentAlignment = Alignment.Center,
+              ) {
+                MehrLottieEmptyState(
+                  title = stringResource(R.string.library_filter_empty),
+                  subtitle = stringResource(R.string.library_filter_empty_subtitle),
+                  ctaLabel = stringResource(R.string.library_filter_show_all),
+                  onCtaClick = { viewModel.setStatusFilter(null) },
+                  modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp).testTag("library_filter_empty_state"),
+                )
+              }
+            } else {
+              Box(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 24.dp),
+                contentAlignment = Alignment.Center,
+              ) {
+                MehrLottieEmptyState(
+                  title = stringResource(R.string.library_empty_title),
+                  subtitle = stringResource(R.string.empty_state_discover_message),
+                  ctaLabel = stringResource(R.string.empty_state_discover_cta),
+                  onCtaClick = onDiscoverAnimeClick,
+                  modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp).testTag("library_empty_state"),
+                )
+              }
             }
           } else {
             val chunkedRows = list.chunked(3)
@@ -441,6 +478,76 @@ private fun LibrarySortRow(
   }
 }
 
+/**
+ * 1.0.5: library-status filter chips ("همه" + the five statuses), same
+ * pill style as [LibrarySortRow]. Horizontally scrollable — five
+ * statuses plus "all" do not fit in one row on a narrow phone. Counts
+ * are the per-status totals of the whole watchlist.
+ */
+@Composable
+private fun LibraryStatusFilterRow(
+  selectedStatus: WatchlistStatus?,
+  totalCount: Int,
+  counts: Map<WatchlistStatus, Int>,
+  onSelectStatus: (WatchlistStatus?) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val options: List<Pair<WatchlistStatus?, Int>> =
+    listOf(null to totalCount) +
+      WatchlistStatus.entries.map { it to (counts[it] ?: 0) }
+  Row(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .horizontalScroll(rememberScrollState())
+        .padding(horizontal = 16.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    options.forEach { (status, count) ->
+      val selected = status == selectedStatus
+      val label =
+        if (status == null) {
+          stringResource(R.string.library_status_all)
+        } else {
+          stringResource(status.labelRes)
+        }
+      Surface(
+        modifier =
+          Modifier.minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(100.dp))
+            .clickable { onSelectStatus(status) }
+            .testTag(
+              "library_status_filter_${status?.name?.lowercase() ?: "all"}"
+            ),
+        shape = RoundedCornerShape(100.dp),
+        color =
+          if (selected) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.surfaceContainerLow,
+        border =
+          if (selected) null
+          else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+      ) {
+        Box(
+          modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = "$label (${toPersianNumber(count)})",
+            style =
+              MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+              ),
+            color =
+              if (selected) MaterialTheme.colorScheme.onPrimary
+              else MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+    }
+  }
+}
+
 @Composable
 private fun LibraryHistoryCard(
   progress: ContinueWatchingProgress,
@@ -550,6 +657,23 @@ private fun LibraryHistoryCard(
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        // 1.0.5: "watched" tick — the current episode counts as watched
+        // at WATCHED_THRESHOLD_PERCENT (85%), the same read-time cut-off
+        // as the details episode tick and the home "next episode" row.
+        // The player save path is untouched; only this mapping changes.
+        if (progress.progressFraction * 100f >= EpisodeProgress.WATCHED_THRESHOLD_PERCENT) {
+          Surface(
+            shape = RoundedCornerShape(100.dp),
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+          ) {
+            Text(
+              text = stringResource(R.string.details_episode_watched),
+              style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+              color = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            )
+          }
+        }
       }
 
       IconButton(
