@@ -51,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,6 +90,7 @@ import com.example.ui.home.components.rememberNeonPulseAlpha
 import com.example.ui.home.components.tilt3DCard
 import com.example.ui.home.components.toPersianNumber
 import com.example.ui.theme.LocalMehrColors
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
@@ -939,7 +941,19 @@ fun DetailsCountdownCard(
   modifier: Modifier = Modifier,
 ) {
   val mehrColors = LocalMehrColors.current
-  val timeUntilSec = nextAiring.timeUntilAiringSec ?: return
+  // 1.0.6 (#19): re-tick once a minute so the countdown moves while the
+  // card stays on screen. The remaining time is recomputed from the
+  // absolute airing instant, so drift never accumulates; a null
+  // timeUntilAiringSec still means "unknown" and hides the card.
+  if (nextAiring.timeUntilAiringSec == null) return
+  var nowEpochSec by remember { mutableStateOf(System.currentTimeMillis() / 1000L) }
+  LaunchedEffect(Unit) {
+    while (true) {
+      delay(60_000L)
+      nowEpochSec = System.currentTimeMillis() / 1000L
+    }
+  }
+  val timeUntilSec = nextAiring.airingAtEpochSec - nowEpochSec
   if (timeUntilSec <= 0L) return
   Surface(
     modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
