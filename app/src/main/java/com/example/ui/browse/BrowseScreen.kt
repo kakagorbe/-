@@ -86,8 +86,6 @@ import com.example.ui.home.components.liquidMorphPoster
 import com.example.ui.home.components.rememberGyroscopeParallaxOffset
 import com.example.ui.home.components.rememberPosterPlaceholderPainter
 import com.example.ui.home.components.toPersianNumber
-import com.example.ui.search.SearchFilterChip
-import com.example.ui.search.SearchFormatFilter
 import com.example.ui.search.SearchUiState
 import com.example.ui.search.SearchViewMode
 import com.example.ui.search.components.SearchFilterChipsRow
@@ -146,9 +144,11 @@ fun BrowseScreen(
           }
         }
 
-        // 1.0.5 (group F): full browse filters (format / season / year /
-        // excluded genres) — same Tune button + badge pattern as the search
-        // top bar; the panel itself sits under the genre row.
+        // 1.0.5 (group F): full browse filters (year / excluded genres)
+        // — same Tune button + badge pattern as the search top bar; the
+        // panel itself sits under the genre row. 1.0.10: format / season
+        // are gone — the sources have no equivalent, so the panel no
+        // longer offers them.
         Surface(
           shape = CircleShape,
           color =
@@ -243,24 +243,22 @@ fun BrowseScreen(
     // relying on the reference adapting to a 1-arg function type is a
     // needlessly uncertain compile point (known since 1.0.2).
     HomeGenreChipsRow(
-      genres = AnimeGenreOption.defaultGenres,
+      genres = uiState.availableGenres,
       selectedGenres = uiState.selectedGenres,
       onToggleGenre = { viewModel.toggleGenre(it) },
       modifier = Modifier.padding(bottom = 10.dp),
     )
 
     // 1.0.5 (group F): full browse filters panel — same glass-panel
-    // pattern as the search advanced-filters panel: format, season, year
-    // and excluded genres, with a reset.
+    // pattern as the search advanced-filters panel: year and excluded
+    // genres, with a reset. 1.0.10: format / season are gone (no source
+    // equivalent — see BrowseViewModel).
     BrowseFiltersPanel(
       visible = uiState.isFiltersExpanded,
-      selectedFormat = uiState.selectedFormat,
-      selectedSeason = uiState.selectedSeason,
+      availableGenres = uiState.availableGenres,
       selectedYear = uiState.selectedYear,
       excludedGenres = uiState.excludedGenres,
       activeFilterCount = uiState.activeBrowseFilterCount,
-      onSelectFormat = viewModel::selectFormat,
-      onSelectSeason = viewModel::selectSeason,
       onSelectYear = viewModel::selectYear,
       onToggleExcludedGenre = { viewModel.toggleExcludedGenre(it) },
       onResetFilters = viewModel::resetBrowseFilters,
@@ -302,8 +300,6 @@ fun BrowseScreen(
         uiState.selectedSort,
         uiState.selectedGenres,
         uiState.selectedFilter,
-        uiState.selectedFormat,
-        uiState.selectedSeason,
         uiState.selectedYear,
         uiState.excludedGenres,
       ) {
@@ -342,11 +338,11 @@ fun BrowseScreen(
                   title = stringResource(R.string.home_empty_title),
                   subtitle = stringResource(R.string.home_empty_message),
                   ctaLabel = stringResource(R.string.search_filter_reset),
-                  onCtaClick = {
-                    viewModel.resetBrowseFilters()
-                    viewModel.selectFilter(SearchFilterChip.ALL)
-                    viewModel.toggleGenre(AnimeGenreOption.defaultGenres.first())
-                  },
+                  // 1.0.10 (U4): one reset call — resetBrowseFilters
+                  // already clears the status chip and the genres too,
+                  // so the old extra selectFilter/toggleGenre calls
+                  // only fired two more page-1 loads for nothing.
+                  onCtaClick = { viewModel.resetBrowseFilters() },
                 )
               }
             }
@@ -432,22 +428,21 @@ fun BrowseScreen(
 /**
  * 1.0.5 (group F) — full browse filters, laid out on the search
  * advanced-filters panel's pattern (same glass Surface, same pill rows):
- * format, season, year, and the excluded-genres row, which reuses the
- * multi-select genre chips — tapping "All" there clears the exclusion
- * set. A genre cannot be both included (genre row above) and excluded:
- * excluding it drops it from the included set and vice versa.
+ * year, and the excluded-genres row, which reuses the multi-select
+ * genre chips — tapping "All" there clears the exclusion set. A genre
+ * cannot be both included (genre row above) and excluded: excluding it
+ * drops it from the included set and vice versa.
+ * 1.0.10: format / season rows are gone — the sources have no
+ * equivalent for them, so they are not offered (not faked).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BrowseFiltersPanel(
   visible: Boolean,
-  selectedFormat: SearchFormatFilter,
-  selectedSeason: BrowseSeasonOption,
+  availableGenres: List<AnimeGenreOption>,
   selectedYear: Int?,
   excludedGenres: Set<AnimeGenreOption>,
   activeFilterCount: Int,
-  onSelectFormat: (SearchFormatFilter) -> Unit,
-  onSelectSeason: (BrowseSeasonOption) -> Unit,
   onSelectYear: (Int?) -> Unit,
   onToggleExcludedGenre: (AnimeGenreOption) -> Unit,
   onResetFilters: () -> Unit,
@@ -498,50 +493,6 @@ private fun BrowseFiltersPanel(
           }
         }
 
-        // Format Filter Row
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          Text(
-            text = stringResource(R.string.search_filter_format),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            SearchFormatFilter.entries.forEach { format ->
-              BrowseFilterPill(
-                label = stringResource(format.labelRes),
-                selected = format == selectedFormat,
-                onClick = { onSelectFormat(format) },
-                testTag = "browse_filter_format_${format.name.lowercase()}",
-              )
-            }
-          }
-        }
-
-        // Season Filter Row
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          Text(
-            text = stringResource(R.string.browse_filter_season),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            BrowseSeasonOption.entries.forEach { season ->
-              BrowseFilterPill(
-                label = stringResource(season.labelRes),
-                selected = season == selectedSeason,
-                onClick = { onSelectSeason(season) },
-                testTag = "browse_filter_season_${season.name.lowercase()}",
-              )
-            }
-          }
-        }
-
         // Year Filter Row
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Text(
@@ -578,7 +529,7 @@ private fun BrowseFiltersPanel(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
           HomeGenreChipsRow(
-            genres = AnimeGenreOption.defaultGenres,
+            genres = availableGenres,
             selectedGenres = excludedGenres,
             onToggleGenre = onToggleExcludedGenre,
             modifier = Modifier.testTag("browse_excluded_genres_row"),
