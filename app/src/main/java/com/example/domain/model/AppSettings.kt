@@ -85,7 +85,8 @@ data class UserSettings(
   val enableSubtitlesByDefault: Boolean = true,
   val dataSaverEnabled: Boolean = false,
   // 1.0.5 (group H): per-source playback toggles. Generic, no brand names;
-  // wired into probeProviders in wave 2 (group J).
+  // wired into the playback resolver in 1.0.10 (source 1/2/3 in resolver
+  // order) — turning one off removes that source from probing.
   val playbackSource1Enabled: Boolean = true,
   val playbackSource2Enabled: Boolean = true,
   val playbackSource3Enabled: Boolean = true,
