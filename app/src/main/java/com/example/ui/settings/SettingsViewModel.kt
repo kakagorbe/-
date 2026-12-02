@@ -118,9 +118,17 @@ class SettingsViewModel(
     viewModelScope.launch { settingsRepository.updateDataSaverEnabled(enabled) }
   }
 
-  // M-P12: the notifications setting now has a real toggle wired to it.
-  fun setNotificationsEnabled(enabled: Boolean) {
-    viewModelScope.launch { settingsRepository.updateNotificationsEnabled(enabled) }
+  // 1.0.5 (group H): generic playback-source toggles.
+  fun setPlaybackSource1Enabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.updatePlaybackSource1Enabled(enabled) }
+  }
+
+  fun setPlaybackSource2Enabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.updatePlaybackSource2Enabled(enabled) }
+  }
+
+  fun setPlaybackSource3Enabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.updatePlaybackSource3Enabled(enabled) }
   }
 
   @OptIn(ExperimentalCoilApi::class)
