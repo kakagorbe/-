@@ -67,8 +67,3 @@
 -keep class com.airbnb.lottie.** { *; }
 -dontwarn com.airbnb.lottie.**
 -keep class androidx.palette.** { *; }
-
-# WebView JavaScript Safety
--keepclassmembers class fqcn.of.javascript.interface.for.webview {
-    public *;
-}

@@ -31,7 +31,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.home.components.toPersianNumber
-import com.example.ui.search.SearchFormatFilter
 import com.example.ui.search.SearchStatusFilter
 import com.example.ui.search.SearchUiState
 import com.example.ui.theme.LocalMehrColors
@@ -40,10 +39,8 @@ import com.example.ui.theme.LocalMehrColors
 @Composable
 fun SearchAdvancedFiltersPanel(
   visible: Boolean,
-  selectedFormat: SearchFormatFilter,
   selectedStatus: SearchStatusFilter,
   selectedYear: Int?,
-  onSelectFormat: (SearchFormatFilter) -> Unit,
   onSelectStatus: (SearchStatusFilter) -> Unit,
   onSelectYear: (Int?) -> Unit,
   onResetFilters: () -> Unit,
@@ -81,8 +78,7 @@ fun SearchAdvancedFiltersPanel(
             color = MaterialTheme.colorScheme.onSurface,
           )
           if (
-            selectedFormat != SearchFormatFilter.ALL ||
-              selectedStatus != SearchStatusFilter.ALL ||
+            selectedStatus != SearchStatusFilter.ALL ||
               selectedYear != null
           ) {
             TextButton(
@@ -98,28 +94,8 @@ fun SearchAdvancedFiltersPanel(
           }
         }
 
-        // Format Filter Row
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          Text(
-            text = stringResource(R.string.search_filter_format),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            SearchFormatFilter.entries.forEach { format ->
-              FilterOptionPill(
-                label = stringResource(format.labelRes),
-                selected = format == selectedFormat,
-                onClick = { onSelectFormat(format) },
-                testTag = "filter_format_${format.name.lowercase()}",
-              )
-            }
-          }
-        }
-
+        // 1.0.10: no format row — no source can filter on format, so
+        // showing one would be a fake filter (see SearchModels.kt).
         // Status Filter Row
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Text(

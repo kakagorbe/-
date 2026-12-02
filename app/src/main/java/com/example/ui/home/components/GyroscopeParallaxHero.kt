@@ -32,7 +32,6 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -75,13 +74,27 @@ fun GyroscopeParallaxHero(
   onToggleWatchlist: (Anime) -> Unit,
   sharedTransitionScope: SharedTransitionScope? = null,
   animatedVisibilityScope: AnimatedVisibilityScope? = null,
+  // 1.0.2: like the carousels, reports each page's anime when it composes
+  // (visible page + neighbours) so the caller can lazily probe playability.
+  onItemVisible: ((Anime) -> Unit)? = null,
+  // Single gyroscope listener lives in HomeScreen; the offset is passed in so
+  // this hero does not register a second sensor listener.
+  parallaxOffset: ParallaxOffset = ParallaxOffset(),
   modifier: Modifier = Modifier,
 ) {
   if (items.isEmpty()) return
 
   val pagerState = rememberPagerState(pageCount = { items.size })
-  val parallaxOffset = rememberGyroscopeParallaxOffset()
   val pulseAlpha = rememberNeonPulseAlpha()
+
+  // If the hero list identity changes (e.g. a refresh returns a shorter list)
+  // and the current page no longer exists, go back to the first page instead
+  // of leaving the pager on an out-of-range page.
+  LaunchedEffect(items) {
+    if (items.isNotEmpty() && pagerState.currentPage >= items.size) {
+      pagerState.scrollToPage(0)
+    }
+  }
 
   LaunchedEffect(pagerState.currentPage) {
     onActivePageChanged(pagerState.currentPage)
@@ -98,7 +111,8 @@ fun GyroscopeParallaxHero(
       pageSpacing = 14.dp,
       modifier = Modifier.fillMaxWidth().testTag("hero_carousel_pager"),
     ) { page ->
-      val anime = items[page]
+      val anime = items.getOrNull(page) ?: return@HorizontalPager
+      LaunchedEffect(anime.id) { onItemVisible?.invoke(anime) }
       val sharedKey = "hero_poster_${anime.id}"
       val isFocused = page == pagerState.currentPage
       HeroGlassCard(
@@ -167,11 +181,15 @@ private fun HeroGlassCard(
         .clickable(onClick = onCardClick)
         .testTag("hero_card_${anime.id}"),
   ) {
+    val posterPlaceholder = rememberPosterPlaceholderPainter()
     // Layer 1 (Slowest): Atmospheric blurred/tinted backdrop + ambient light behind card
     AsyncImage(
       model = anime.bannerImageUrl ?: anime.coverImageUrl,
       contentDescription = null,
       contentScale = ContentScale.Crop,
+      placeholder = posterPlaceholder,
+      error = posterPlaceholder,
+      fallback = posterPlaceholder,
       modifier =
         Modifier.fillMaxSize()
           .graphicsLayer {
@@ -220,6 +238,9 @@ private fun HeroGlassCard(
           model = anime.coverImageUrl,
           contentDescription = anime.displayTitle,
           contentScale = ContentScale.Crop,
+          placeholder = posterPlaceholder,
+          error = posterPlaceholder,
+          fallback = posterPlaceholder,
           modifier =
             Modifier.fillMaxHeight()
               .aspectRatio(2f / 3f, matchHeightConstraintsFirst = true)
@@ -297,16 +318,14 @@ private fun HeroGlassCard(
             overflow = TextOverflow.Ellipsis,
           )
 
+          // 1.0.2: dub removed — everything the app plays is Persian
+          // subtitled, so only the subtitle badge is shown. (The dub badge
+          // colours still exist in the theme — ui/theme is not owned here —
+          // and DetailsScreen, owned by another round, may still use them.)
           Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            AudioGlassBadge(
-              icon = Icons.Rounded.RecordVoiceOver,
-              label = stringResource(R.string.badge_persian_dub),
-              containerColor = mehrColors.dubBadgeContainer,
-              contentColor = mehrColors.dubBadgeContent,
-            )
             AudioGlassBadge(
               icon = Icons.Rounded.ClosedCaption,
               label = stringResource(R.string.badge_persian_sub),

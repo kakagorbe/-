@@ -18,10 +18,10 @@
     <string name="section_font_subtitle">فونت‌های بهینه‌شده برای خوانایی بالا در زیرنویس، توضیحات و رابط کاربری راست‌به‌چپ.</string>
     <string name="font_vazirmatn_title">وزیرمتن</string>
     <string name="font_vazirmatn_desc">استاندارد مدرن فارسی</string>
-    <string name="font_shabnam_title">شبنم</string>
+    <string name="font_shabnam_title">پلکس</string>
     <string name="font_shabnam_desc">هندسی و خوانا (خانواده آی‌بی‌ام پلکس)</string>
-    <string name="font_yekan_title">یکان</string>
-    <string name="font_yekan_desc">فشرده و سینمایی (خانواده ریدکس پرو)</string>
+    <string name="font_yekan_title">شبنم</string>
+    <string name="font_yekan_desc">فشرده و خوانا (خانواده شبنم)</string>
 
     <string name="section_preview_title">پیش‌نمایش کارت انیمه (راست‌به‌چپ)</string>
     <string name="preview_anime_title">حمله به تایتان: فصل پایانی</string>
@@ -77,12 +77,20 @@
     <string name="genre_mystery">معمایی</string>
     <string name="genre_sports">ورزشی</string>
     <string name="genre_thriller">هیجان‌انگیز</string>
+    <string name="genre_ecchi">اچی</string>
+    <string name="genre_mecha">مکا</string>
+    <string name="genre_music">موسیقی</string>
+    <string name="genre_psychological">روان‌شناختی</string>
+    <string name="genre_slice_of_life">برشی از زندگی</string>
+    <string name="genre_supernatural">ماوراءالطبیعه</string>
+    <string name="genre_mahou_shoujo">دختر جادویی</string>
 
     <!-- Phase 5 Part 2 -->
     <string name="action_see_all">مشاهده همه</string>
     <string name="genre_results_prefix">انیمه‌های ژانر</string>
     <string name="home_empty_title">موردی یافت نشد</string>
     <string name="continue_episode_label">قسمت %1$s</string>
+    <string name="continue_watched_percent">%1$s٪ تماشاشده</string>
 
     <!-- Phase 6 Search Screen -->
     <string name="search_placeholder">جستجوی نام انیمه (انگلیسی، روماجی یا فارسی)...</string>
@@ -90,8 +98,8 @@
     <string name="cd_clear_search">پاک کردن جستجو</string>
     <string name="cd_toggle_view_mode">تغییر حالت نمایش</string>
     <string name="filter_all">همه</string>
-    <string name="filter_persian_dub">دوبله فارسی</string>
-    <string name="filter_persian_sub">زیرنویس فارسی</string>
+    <!-- 1.0.2: filter_persian_dub / filter_persian_sub حذف شدند — این فیلترها
+         قبلاً هم از کد جستجو حذف شده بودند و هیچ ارجاعی به آن‌ها نمانده بود. -->
     <string name="filter_current_season">فصل جاری</string>
     <string name="search_empty_title">نتیجه‌ای یافت نشد</string>
     <string name="search_empty_subtitle">عبارت دیگری را امتحان کنید یا فیلتر فعال را تغییر دهید.</string>
@@ -113,14 +121,13 @@
     <string name="details_season_nth">فصل %1$s</string>
     <string name="details_episodes_title">لیست قسمت‌ها</string>
     <string name="details_episodes_empty">هنوز قسمتی برای این انیمه منتشر نشده است.</string>
+    <string name="details_resume_episode_missing">قسمت ذخیره‌شده دیگر در فهرست نیست.</string>
     <string name="details_duration_minutes">%1$s دقیقه</string>
     <string name="details_not_aired">به‌زودی</string>
     <string name="cd_download_episode">دانلود قسمت</string>
     <string name="cd_play_episode">پخش قسمت</string>
 
     <!-- Phase 8 Video Player, WebView & Streaming Sources -->
-    <string name="resolving_stream_title">در حال یافتن لینک پخش...</string>
-    <string name="resolving_stream_subtitle">بررسی خودکار منابع: دلفان انیمه ← بلبل جان ← فیلم‌جو</string>
     <string name="stream_error_title">لینک مستقیم یافت نشد</string>
     <string name="stream_open_adfree_browser">باز کردن در مرورگر بدون تبلیغ</string>
     <string name="stream_add_title_mapping">تنظیم عنوان جستجو برای منابع</string>
@@ -160,11 +167,36 @@
     <string name="settings_section_playback_quality">پخش و کیفیت</string>
     <string name="settings_section_cache_index">کش و ایندکس</string>
     <string name="settings_section_about">درباره</string>
+    <!-- 1.0.4: connectivity test -->
+    <string name="settings_connectivity_title">تست اتصال</string>
+    <string name="settings_connectivity_desc">بررسی می‌کند سرور اطلاعات و سرورهای پخش از اینترنت شما در دسترس‌اند یا نه. اگر پخش گیر می‌کند، اینجا معلوم می‌شود مشکل از اینترنت است یا از برنامه.</string>
+    <string name="settings_connectivity_start">شروع تست</string>
+    <string name="settings_connectivity_retest">تست دوباره</string>
+    <string name="settings_connectivity_testing">در حال بررسی…</string>
+    <string name="settings_connectivity_testing_servers">در حال بررسی سرورها…</string>
+    <string name="settings_connectivity_info_server">سرور اطلاعات</string>
+    <string name="settings_connectivity_stream_1">سرور پخش ۱</string>
+    <string name="settings_connectivity_stream_2">سرور پخش ۲</string>
+    <string name="settings_connectivity_stream_3">سرور پخش ۳</string>
+    <string name="settings_connectivity_server">سرور</string>
+    <string name="settings_connectivity_ok">وصل است</string>
+    <string name="settings_connectivity_err_dns">خطای DNS: نام سرور پیدا نشد</string>
+    <string name="settings_connectivity_err_timeout">تایم‌اوت: سرور در ۱۰ ثانیه جواب نداد</string>
+    <string name="settings_connectivity_err_tls">خطای TLS: اتصال امن برقرار نشد</string>
+    <string name="settings_connectivity_err_http">خطای HTTP</string>
+    <string name="settings_connectivity_err_network">خطای شبکه: اتصال برقرار نشد</string>
+    <string name="settings_connectivity_err_unknown">خطای نامشخص</string>
+    <string name="settings_connectivity_code">کد %1$s</string>
+    <string name="settings_connectivity_duration">%1$s میلی‌ثانیه</string>
 
     <string name="settings_label_theme">تم برنامه</string>
     <string name="settings_theme_emerald">زمردی</string>
     <string name="settings_theme_crimson">زرشکی سینمایی</string>
     <string name="settings_theme_blend">ترکیبی</string>
+    <string name="settings_theme_gold">طلایی گرم</string>
+    <string name="settings_theme_emerald_cinema">زمردی سینمایی</string>
+    <string name="settings_theme_violet">بنفش شبانه</string>
+    <string name="settings_theme_ocean">اقیانوس آرام</string>
 
     <string name="settings_label_font">فونت رابط کاربری</string>
     <string name="settings_label_language">زبان</string>
@@ -180,6 +212,11 @@
     <string name="settings_quality_480">۴۸۰ پی</string>
     <string name="settings_quality_720">۷۲۰ پی</string>
     <string name="settings_quality_1080">۱۰۸۰ پی</string>
+
+    <string name="settings_label_audio_language">زبان صدا</string>
+    <string name="settings_audio_japanese">ژاپنی</string>
+    <string name="settings_audio_english">انگلیسی</string>
+    <string name="settings_audio_language_desc">زبان صدای اصلی انیمه؛ برای فایل‌هایی که چند صدا دارند (معمولاً ژاپنی و انگلیسی). اگر زبان انتخاب‌شده نباشد، صدای موجود پخش می‌شود.</string>
 
     <string name="settings_autoplay_next">پخش خودکار قسمت بعد</string>
     <string name="settings_autoplay_next_desc">شروع خودکار قسمت بعدی پس از پایان پخش</string>
@@ -198,12 +235,16 @@
     <string name="settings_msg_image_cache_cleared">کش تصاویر با موفقیت پاک شد.</string>
     <string name="settings_msg_history_cleared">تاریخچه تماشا پاک شد.</string>
     <string name="settings_msg_index_refreshed">ایندکس انیمه‌ها با موفقیت تازه‌سازی شد.</string>
+    <string name="settings_msg_index_refresh_failed">تازه‌سازی ایندکس ناموفق بود؛ دوباره تلاش کنید.</string>
     <string name="settings_about_version">نسخه %1$s</string>
-    <string name="settings_about_desc">مهر انیمه یک پخش‌کننده سینمایی انیمه و انیمیشن با پشتیبانی کامل از زبان فارسی، منابع پخش هوشمند و دانلود آفلاین است.</string>
+    <!-- 1.0.2: متن پیشنهادی ساب‌ایجنت تنظیمات — بدون اسم منبع و بدون دوبله. -->
+    <string name="settings_about_desc">مهر انیمه یک پخش‌کننده سینمایی انیمه و انیمیشن با پشتیبانی کامل از زبان فارسی، زیرنویس فارسی و دانلود آفلاین است.</string>
 
     <!-- Phase 9 Library Screen -->
     <string name="library_title">کتابخانه من</string>
     <string name="library_count_label">%1$s عنوان ذخیره‌شده</string>
+    <string name="library_sort_title">عنوان</string>
+    <string name="library_sort_recent">تازه‌ترین</string>
     <string name="library_empty_title">هنوز عنوانی اضافه نکرده‌اید</string>
     <string name="library_empty_subtitle">با لمس گزینه «+ لیست من» در صفحه هر انیمه، آن را برای دسترسی سریع اینجا ذخیره کنید.</string>
     <string name="library_remove_dialog_title">حذف از کتابخانه</string>
@@ -222,6 +263,9 @@
     <string name="downloads_started_msg">دانلود قسمت %1$s آغاز شد.</string>
     <string name="downloads_no_direct_link_msg">لینک مستقیم دانلود برای این قسمت یافت نشد؛ می‌توانید از پخش‌کننده بدون تبلیغ استفاده کنید.</string>
     <string name="downloads_status_failed">خطا در دانلود</string>
+    <string name="downloads_section_failed">ناموفق</string>
+    <string name="downloads_delete_confirm_msg">آیا مطمئن هستید که می‌خواهید دانلود «%1$s» را حذف کنید؟ فایل دانلودشده نیز حذف می‌شود.</string>
+    <string name="downloads_permission_denied_msg">برای شروع دانلود، اجازه نمایش اعلان لازم است.</string>
     <string name="cd_pause_download">توقف دانلود</string>
     <string name="cd_resume_download">ادامه دانلود</string>
     <string name="cd_delete_download">حذف دانلود</string>
@@ -230,11 +274,13 @@
     <!-- Phase 11 Final Polish, About Us, Terms & Missing States -->
     <string name="settings_about_us_title">درباره ما</string>
     <string name="settings_about_us_subtitle">آشنایی با تیم توسعه و مأموریت مهر انیمه</string>
-    <string name="settings_about_us_body">مهر انیمه با هدف ارائه تجربه‌ای سینمایی، سریع و بدون تبلیغات آزاردهنده برای علاقه‌مندان به انیمه و انیمیشن در ایران طراحی شده است.\n\n• همگام‌سازی خودکار فهرست‌ها و مشخصات فنی با پایگاه‌داده انی‌لیست\n• پشتیبانی از دوبله فارسی و زیرنویس فارسی با جستجوی هوشمند چندمنبعی\n• پخش‌کننده بومی مدیا۳ با تنظیمات دلخواه زیرنویس، سرعت و کیفیت\n• دانلود آفلاین پس‌زمینه با قابلیت توقف و ادامه</string>
+    <!-- 1.0.2: متن پیشنهادی ساب‌ایجنت تنظیمات — بدون اسم منبع و بدون دوبله. -->
+    <string name="settings_about_us_body">مهر انیمه با هدف ارائه تجربه‌ای سینمایی، سریع و بدون تبلیغات آزاردهنده برای علاقه‌مندان به انیمه و انیمیشن در ایران طراحی شده است.\n\n• فهرست‌ها و مشخصات انیمه‌ها همیشه به‌روز\n• پشتیبانی از زیرنویس فارسی با جستجوی هوشمند\n• پخش‌کننده بومی مدیا۳ با تنظیمات دلخواه زیرنویس، سرعت و کیفیت\n• دانلود آفلاین پس‌زمینه با قابلیت توقف و ادامه</string>
 
     <string name="settings_terms_title">قوانین و مقررات</string>
     <string name="settings_terms_subtitle">حریم خصوصی، سلب مسئولیت و شرایط استفاده</string>
-    <string name="settings_terms_body">۱. حریم خصوصی: مهر انیمه هیچ حساب کاربری اجباری ندارد و اطلاعات لیست تماشا، تاریخچه و تنظیمات شما به‌صورت محلی روی دستگاه ذخیره می‌شود.\n\n۲. محتوا و حقوق نشر: اطلاعات، پوسترها و توضیحات از انی‌لیست دریافت می‌شوند و لینک‌های پخش از منابع عمومی در دسترس استخراج می‌گردند. مسئولیت استفاده قانونی از محتوا بر عهده کاربر است.\n\n۳. دسترسی‌ها: دسترسی اعلان (در اندروید ۱۳ و بالاتر) صرفاً برای نمایش وضعیت تکمیل دانلودها استفاده می‌شود.</string>
+    <!-- 1.0.2: بند ۲ با متن پیشنهادی ساب‌ایجنت تنظیمات عوض شد؛ بندهای ۱ و ۳ دست نخورده‌اند. -->
+    <string name="settings_terms_body">۱. حریم خصوصی: مهر انیمه هیچ حساب کاربری اجباری ندارد و اطلاعات لیست تماشا، تاریخچه و تنظیمات شما به‌صورت محلی روی دستگاه ذخیره می‌شود.\n\n۲. محتوا و حقوق نشر: اطلاعات، پوسترها و توضیحات انیمه‌ها از منابع عمومی در دسترس دریافت می‌شوند و لینک‌های پخش از منابع عمومی استخراج می‌گردند. مسئولیت استفاده قانونی از محتوا بر عهده کاربر است.\n\n۳. دسترسی‌ها: دسترسی اعلان (در اندروید ۱۳ و بالاتر) صرفاً برای نمایش وضعیت تکمیل دانلودها استفاده می‌شود.</string>
     <string name="action_close">بستن</string>
 
     <string name="library_tab_watchlist">لیست تماشا</string>
@@ -250,8 +296,9 @@
 
     <string name="unit_mb">مگابایت</string>
     <string name="unit_kb">کیلوبایت</string>
-    <string name="continue_watched_percent">%1$s٪ تماشاشده</string>
     <string name="player_error_default">خطا در بارگذاری جریان ویدئو</string>
+    <string name="player_buffering_timeout">پخش گیر کرده است؛ اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.</string>
+    <string name="player_buffering_timeout_fallback">بارگذاری ویدئو طول کشید؛ در حال تلاش با کیفیت دیگر…</string>
     <string name="player_quality_standard">کیفیت استاندارد</string>
     <string name="downloads_file_missing_msg">فایل ویدئو در حافظه دستگاه یافت نشد؛ می‌توانید دوباره دانلود کنید.</string>
 
@@ -280,7 +327,7 @@
     <string name="details_season_third">فصل سوم</string>
     <string name="details_share">اشتراک‌گذاری</string>
     <string name="cd_share_anime">اشتراک‌گذاری انیمه</string>
-    <string name="details_share_text">تماشای انیمه «%1$s» در مهر انیمه:\n%2$s</string>
+    <string name="details_share_text">تماشای انیمه «%1$s» در مهر انیمه</string>
     <string name="details_related_anime_title">انیمه‌های مرتبط</string>
     <string name="cd_episode_downloaded">دانلود تکمیل شده</string>
     <string name="cd_episode_downloading">در حال دانلود</string>
@@ -334,12 +381,14 @@
     <string name="relation_other">مرتبط</string>
 
     <string name="audio_raw">نسخه اصلی</string>
-    <string name="source_delfan">دلفان انیمه</string>
-    <string name="source_bolbol_jan">بلبل جان</string>
-    <string name="source_filmjoo">فیلم‌جو</string>
+    <string name="player_audio_label">صدا</string>
+    <string name="player_audio_auto">خودکار</string>
+    <string name="player_audio_unknown">نامشخص</string>
+    <string name="audio_language_original">زبان اصلی</string>
     <string name="anime_untitled">بدون عنوان</string>
 
     <string name="err_no_internet">اتصال اینترنت برقرار نیست. لطفاً شبکه خود را بررسی کنید.</string>
+    <string name="err_info_server_unavailable">سرور اطلاعات از این اینترنت در دسترس نیست. با فیلترشکن دوباره تلاش کنید.</string>
     <string name="err_timeout">زمان پاسخ‌گویی سرور به پایان رسید. دوباره تلاش کنید.</string>
     <string name="err_rate_limited_seconds">تعداد درخواست‌ها بیش از حد مجاز است. لطفاً %1$d ثانیه صبر کنید.</string>
     <string name="err_rate_limited">تعداد درخواست‌ها بیش از حد مجاز است. کمی بعد دوباره تلاش کنید.</string>
@@ -353,6 +402,7 @@
     <string name="download_err_generic">خطا در دریافت فایل</string>
     <string name="download_err_empty_body">پاسخ ویدئو خالی است</string>
     <string name="download_err_no_hls_segments">سگمنتی در فایل پخش یافت نشد</string>
+    <string name="download_err_hls_encrypted">این پخش با رمزنگاری محافظت شده و دانلود آفلاین آن پشتیبانی نمی‌شود.</string>
 
     <!-- Phase 12 Visual Upgrade & Full Persian Localization -->
     <string name="player_subtitles_enabled">نمایش زیرنویس در پخش‌کننده</string>
@@ -366,4 +416,97 @@
     <string name="episode_fallback_title">قسمت %1$s</string>
     <string name="details_watchlist_added_toast">به لیست تماشای شما اضافه شد</string>
     <string name="details_watchlist_removed_toast">از لیست تماشا حذف شد</string>
+
+    <!-- 1.0.2 wiring: رشته‌های جدید پخش‌کننده و جزئیات (متن‌های ثابت کد به اینجا منتقل شدند) -->
+    <string name="player_subtitle_font_family">فونت زیرنویس</string>
+    <string name="player_subtitle_font_default">پیش‌فرض</string>
+    <string name="player_subtitle_font_sans">سانس</string>
+    <string name="player_subtitle_font_serif">سریف</string>
+    <string name="player_subtitle_font_mono">مونو</string>
+    <string name="player_subtitle_bold">پررنگ</string>
+    <string name="player_subtitle_position">موقعیت زیرنویس</string>
+    <string name="player_subtitle_position_bottom">پایین</string>
+    <string name="player_subtitle_position_normal">معمولی</string>
+    <string name="player_subtitle_position_top">بالا</string>
+    <string name="player_subtitle_sync">همگام‌سازی زیرنویس</string>
+    <string name="player_subtitle_sync_hint">مثبت یعنی زیرنویس دیرتر نشان داده شود؛ منفی یعنی زودتر.</string>
+    <string name="player_subtitle_sync_offset_seconds">%1$s ثانیه</string>
+    <string name="player_seek_forward_feedback">۱۰ ثانیه جلوتر</string>
+    <string name="player_seek_backward_feedback">۱۰ ثانیه عقب‌تر</string>
+    <string name="player_report_broken_link">گزارش لینک خراب</string>
+    <string name="player_report_broken_link_done">گزارش ثبت شد.</string>
+    <string name="player_report_broken_link_failed">ثبت گزارش ناموفق بود؛ دوباره تلاش کنید.</string>
+    <string name="cd_previous_episode">قسمت قبلی</string>
+    <string name="cd_next_episode">قسمت بعدی</string>
+    <string name="cd_unlock">باز کردن قفل</string>
+    <string name="player_lock">قفل</string>
+
+    <string name="details_last_watched_episode_short">آخرین قسمت: %1$s</string>
+    <string name="details_episode_not_watched">دیده نشده</string>
+    <string name="details_episode_watched">دیده شده</string>
+    <string name="details_episode_watched_state">✓ دیده شده</string>
+    <string name="details_episode_watching_state">در حال تماشا — %1$s٪</string>
+    <string name="details_episode_size_mb">حجم %1$s مگ</string>
+    <string name="details_episode_size_gb">حجم %1$s گیگ</string>
+    <string name="details_episode_size_kb">حجم %1$s کیلوبایت</string>
+    <string name="details_episode_size_b">حجم %1$s بایت</string>
+    <string name="details_continue_banner_title">ادامه تماشا — قسمت %1$s</string>
+    <string name="details_continue_banner_subtitle">%1$s٪ دیده شده · %2$s دقیقه مونده</string>
+    <string name="details_continue_banner_subtitle_percent">%1$s٪ دیده شده</string>
+    <string name="details_report_broken_link">گزارش لینک خراب</string>
+    <string name="details_report_broken_link_done">گزارشت ثبت شد، ممنون</string>
+    <string name="details_report_broken_link_failed">ثبت گزارش ناموفق بود؛ دوباره تلاش کنید.</string>
+    <string name="details_download_quality_title">کیفیت دانلود</string>
+    <string name="action_download">دانلود</string>
+
+    <!-- 1.0.5: playback skip (E), search/browse (F), library/details (G), playback sources (H) -->
+    <string name="player_skip_opening">رد اوپنینگ</string>
+    <string name="player_skip_ending">رد اندینگ</string>
+    <string name="player_more_options">گزینه‌های بیشتر</string>
+    <string name="player_external_player">پخش با پخش‌کننده خارجی</string>
+    <string name="player_external_player_hint">در یک برنامه پخش ویدیوی دیگر باز می‌شود</string>
+    <string name="player_external_player_not_found">هیچ برنامه پخش ویدیویی روی گوشی پیدا نشد</string>
+    <string name="player_auto_skip_openings">رد خودکار اوپنینگ و اندینگ</string>
+    <string name="player_auto_skip_openings_desc">وقتی پخش به اوپنینگ یا اندینگ رسید، خودش رد می‌کند</string>
+    <string name="search_suggestions_title">پیشنهادها</string>
+    <string name="search_history_title">جستجوهای اخیر</string>
+    <string name="search_history_clear_all">پاک کردن همه</string>
+    <string name="search_history_remove_one">حذف این مورد</string>
+    <string name="browse_sort_trending">ترند</string>
+    <string name="browse_filter_season">فصل</string>
+    <string name="browse_filter_excluded_genres">ژانرهای مستثنا</string>
+    <string name="library_status_watching">در حال تماشا</string>
+    <string name="library_status_completed">تمام‌شده</string>
+    <string name="library_status_paused">متوقف</string>
+    <string name="library_status_planning">برنامه‌ریزی</string>
+    <string name="library_status_rewatching">دوباره‌تماشا</string>
+    <string name="library_status_all">همه</string>
+    <string name="library_status_dialog_title">تغییر وضعیت</string>
+    <string name="library_status_updated">وضعیت به %1$s تغییر کرد</string>
+    <string name="library_filter_empty">در این وضعیت چیزی نیست</string>
+    <string name="library_filter_empty_subtitle">وضعیت دیگری را انتخاب کن یا فیلتر را بردار</string>
+    <string name="library_filter_show_all">نمایش همه</string>
+    <string name="section_next_up">قسمت بعدی</string>
+    <string name="next_up_episode_of_total">قسمت %1$s از %2$s</string>
+    <string name="details_next_airing_title">قسمت بعدی</string>
+    <string name="details_next_airing_in">قسمت %1$s تا %2$s دیگر</string>
+    <string name="details_countdown_days_hours">%1$s روز و %2$s ساعت</string>
+    <string name="details_countdown_hours_minutes">%1$s ساعت و %2$s دقیقه</string>
+    <string name="details_countdown_days_only">%1$s روز</string>
+    <string name="details_countdown_hours_only">%1$s ساعت</string>
+    <string name="details_countdown_minutes_only">%1$s دقیقه</string>
+    <string name="details_countdown_soon">به‌زودی</string>
+    <string name="details_characters_title">شخصیت‌ها</string>
+    <string name="details_character_main">اصلی</string>
+    <string name="details_character_supporting">فرعی</string>
+    <string name="details_character_background">پس‌زمینه</string>
+    <string name="details_character_voice_actor">صداپیشه: %1$s</string>
+    <string name="details_studio_label">استودیو</string>
+    <string name="settings_section_playback_sources">منابع پخش</string>
+    <string name="settings_playback_source_1">منبع پخش ۱</string>
+    <string name="settings_playback_source_1_desc">پخش از منبع ۱ فعال باشد؛ خاموش کردن آن این منبع را از چرخه پخش حذف می‌کند.</string>
+    <string name="settings_playback_source_2">منبع پخش ۲</string>
+    <string name="settings_playback_source_2_desc">پخش از منبع ۲ فعال باشد؛ خاموش کردن آن این منبع را از چرخه پخش حذف می‌کند.</string>
+    <string name="settings_playback_source_3">منبع پخش ۳</string>
+    <string name="settings_playback_source_3_desc">پخش از منبع ۳ فعال باشد؛ خاموش کردن آن این منبع را از چرخه پخش حذف می‌کند.</string>
 </resources>

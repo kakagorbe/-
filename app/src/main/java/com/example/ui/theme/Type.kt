@@ -5,9 +5,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.model.AppFontStyle
+import com.example.domain.model.AppThemeMode
 
 val VazirmatnFontFamily =
   FontFamily(
@@ -18,7 +20,7 @@ val VazirmatnFontFamily =
     Font(R.font.vazirmatn, FontWeight.ExtraBold),
   )
 
-// Bundled local Persian-script fonts serving the Shabnam & Yekan typography presets
+// Bundled local Persian-script fonts serving the three typography presets
 val ShabnamFontFamily =
   FontFamily(
     Font(R.font.ibm_plex_sans_arabic, FontWeight.Normal),
@@ -30,11 +32,11 @@ val ShabnamFontFamily =
 
 val YekanFontFamily =
   FontFamily(
-    Font(R.font.readex_pro, FontWeight.Normal),
-    Font(R.font.readex_pro, FontWeight.Medium),
-    Font(R.font.readex_pro, FontWeight.SemiBold),
-    Font(R.font.readex_pro, FontWeight.Bold),
-    Font(R.font.readex_pro, FontWeight.ExtraBold),
+    Font(R.font.shabnam, FontWeight.Normal),
+    Font(R.font.shabnam, FontWeight.Medium),
+    Font(R.font.shabnam, FontWeight.SemiBold),
+    Font(R.font.shabnam, FontWeight.Bold),
+    Font(R.font.shabnam, FontWeight.ExtraBold),
   )
 
 fun AppFontStyle.toFontFamily(): FontFamily =
@@ -44,107 +46,166 @@ fun AppFontStyle.toFontFamily(): FontFamily =
     AppFontStyle.YEKAN -> YekanFontFamily
   }
 
-fun createMehrTypography(fontStyle: AppFontStyle): Typography {
+/**
+ * Per-font metrics. (The real cause of "the font doesn't change" was
+ * not the metrics: the three bundled .ttf files were Latin-only subsets
+ * with no Persian glyphs, so Persian text always fell back to the system
+ * font. 1.0.3 replaced Vazirmatn and IBM Plex Sans Arabic with full
+ * Persian builds; the Yekan preset now uses the full Persian Shabnam
+ * build (Readex Pro has no Persian-capable build). The Shabnam preset
+ * keeps IBM Plex Sans Arabic.)
+ * Each preset now has its own rhythm (line height, letter spacing, heading
+ * weight) so picking another font is obvious at a glance. Font sizes are
+ * the same for all presets, so no layout breaks.
+ *
+ * Note: each bundled font is a single .ttf mapped to all five weights, so
+ * real weight grades do not exist — Android synthesises the heavier weights.
+ * The default (Vazirmatn) metrics are byte-for-byte the old values.
+ */
+private data class FontStyleMetrics(
+  val lineHeightFactor: Float,
+  val letterSpacing: TextUnit,
+  val headingWeight: FontWeight,
+)
+
+private fun metricsFor(fontStyle: AppFontStyle): FontStyleMetrics =
+  when (fontStyle) {
+    AppFontStyle.VAZIRMATN -> FontStyleMetrics(
+      lineHeightFactor = 1.00f,
+      letterSpacing = (-0.25).sp,
+      headingWeight = FontWeight.Bold,
+    )
+    // IBM Plex Sans Arabic is wider and airier: more line height, no
+    // negative tracking, same heading weight.
+    AppFontStyle.SHABNAM -> FontStyleMetrics(
+      lineHeightFactor = 1.08f,
+      letterSpacing = 0.sp,
+      headingWeight = FontWeight.Bold,
+    )
+    // Shabnam is compact and readable: tighter lines and tracking,
+    // extra-bold headings.
+    AppFontStyle.YEKAN -> FontStyleMetrics(
+      lineHeightFactor = 0.96f,
+      letterSpacing = (-0.5).sp,
+      headingWeight = FontWeight.ExtraBold,
+    )
+  }
+
+fun createMehrTypography(
+  fontStyle: AppFontStyle,
+  themeMode: AppThemeMode = AppThemeMode.EMERALD,
+): Typography {
   val family = fontStyle.toFontFamily()
+  val metrics = metricsFor(fontStyle)
+  // Crimson is the aggressive theme: its headings are always extra-bold,
+  // whatever font is picked. Other themes keep the font's own heading weight.
+  val headingWeight =
+    if (themeMode == AppThemeMode.CRIMSON) FontWeight.ExtraBold else metrics.headingWeight
+  val titleWeight =
+    if (themeMode == AppThemeMode.CRIMSON) FontWeight.ExtraBold else FontWeight.Bold
+  fun lh(baseSp: Float) = (baseSp * metrics.lineHeightFactor).sp
+
   return Typography(
     displayLarge =
       TextStyle(
         fontFamily = family,
-        fontWeight = FontWeight.Bold,
+        fontWeight = headingWeight,
         fontSize = 34.sp,
-        lineHeight = 46.sp,
-        letterSpacing = (-0.25).sp,
+        lineHeight = lh(46f),
+        letterSpacing = metrics.letterSpacing,
       ),
     displayMedium =
       TextStyle(
         fontFamily = family,
-        fontWeight = FontWeight.Bold,
+        fontWeight = headingWeight,
         fontSize = 28.sp,
-        lineHeight = 38.sp,
+        lineHeight = lh(38f),
+        letterSpacing = metrics.letterSpacing,
       ),
     headlineLarge =
       TextStyle(
         fontFamily = family,
-        fontWeight = FontWeight.Bold,
+        fontWeight = headingWeight,
         fontSize = 24.sp,
-        lineHeight = 34.sp,
+        lineHeight = lh(34f),
+        letterSpacing = metrics.letterSpacing,
       ),
     headlineMedium =
       TextStyle(
         fontFamily = family,
         fontWeight = FontWeight.SemiBold,
         fontSize = 20.sp,
-        lineHeight = 30.sp,
+        lineHeight = lh(30f),
       ),
     headlineSmall =
       TextStyle(
         fontFamily = family,
         fontWeight = FontWeight.SemiBold,
         fontSize = 18.sp,
-        lineHeight = 28.sp,
+        lineHeight = lh(28f),
       ),
     titleLarge =
       TextStyle(
         fontFamily = family,
-        fontWeight = FontWeight.Bold,
+        fontWeight = titleWeight,
         fontSize = 17.sp,
-        lineHeight = 26.sp,
+        lineHeight = lh(26f),
       ),
     titleMedium =
       TextStyle(
         fontFamily = family,
         fontWeight = FontWeight.SemiBold,
         fontSize = 15.sp,
-        lineHeight = 24.sp,
+        lineHeight = lh(24f),
       ),
     titleSmall =
       TextStyle(
         fontFamily = family,
         fontWeight = FontWeight.Medium,
         fontSize = 14.sp,
-        lineHeight = 22.sp,
+        lineHeight = lh(22f),
       ),
     bodyLarge =
       TextStyle(
         fontFamily = family,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
-        lineHeight = 25.sp,
+        lineHeight = lh(25f),
       ),
     bodyMedium =
       TextStyle(
         fontFamily = family,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
-        lineHeight = 23.sp,
+        lineHeight = lh(23f),
       ),
     bodySmall =
       TextStyle(
         fontFamily = family,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
-        lineHeight = 20.sp,
+        lineHeight = lh(20f),
       ),
     labelLarge =
       TextStyle(
         fontFamily = family,
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
-        lineHeight = 20.sp,
+        lineHeight = lh(20f),
       ),
     labelMedium =
       TextStyle(
         fontFamily = family,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
-        lineHeight = 18.sp,
+        lineHeight = lh(18f),
       ),
     labelSmall =
       TextStyle(
         fontFamily = family,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
-        lineHeight = 16.sp,
+        lineHeight = lh(16f),
       ),
   )
 }

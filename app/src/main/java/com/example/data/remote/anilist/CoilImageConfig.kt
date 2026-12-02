@@ -3,10 +3,22 @@ package com.example.data.remote.anilist
 import android.content.Context
 import coil.Coil
 import coil.ImageLoader
+import coil.disk.DiskCache
 import coil.intercept.Interceptor
+import coil.memory.MemoryCache
 import coil.size.Precision
+import com.example.R
 import java.util.concurrent.atomic.AtomicBoolean
 
+/**
+ * 1.0.10: KEPT at this path on purpose — this is generic Coil image
+ * configuration (placeholder / caches / Data Saver downscale), not
+ * AniList code, and `MainActivity` imports it from here. The AniList
+ * client, service and DTOs around it are deleted; only this file stays
+ * in the `anilist` package. (Moving it to `data.remote.common` would
+ * mean a one-line import fix in `MainActivity` — the coordinator may
+ * still do that later; the file itself needs no change either way.)
+ */
 object CoilImageConfig {
   @Volatile var isDataSaverEnabled: Boolean = false
 
@@ -18,25 +30,66 @@ object CoilImageConfig {
     val imageLoader =
       ImageLoader.Builder(appContext)
         .crossfade(true)
+        // m-D12: every image gets the same placeholder / error / fallback instead
+        // of a blank hole while loading or on failure.
+        .placeholder(R.drawable.ic_image_placeholder)
+        .error(R.drawable.ic_image_placeholder)
+        .fallback(R.drawable.ic_image_placeholder)
+        // m-D12: explicit cache sizing (was: Coil defaults, unbounded by us).
+        .memoryCache {
+          MemoryCache.Builder(appContext)
+            .maxSizePercent(0.25)
+            .build()
+        }
+        .diskCache {
+          DiskCache.Builder()
+            .directory(appContext.cacheDir.resolve("coil_image_cache"))
+            .maxSizePercent(0.02)
+            .build()
+        }
         .components {
           add(
             Interceptor { chain ->
-              val request =
-                if (isDataSaverEnabled) {
-                  chain.request
+              val request = chain.request
+              // m-D12: the Data Saver 360x540 downscale applies ONLY to cover
+              // thumbnails (AniList cover URLs contained "/cover/"). Banners and
+              // every other image keep full resolution — the old code resized
+              // all of them, including hero banners.
+              val shouldDownscale =
+                isDataSaverEnabled && isCoverThumbnail(request.data)
+              val resizedRequest =
+                if (shouldDownscale) {
+                  request
                     .newBuilder()
                     .allowRgb565(true)
                     .size(width = 360, height = 540)
                     .precision(Precision.INEXACT)
                     .build()
                 } else {
-                  chain.request
+                  request
                 }
-              chain.proceed(request)
+              chain.proceed(resizedRequest)
             }
           )
         }
         .build()
     Coil.setImageLoader(imageLoader)
+  }
+
+  /**
+   * Cover/poster thumbnails are the only images Data Saver may shrink.
+   * 1.0.10: the "/cover/" check is the old AniList-URL heuristic —
+   * AniList served covers under ".../cover/..." and banners under
+   * ".../banner/...". Source posters (Filmjoo / Animex / Bolbol Jan)
+   * do not use that path, so the downscale currently almost never
+   * triggers; anything else (episode thumbnails from streaming sites,
+   * unknown hosts) is left untouched rather than guessed at. If Data
+   * Saver downscaling is wanted for source posters, it needs a signal
+   * from the image request itself (e.g. its requested size), not a URL
+   * substring — see REPORT.md.
+   */
+  private fun isCoverThumbnail(data: Any?): Boolean {
+    val url = data as? String ?: return false
+    return "/cover/" in url
   }
 }

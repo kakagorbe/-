@@ -6,9 +6,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.domain.model.DownloadItem
 import com.example.domain.model.DownloadStatus
 import com.example.domain.repository.DownloadRepository
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -17,39 +19,96 @@ import kotlinx.coroutines.withContext
 data class DownloadsUiState(
   val downloading: List<DownloadItem> = emptyList(),
   val paused: List<DownloadItem> = emptyList(),
+  val failed: List<DownloadItem> = emptyList(),
   val completed: List<DownloadItem> = emptyList(),
   val totalStorageBytes: Long = 0L,
+  val isLoading: Boolean = false,
 ) {
   val isEmpty: Boolean
-    get() = downloading.isEmpty() && paused.isEmpty() && completed.isEmpty()
+    get() = downloading.isEmpty() && paused.isEmpty() && failed.isEmpty() && completed.isEmpty()
 }
 
 class DownloadsViewModel(
   private val downloadRepository: DownloadRepository,
 ) : ViewModel() {
 
+  // Throttle for the disk scan in getTotalDownloadedBytes(): at most one
+  // recompute per 2s, or sooner when the item count / completed count
+  // changed (progress ticks alone must not re-scan the disk every time).
+  private var lastStorageBytes: Long = 0L
+  private var lastStorageComputeMs: Long = 0L
+  private var lastStorageItemCount: Int = -1
+  private var lastStorageCompletedCount: Int = -1
+
   val uiState: StateFlow<DownloadsUiState> =
     downloadRepository
       .observeAllDownloads()
       .map { items ->
+        val now = System.currentTimeMillis()
+        val completedCount = items.count { it.status == DownloadStatus.COMPLETED }
         val diskBytes =
-          withContext(Dispatchers.IO) { downloadRepository.getTotalDownloadedBytes() }
-        val dbBytes = items.sumOf { it.downloadedBytes.coerceAtLeast(0L) }
+          if (
+            now - lastStorageComputeMs >= STORAGE_RECOMPUTE_MIN_INTERVAL_MS ||
+              items.size != lastStorageItemCount ||
+              completedCount != lastStorageCompletedCount
+          ) {
+            lastStorageComputeMs = now
+            lastStorageItemCount = items.size
+            lastStorageCompletedCount = completedCount
+            lastStorageBytes =
+              withContext(Dispatchers.IO) { downloadRepository.getTotalDownloadedBytes() }
+            lastStorageBytes
+          } else {
+            lastStorageBytes
+          }
         DownloadsUiState(
           downloading = items.filter { it.status == DownloadStatus.DOWNLOADING },
-          paused =
-            items.filter {
-              it.status == DownloadStatus.PAUSED || it.status == DownloadStatus.FAILED
-            },
+          paused = items.filter { it.status == DownloadStatus.PAUSED },
+          failed = items.filter { it.status == DownloadStatus.FAILED },
           completed = items.filter { it.status == DownloadStatus.COMPLETED },
-          totalStorageBytes = maxOf(diskBytes, dbBytes),
+          // Disk is the source of truth; the old maxOf(disk, db) summed
+          // phantom bytes (e.g. stale DB counters for deleted files).
+          totalStorageBytes = diskBytes,
+          isLoading = false,
         )
       }
       .stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = DownloadsUiState(),
+        initialValue = DownloadsUiState(isLoading = true),
       )
+
+  init {
+    reconcileStaleDownloadingRowsOnce()
+  }
+
+  /**
+   * App-start reconciliation (no Application class exists in this codebase,
+   * so the first DownloadsViewModel in the process does it): a DOWNLOADING
+   * row whose worker died with the process would otherwise sit forever in
+   * "downloading" with a dead worker. Flip such orphans to PAUSED once.
+   *
+   * Only rows that have not been updated for over a minute are flipped: a
+   * live download updates its row at least every ~350ms while downloading,
+   * so a fresh download the user just started (e.g. opened this screen right
+   * after tapping download) is never paused by this. pauseDownload() also
+   * cancels the (dead) unique work, so nothing restarts behind our back.
+   */
+  private fun reconcileStaleDownloadingRowsOnce() {
+    if (!reconciliationDone.compareAndSet(false, true)) return
+    viewModelScope.launch {
+      runCatching {
+        val now = System.currentTimeMillis()
+        val items = downloadRepository.observeAllDownloads().first()
+        items
+          .filter {
+            it.status == DownloadStatus.DOWNLOADING &&
+              now - it.updatedAtEpochMs > STALE_DOWNLOADING_AGE_MS
+          }
+          .forEach { downloadRepository.pauseDownload(it.id) }
+      }
+    }
+  }
 
   fun pauseDownload(downloadId: String) {
     viewModelScope.launch { downloadRepository.pauseDownload(downloadId) }
@@ -65,6 +124,14 @@ class DownloadsViewModel(
 
   fun clearAllDownloads() {
     viewModelScope.launch { downloadRepository.clearAllDownloads() }
+  }
+
+  companion object {
+    private const val STORAGE_RECOMPUTE_MIN_INTERVAL_MS = 2_000L
+    private const val STALE_DOWNLOADING_AGE_MS = 60_000L
+
+    /** Process-wide guard: reconcile orphaned rows once per app start. */
+    private val reconciliationDone = AtomicBoolean(false)
   }
 
   class Factory(private val downloadRepository: DownloadRepository) : ViewModelProvider.Factory {

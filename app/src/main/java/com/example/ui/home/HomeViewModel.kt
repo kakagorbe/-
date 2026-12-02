@@ -3,13 +3,12 @@ package com.example.ui.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
 import com.example.domain.model.Anime
 import com.example.domain.repository.AnimeRepository
 import com.example.domain.repository.LibraryRepository
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,13 +19,24 @@ import kotlinx.coroutines.launch
 class HomeViewModel(
   private val animeRepository: AnimeRepository,
   private val libraryRepository: LibraryRepository,
+  // 1.0.9: true when the device itself is online (MainShell wires the
+  // real check). Only used to phrase the empty-home error honestly:
+  // "no internet" is shown only when the device really is offline.
+  private val isDeviceOnline: () -> Boolean = { true },
 ) : ViewModel() {
 
   private val _uiState = MutableStateFlow(HomeUiState())
   val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
   private var feedsJob: Job? = null
+  // 1.0.3: when the home feeds were last loaded (see refreshOnReturn).
+  private var lastFeedsLoadedAtMs = 0L
   private var genreJob: Job? = null
+  // 1.0.5: total episode counts by anime id, merged from the watchlist
+  // (which stores them) and the feed items. Drives the "next up" row:
+  // a next episode past the total means the series is fully watched.
+  // Unknown totals stay absent (null) — never guessed.
+  private var episodesCountByAnimeId: Map<Int, Int?> = emptyMap()
 
   init {
     observeLibraryData()
@@ -39,104 +49,172 @@ class HomeViewModel(
           libraryRepository.observeContinueWatching(limit = 12),
           libraryRepository.observeWatchlist(),
         ) { continueList, watchlist ->
-          continueList to watchlist.map { it.animeId }.toSet()
+          continueList to watchlist
         }
-        .collect { (continueList, watchlistIds) ->
+        .collect { (continueList, watchlist) ->
+          // 1.0.5: watchlist rows carry the stored episode counts.
+          // Only known counts are merged — a null count must never
+          // erase a count learned from the feeds.
+          episodesCountByAnimeId =
+            episodesCountByAnimeId +
+              watchlist
+                .filter { it.episodesCount != null }
+                .associate { it.animeId to it.episodesCount }
           _uiState.update {
             it.copy(
               continueWatching = continueList,
-              watchlistIds = watchlistIds,
+              watchlistIds = watchlist.map { item -> item.animeId }.toSet(),
+              nextUpItems = buildNextUpItems(continueList, episodesCountByAnimeId),
             )
           }
         }
     }
   }
 
+  /**
+   * 1.0.10: the home lists come from ONE [AnimeRepository.getSourceHomeFeeds]
+   * call — the six sections (trending / latest / top-rated / weekly /
+   * airing / completed) are all Animex lists now, and there is no AniList
+   * feed left to fall back to. A failed call keeps the previously loaded
+   * items (if any) and marks every section failed, so the UI can offer a
+   * per-section retry instead of silently dropping the sections; the
+   * feed-level error is shown only when there is nothing to show at all.
+   */
   fun loadHomeFeeds(forceRefresh: Boolean = false) {
     feedsJob?.cancel()
     feedsJob =
       viewModelScope.launch {
-        _uiState.update { it.copy(isInitialLoading = true, errorMessage = null) }
+        _uiState.update { it.copy(isInitialLoading = true, feedErrorMessage = null) }
 
-        coroutineScope {
-          val trendingDeferred =
-            async { animeRepository.getTrendingAnime(page = 1, forceRefresh = forceRefresh) }
-          val latestDeferred =
-            async { animeRepository.getLatestUpdatingAnime(page = 1, forceRefresh = forceRefresh) }
-          val topRatedDeferred =
-            async { animeRepository.getTopRatedAnime(page = 1, forceRefresh = forceRefresh) }
-          val weeklyDeferred =
-            async { animeRepository.getWeeklyReleaseAnime(page = 1, forceRefresh = forceRefresh) }
-          val airingDeferred =
-            async { animeRepository.getAiringAnime(page = 1, forceRefresh = forceRefresh) }
-          val completedDeferred =
-            async { animeRepository.getCompletedAnime(page = 1, forceRefresh = forceRefresh) }
-
-          val trendingResult = trendingDeferred.await()
-          val latestResult = latestDeferred.await()
-          val topRatedResult = topRatedDeferred.await()
-          val weeklyResult = weeklyDeferred.await()
-          val airingResult = airingDeferred.await()
-          val completedResult = completedDeferred.await()
-
-          val trending = (trendingResult as? NetworkResult.Success)?.data?.items.orEmpty()
-          val latest = (latestResult as? NetworkResult.Success)?.data?.items.orEmpty()
-          val topRated = (topRatedResult as? NetworkResult.Success)?.data?.items.orEmpty()
-          val weekly = (weeklyResult as? NetworkResult.Success)?.data?.items.orEmpty()
-          val airing = (airingResult as? NetworkResult.Success)?.data?.items.orEmpty()
-          val completed = (completedResult as? NetworkResult.Success)?.data?.items.orEmpty()
-
-          val firstError =
-            listOf(
-                trendingResult,
-                latestResult,
-                topRatedResult,
-                weeklyResult,
-                airingResult,
-                completedResult,
+        // Read once here (feed lists are only written by this loader, so
+        // this matches what the update below would have seen as `state`).
+        val previous = _uiState.value
+        // 1.0.10: DESIGN §2 — getSourceHomeFeeds(forceRefresh) bypasses
+        // the repo's 5-min in-memory cache, like the other feed calls.
+        when (val result = animeRepository.getSourceHomeFeeds(forceRefresh = forceRefresh)) {
+          is NetworkResult.Success -> {
+            val feeds = result.data
+            val trending = feeds.trending.distinctBy { it.id }
+            val latest = feeds.latest.distinctBy { it.id }
+            val topRated = feeds.topRated.distinctBy { it.id }
+            val weekly = feeds.weekly.distinctBy { it.id }
+            val airing = feeds.airing.distinctBy { it.id }
+            val completed = feeds.completed.distinctBy { it.id }
+            _uiState.update { state ->
+              val newHeroItems = trending.take(6)
+              // 1.0.5: feed items carry episode counts too — merge them
+              // into the "next up" source of truth, then rebuild the row
+              // (the continue list itself did not change here).
+              val feedCounts =
+                (trending + latest + topRated + weekly + airing + completed)
+                  .filter { it.episodesCount != null }
+                  .associate { it.id to it.episodesCount }
+              episodesCountByAnimeId = episodesCountByAnimeId + feedCounts
+              state.copy(
+                isInitialLoading = false,
+                heroItems = newHeroItems,
+                // Do not reset the hero pager on a silent refresh: keep the
+                // active index unless it is now out of range of the new list.
+                activeHeroIndex =
+                  if (newHeroItems.isEmpty()) 0
+                  else state.activeHeroIndex.coerceIn(0, newHeroItems.lastIndex),
+                trendingItems = trending,
+                latestItems = latest,
+                topRatedItems = topRated,
+                weeklyReleaseItems = weekly,
+                airingItems = airing,
+                completedItems = completed,
+                failedSections = emptySet(),
+                feedErrorMessage = null,
+                nextUpItems = buildNextUpItems(state.continueWatching, episodesCountByAnimeId),
               )
-              .filterIsInstance<NetworkResult.Error>()
-              .firstOrNull()
-              ?.failure
-              ?.persianMessage
-
-          val hasAnyContent =
-            trending.isNotEmpty() ||
-              latest.isNotEmpty() ||
-              topRated.isNotEmpty() ||
-              weekly.isNotEmpty() ||
-              airing.isNotEmpty() ||
-              completed.isNotEmpty()
-
-          _uiState.update { state ->
-            state.copy(
-              isInitialLoading = false,
-              heroItems = trending.take(6),
-              activeHeroIndex = 0,
-              trendingItems = trending,
-              latestItems = latest,
-              topRatedItems = topRated,
-              weeklyReleaseItems = weekly,
-              airingItems = airing,
-              completedItems = completed,
-              errorMessage = if (!hasAnyContent) firstError else null,
-            )
+            }
+            // 1.0.3: mark the load time (see refreshOnReturn). Only a
+            // successful load counts: a failed load must still be
+            // retried when the user comes back to home.
+            lastFeedsLoadedAtMs = System.currentTimeMillis()
+          }
+          is NetworkResult.Error -> {
+            val hasAnyContent =
+              previous.trendingItems.isNotEmpty() ||
+                previous.latestItems.isNotEmpty() ||
+                previous.topRatedItems.isNotEmpty() ||
+                previous.weeklyReleaseItems.isNotEmpty() ||
+                previous.airingItems.isNotEmpty() ||
+                previous.completedItems.isNotEmpty()
+            _uiState.update {
+              it.copy(
+                isInitialLoading = false,
+                // The single source call failed, so every section is
+                // failed; the screen only shows a retry row for a
+                // section whose list is empty, so loaded sections stay
+                // visible.
+                failedSections =
+                  setOf("trending", "latest", "top_rated", "weekly_release", "airing", "completed"),
+                feedErrorMessage =
+                  if (!hasAnyContent) {
+                    // The device is probably offline — but say so only
+                    // when it really is. When the device is online, the
+                    // info server is the problem, not the user's
+                    // connection.
+                    if (isDeviceOnline()) {
+                      NetworkFailure.InfoServerUnreachable().persianMessage
+                    } else {
+                      result.failure.persianMessage
+                    }
+                  } else {
+                    null
+                  },
+              )
+            }
           }
         }
       }
   }
 
+  /**
+   * 1.0.2 — freshness on returning home. Called from HomeScreen on every
+   * ON_RESUME: the data layer re-fetches every home feed (including the
+   * weekly schedule) whenever [loadHomeFeeds] is called, so a refetch only
+   * happens if this is called — the ViewModel surviving a navigation does
+   * not refresh by itself. The guard only skips the very first resume,
+   * which fires while the `init` load is still running; every later return
+   * to home refetches with `forceRefresh = true` unless the feeds were
+   * loaded less than 60s ago (1.0.3: a return used to re-fetch all six
+   * feeds every time, even seconds after the last load).
+   */
+  fun refreshOnReturn() {
+    if (_uiState.value.isInitialLoading) return
+    // 1.0.3: no refetch within 60s of the last load — the lists on screen
+    // are fresh enough, and every return used to fire a network request.
+    // Pull-to-refresh and section retry still force a fresh load.
+    if (System.currentTimeMillis() - lastFeedsLoadedAtMs < 60_000L) return
+    loadHomeFeeds(forceRefresh = true)
+  }
+
+  // 1.0.4: no playability probing on home any more. The home lists show
+  // metadata exactly as the sources return it; whether an anime plays is
+  // decided only when the user opens it (resolve at tap time). Probing
+  // every visible card fired a full source resolve per card and hid
+  // anime whose probe failed for network reasons, which no reference
+  // app does. (1.0.6: the dead `playability` map was removed from
+  // HomeUiState; 1.0.10: the `isPlayableInSources` repo method is gone.)
+
   fun onHeroPageChanged(index: Int) {
     _uiState.update { it.copy(activeHeroIndex = index.coerceAtLeast(0)) }
   }
 
-  fun selectGenre(genre: AnimeGenreOption) {
-    if (genre == _uiState.value.selectedGenre) return
-    _uiState.update { it.copy(selectedGenre = genre, errorMessage = null) }
+  fun selectGenre(genre: AnimeGenreOption, forceRefresh: Boolean = false) {
+    if (genre == _uiState.value.selectedGenre && !forceRefresh) return
+    _uiState.update { it.copy(selectedGenre = genre, genreErrorMessage = null) }
 
     genreJob?.cancel()
-    val aniListGenre = genre.aniListGenre
-    if (aniListGenre == null) {
+    // 1.0.10: the genre row is filtered through the source browse call —
+    // [AnimeGenreOption.genreName] is the Persian genre name the source
+    // catalogue uses, so it goes straight into `genre=`. There is no
+    // separate genre feed any more.
+    val genreName = genre.genreName
+    if (genreName == null) {
       _uiState.update { it.copy(isGenreLoading = false, genreFilteredItems = emptyList()) }
       return
     }
@@ -144,21 +222,24 @@ class HomeViewModel(
     genreJob =
       viewModelScope.launch {
         _uiState.update { it.copy(isGenreLoading = true) }
-        when (val result = animeRepository.getAnimeByGenre(genre = aniListGenre, page = 1)) {
+        when (
+          val result = animeRepository.browseAnime(genre = genreName, page = 1, forceRefresh = forceRefresh)
+        ) {
           is NetworkResult.Success -> {
             _uiState.update {
               it.copy(
                 isGenreLoading = false,
-                genreFilteredItems = result.data.items,
+                genreFilteredItems = result.data.items.distinctBy { item -> item.id },
+                genreErrorMessage = null,
               )
             }
           }
           is NetworkResult.Error -> {
+            // Keep the previously loaded genre items: only the error is set.
             _uiState.update {
               it.copy(
                 isGenreLoading = false,
-                genreFilteredItems = emptyList(),
-                errorMessage = result.failure.persianMessage,
+                genreErrorMessage = result.failure.persianMessage,
               )
             }
           }
@@ -173,11 +254,12 @@ class HomeViewModel(
   class Factory(
     private val animeRepository: AnimeRepository,
     private val libraryRepository: LibraryRepository,
+    private val isDeviceOnline: () -> Boolean = { true },
   ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
       if (modelClass.isAssignableFrom(HomeViewModel::class.java)) {
-        return HomeViewModel(animeRepository, libraryRepository) as T
+        return HomeViewModel(animeRepository, libraryRepository, isDeviceOnline) as T
       }
       throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }

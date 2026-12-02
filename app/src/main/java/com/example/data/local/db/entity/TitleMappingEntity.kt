@@ -15,5 +15,13 @@ data class TitleMappingEntity(
   val englishTitle: String? = null,
   val romajiTitle: String? = null,
   val preferredSourceQuery: String? = null,
+  /**
+   * 1.0.11: the Filmjoo page slug for this anime (e.g.
+   * "the-last-naruto-the-movie"), persisted at search time so the
+   * details page can recover the title from the media page after a
+   * process restart (see AnimeRepositoryImpl.filmjooDetailsFromSlug).
+   * Null for manual mappings and for non-Filmjoo titles.
+   */
+  val filmjooSlug: String? = null,
   val updatedAtEpochMs: Long = System.currentTimeMillis(),
 )

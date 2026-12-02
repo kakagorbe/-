@@ -1,6 +1,7 @@
 package com.example.data.mapper
 
 import com.example.data.local.db.entity.ContinueWatchingItemEntity
+import com.example.data.local.db.entity.EpisodeProgressEntity
 import com.example.data.local.db.entity.TitleMappingEntity
 import com.example.data.local.db.entity.WatchlistItemEntity
 import com.example.data.remote.streaming.StreamAudioType
@@ -10,6 +11,8 @@ import com.example.domain.model.AnimeStatus
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.model.TitleMapping
 import com.example.domain.model.WatchlistAnime
+import com.example.domain.model.WatchlistStatus
+import com.example.domain.repository.EpisodeProgress
 
 object LibraryMapper {
 
@@ -28,10 +31,16 @@ object LibraryMapper {
       genres = genresCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() },
       notifyNewEpisodes = notifyNewEpisodes,
       lastKnownAiredEpisode = lastKnownAiredEpisode,
+      // 1.0.5: unknown stored values fall back to PLANNING (see
+      // WatchlistStatus.fromRaw) — an old row can never break the list.
+      libraryStatus = WatchlistStatus.fromRaw(libraryStatus),
       addedAtEpochMs = addedAtEpochMs,
     )
 
-  fun Anime.toWatchlistEntity(notifyNewEpisodes: Boolean = true): WatchlistItemEntity {
+  fun Anime.toWatchlistEntity(
+    notifyNewEpisodes: Boolean = true,
+    libraryStatus: WatchlistStatus = WatchlistStatus.PLANNING,
+  ): WatchlistItemEntity {
     val knownAired =
       nextAiringEpisode?.let { (it.episode - 1).coerceAtLeast(0) }
         ?: episodes.count { it.isAired }
@@ -49,6 +58,7 @@ object LibraryMapper {
       genresCsv = genres.joinToString(","),
       notifyNewEpisodes = notifyNewEpisodes,
       lastKnownAiredEpisode = knownAired,
+      libraryStatus = libraryStatus.raw,
     )
   }
 
@@ -82,6 +92,31 @@ object LibraryMapper {
       updatedAtEpochMs = updatedAtEpochMs,
     )
 
+  // 1.0.2: per-episode progress (table `episode_progress`). Note the
+  // ContinueWatching mapping above still resolves old stored values:
+  // rows saved before 1.0.2 may carry lastAudioType = "PERSIAN_DUB" — the
+  // enum entry is kept (deprecated) so valueOf keeps working and old rows
+  // keep loading instead of crashing the mapper.
+  fun EpisodeProgressEntity.toDomain(): EpisodeProgress =
+    EpisodeProgress(
+      animeId = animeId,
+      seasonNumber = seasonNumber,
+      episodeNumber = episodeNumber,
+      positionMs = positionMs,
+      durationMs = durationMs,
+      updatedAtEpochMs = updatedAtEpochMs,
+    )
+
+  fun EpisodeProgress.toEntity(): EpisodeProgressEntity =
+    EpisodeProgressEntity(
+      animeId = animeId,
+      seasonNumber = seasonNumber,
+      episodeNumber = episodeNumber,
+      positionMs = positionMs,
+      durationMs = durationMs,
+      updatedAtEpochMs = updatedAtEpochMs,
+    )
+
   fun TitleMappingEntity.toDomain(): TitleMapping =
     TitleMapping(
       id = id,
@@ -90,6 +125,7 @@ object LibraryMapper {
       englishTitle = englishTitle,
       romajiTitle = romajiTitle,
       preferredSourceQuery = preferredSourceQuery,
+      filmjooSlug = filmjooSlug,
       updatedAtEpochMs = updatedAtEpochMs,
     )
 
@@ -101,6 +137,7 @@ object LibraryMapper {
       englishTitle = englishTitle,
       romajiTitle = romajiTitle,
       preferredSourceQuery = preferredSourceQuery,
+      filmjooSlug = filmjooSlug,
       updatedAtEpochMs = updatedAtEpochMs,
     )
 }

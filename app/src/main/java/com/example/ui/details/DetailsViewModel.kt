@@ -3,14 +3,19 @@ package com.example.ui.details
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
+import com.example.data.remote.streaming.ResolvedStreamsResult
 import com.example.data.remote.streaming.StreamAudioType
 import com.example.domain.model.Anime
+import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.model.DownloadItem
 import com.example.domain.model.Episode
 import com.example.domain.model.TitleMapping
+import com.example.domain.model.WatchlistStatus
 import com.example.domain.repository.AnimeRepository
 import com.example.domain.repository.DownloadRepository
+import com.example.domain.repository.EpisodeProgress
 import com.example.domain.repository.LibraryRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -23,6 +28,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class DetailsViewModel(
   private val initialAnimeId: Int,
@@ -42,11 +48,33 @@ class DetailsViewModel(
   private val _downloadFeedback = MutableSharedFlow<DownloadFeedbackEvent>()
   val downloadFeedback: SharedFlow<DownloadFeedbackEvent> = _downloadFeedback.asSharedFlow()
 
+  // 1.0.2: true = the broken-link report was stored, false = storing failed.
+  private val _reportFeedback = MutableSharedFlow<Boolean>(extraBufferCapacity = 1)
+  val reportFeedback: SharedFlow<Boolean> = _reportFeedback.asSharedFlow()
+
+  // M-P10: emits the authoritative result of a watchlist toggle (true = now in
+  // the watchlist) so the UI toasts only what really happened.
+  private val _watchlistToggled = MutableSharedFlow<Boolean>(extraBufferCapacity = 1)
+  val watchlistToggled: SharedFlow<Boolean> = _watchlistToggled.asSharedFlow()
+
+  // 1.0.5: emits the status a watchlist row was just set to, so the UI
+  // toasts only what the repository really stored.
+  private val _watchlistStatusChanged = MutableSharedFlow<WatchlistStatus>(extraBufferCapacity = 1)
+  val watchlistStatusChanged: SharedFlow<WatchlistStatus> = _watchlistStatusChanged.asSharedFlow()
+
   private var activeAnimeId: Int = initialAnimeId
   private var cachedSeasonTabs: List<SeasonTabOption> = emptyList()
   private var detailsJob: Job? = null
   private var libraryObserverJob: Job? = null
   private var resolveStreamJob: Job? = null
+
+  // Last resolved episode's source/stream, kept only so a broken-link report
+  // can carry them internally (never shown in the UI). Null when unknown.
+  private var lastResolvedSourceName: String? = null
+  private var lastResolvedStreamUrl: String? = null
+  private var lastResolvedEpisodeNumber: Int? = null
+  private var lastResolvedAnimeId: Int? = null
+  private var lastResolvedSeasonNumber: Int? = null
 
   init {
     loadAnimeDetails(animeId = initialAnimeId, forceRefresh = false)
@@ -64,15 +92,20 @@ class DetailsViewModel(
             _uiState.value = DetailsUiState.Error(result.failure.persianMessage)
           }
           is NetworkResult.Success -> {
-            val anime = result.data
-            if (cachedSeasonTabs.isEmpty() || cachedSeasonTabs.none { it.animeId == anime.id }) {
-              cachedSeasonTabs = buildSeasonTabs(anime)
-            }
+            // 1.0.3: unaired ("coming soon") episodes are not shown —
+            // only aired episodes matter. Filtered here so auto-play-next
+            // (which uses the same list) can never land on an unaired one.
+            val anime =
+              result.data.copy(episodes = result.data.episodes.filter { it.isAired })
+            // M-P1: season tabs are derived from this anime's relations, so they
+            // must be rebuilt for every anime, not reused from a previous one.
+            cachedSeasonTabs = buildSeasonTabs(anime)
             _uiState.value =
               DetailsUiState.Success(
                 anime = anime,
                 seasonTabs = cachedSeasonTabs,
                 selectedSeasonAnimeId = anime.id,
+                currentSeasonNumber = currentSeasonNumber(),
               )
             observeLibraryForAnime(anime.id)
           }
@@ -87,26 +120,51 @@ class DetailsViewModel(
         val downloadsFlow = downloadRepository?.observeAllDownloads() ?: flowOf(emptyList())
         combine(
             libraryRepository.observeIsInWatchlist(animeId),
+            // 1.0.5: library status of this anime's watchlist row.
+            libraryRepository.observeWatchlistStatus(animeId),
             libraryRepository.observeAnimeProgress(animeId),
             downloadsFlow,
-          ) { inWatchlist, progress, allDownloads ->
+            libraryRepository.observeEpisodeProgress(animeId),
+          ) { inWatchlist, watchlistStatus, progress, allDownloads, episodeProgressList ->
             val animeDownloads =
               allDownloads
                 .filter { it.animeId == animeId }
                 .groupBy { it.episodeNumber }
-                .mapValues { (_, items) ->
-                  items.maxByOrNull { it.updatedAtEpochMs }!!
+                // m-P1: no `!!` — an empty group simply contributes no entry.
+                .mapNotNull { (episodeNumber, items) ->
+                  items.maxByOrNull { it.updatedAtEpochMs }?.let { episodeNumber to it }
                 }
-            Triple(inWatchlist, progress, animeDownloads)
+                .toMap()
+            val progressByKey =
+              episodeProgressList.associateBy { it.seasonNumber to it.episodeNumber }
+            // Highest (season, episode) with a saved position > 0 — i.e. up
+            // to which episode the user last watched.
+            val highestWatched =
+              episodeProgressList
+                .filter { it.positionMs > 0L }
+                .maxWithOrNull(
+                  compareBy<EpisodeProgress> { it.seasonNumber }
+                    .thenBy { it.episodeNumber }
+                )
+            LibrarySnapshot(
+              inWatchlist = inWatchlist,
+              watchlistStatus = watchlistStatus,
+              progress = progress,
+              animeDownloads = animeDownloads,
+              progressByKey = progressByKey,
+              highestWatched = highestWatched,
+            )
           }
-          .collect { (inWatchlist, progress, animeDownloads) ->
+          .collect { snapshot ->
             _uiState.update { current ->
               if (current is DetailsUiState.Success && current.anime.id == animeId) {
                 current.copy(
-                  isInWatchlist = inWatchlist,
-                  continueProgress = progress,
-                  selectedAudioType = progress?.lastAudioType ?: current.selectedAudioType,
-                  episodeDownloads = animeDownloads,
+                  isInWatchlist = snapshot.inWatchlist,
+                  watchlistStatus = snapshot.watchlistStatus,
+                  continueProgress = snapshot.progress,
+                  episodeDownloads = snapshot.animeDownloads,
+                  episodeProgressByKey = snapshot.progressByKey,
+                  highestWatchedEpisode = snapshot.highestWatched,
                 )
               } else {
                 current
@@ -118,13 +176,31 @@ class DetailsViewModel(
 
   fun toggleWatchlist() {
     val current = _uiState.value as? DetailsUiState.Success ?: return
-    viewModelScope.launch { libraryRepository.toggleWatchlist(current.anime) }
+    viewModelScope.launch {
+      val nowInWatchlist = libraryRepository.toggleWatchlist(current.anime)
+      _watchlistToggled.emit(nowInWatchlist)
+    }
   }
 
-  fun selectAudioType(audioType: StreamAudioType) {
-    _uiState.update { current ->
-      if (current is DetailsUiState.Success) current.copy(selectedAudioType = audioType)
-      else current
+  /**
+   * 1.0.5: changes the library status of this anime's watchlist row.
+   * No-op when the anime is not in the watchlist (the UI only offers
+   * the dialog then). The toast comes from [watchlistStatusChanged],
+   * never optimistically.
+   */
+  fun setWatchlistStatus(status: WatchlistStatus) {
+    val current = _uiState.value as? DetailsUiState.Success ?: return
+    if (!current.isInWatchlist) return
+    viewModelScope.launch {
+      // 1.0.6 (U5): a DAO write failure must not crash the scope — same
+      // try/catch pattern as reportBrokenLink below. On failure nothing
+      // is emitted, so no toast claims a status that was never stored.
+      try {
+        libraryRepository.setWatchlistStatus(current.anime.id, status)
+        _watchlistStatusChanged.emit(status)
+      } catch (_: Exception) {
+        // No toast: the status was not stored, so nothing is claimed.
+      }
     }
   }
 
@@ -137,45 +213,92 @@ class DetailsViewModel(
     loadAnimeDetails(animeId = activeAnimeId, forceRefresh = true)
   }
 
-  fun resolveAndPlay(episode: Episode, audioType: StreamAudioType) {
+  /**
+   * 1-based position of the currently open anime among its season chain
+   * (prequels + self + sequels). Sources with per-season catalogues filter
+   * on it, so e.g. the Mugen Train Arc resolves to its own season instead of
+   * season 1 of the series. Null when the tabs do not contain this anime.
+   */
+  private fun currentSeasonNumber(): Int? {
+    val index = cachedSeasonTabs.indexOfFirst { it.animeId == activeAnimeId }
+    return if (index >= 0) index + 1 else null
+  }
+
+  /**
+   * Effective season for one episode: the season the episode itself carries
+   * ([Episode.seasonNumber]), otherwise this screen's season-tab position.
+   * Null means "unknown" — it is passed through to resolve/report as null,
+   * never coerced to season 1.
+   */
+  private fun effectiveSeasonNumber(episode: Episode): Int? =
+    episode.seasonNumber ?: currentSeasonNumber()
+
+  /**
+   * Episode tap: Persian subtitle only, one probe. The data layer always
+   * returns subtitle links now, so there is no second (dub) probe and no
+   * audio-choice dialog — a resolved episode plays straight away.
+   */
+  fun playEpisode(episode: Episode) {
     val current = _uiState.value as? DetailsUiState.Success ?: return
     val anime = current.anime
     resolveStreamJob?.cancel()
     resolveStreamJob =
       viewModelScope.launch {
         _streamResolutionState.value =
-          StreamResolutionState.Resolving(
-            episodeNumber = episode.episodeNumber,
-            audioType = audioType,
-          )
+          StreamResolutionState.Resolving(episodeNumber = episode.episodeNumber)
+        // 1.0.3: a resolve that never returns looks like an infinite
+        // spinner. Past 45s the user gets the timeout error instead.
         when (
-          val res =
-            animeRepository.resolveEpisodeStreams(
-              anime = anime,
-              episodeNumber = episode.episodeNumber,
-              audioType = audioType,
-            )
+          val result =
+            withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
+              animeRepository.resolveEpisodeStreams(
+                anime = anime,
+                episodeNumber = episode.episodeNumber,
+                audioType = StreamAudioType.PERSIAN_SUB,
+                seasonNumber = effectiveSeasonNumber(episode),
+              )
+            } ?: NetworkResult.Error(NetworkFailure.Timeout())
         ) {
           is NetworkResult.Success -> {
-            _streamResolutionState.value =
-              StreamResolutionState.Resolved(
-                anime = anime,
-                episode = episode,
-                audioType = audioType,
-                result = res.data,
-              )
+            playResolved(episode = episode, result = result.data)
           }
           is NetworkResult.Error -> {
             _streamResolutionState.value =
               StreamResolutionState.Failed(
-                message = res.failure.persianMessage,
+                message = result.failure.persianMessage,
                 anime = anime,
                 episode = episode,
-                audioType = audioType,
               )
           }
         }
       }
+  }
+
+  /** Emits an already-resolved result straight to the player (no re-resolve). */
+  fun playResolved(
+    episode: Episode,
+    result: ResolvedStreamsResult,
+  ) {
+    val current = _uiState.value as? DetailsUiState.Success ?: return
+    // Internal only (never shown): the enum name, e.g. "FILMJOO", so the
+    // report row can record which source was active without using the
+    // user-facing Persian source name anywhere in the UI.
+    lastResolvedSourceName = result.activeSource.name
+    lastResolvedStreamUrl = result.links.firstOrNull()?.url
+    lastResolvedEpisodeNumber = episode.episodeNumber
+    lastResolvedAnimeId = current.anime.id
+    lastResolvedSeasonNumber = effectiveSeasonNumber(episode)
+    _streamResolutionState.value =
+      StreamResolutionState.Resolved(
+        anime = current.anime,
+        episode = episode,
+        result = result,
+      )
+  }
+
+  /** Resolves one episode (subtitle only) and emits it to the player. */
+  fun resolveAndPlay(episode: Episode) {
+    playEpisode(episode)
   }
 
   fun saveCustomTitleMapping(
@@ -183,7 +306,6 @@ class DetailsViewModel(
     persianTitle: String,
     sourceQuery: String,
     retryEpisode: Episode?,
-    retryAudioType: StreamAudioType?,
   ) {
     val cleanQuery = sourceQuery.trim()
     val cleanPersian = persianTitle.trim().ifBlank { anime.displayTitle }
@@ -199,15 +321,104 @@ class DetailsViewModel(
           preferredSourceQuery = cleanQuery.ifBlank { null },
         )
       )
-      if (retryEpisode != null && retryAudioType != null) {
-        resolveAndPlay(episode = retryEpisode, audioType = retryAudioType)
+      if (retryEpisode != null) {
+        resolveAndPlay(episode = retryEpisode)
       }
     }
   }
 
+  /**
+   * Download, step 1: resolves the episode's subtitle links once and shows
+   * the quality picker with only the qualities that actually exist for
+   * this episode. The pre-selected quality is the saved playback default
+   * ([preferredQualityLabel], "720p" when nothing was saved) when it is
+   * available, otherwise the first available quality. The resolving
+   * indicator is the small inline spinner on the episode row — no modal
+   * dialog while resolving.
+   */
+  fun requestDownload(
+    episode: Episode,
+    preferredQualityLabel: String = "720p",
+  ) {
+    val current = _uiState.value as? DetailsUiState.Success ?: return
+    val anime = current.anime
+    resolveStreamJob?.cancel()
+    resolveStreamJob =
+      viewModelScope.launch {
+        _streamResolutionState.value =
+          StreamResolutionState.Resolving(episodeNumber = episode.episodeNumber)
+        val result =
+          withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
+            animeRepository.resolveEpisodeStreams(
+              anime = anime,
+              episodeNumber = episode.episodeNumber,
+              audioType = StreamAudioType.PERSIAN_SUB,
+              seasonNumber = effectiveSeasonNumber(episode),
+            )
+          }
+        val qualities =
+          (result as? NetworkResult.Success)?.data?.links
+            ?.filter { it.isDirectHlsOrVideo }
+            ?.map { it.qualityLabel }
+            ?.distinct()
+            .orEmpty()
+        _streamResolutionState.value = StreamResolutionState.Idle
+        if (qualities.isEmpty()) {
+          _downloadFeedback.emit(DownloadFeedbackEvent.NoDirectLink)
+        } else {
+          val selected =
+            if (qualities.any { it.contains(preferredQualityLabel, ignoreCase = true) }) {
+              qualities.first { it.contains(preferredQualityLabel, ignoreCase = true) }
+            } else {
+              qualities.first()
+            }
+          _uiState.update { state ->
+            if (state is DetailsUiState.Success) {
+              state.copy(
+                downloadQualityDialog =
+                  DownloadQualityChoice(
+                    episode = episode,
+                    qualities = qualities,
+                    selectedQuality = selected,
+                  )
+              )
+            } else {
+              state
+            }
+          }
+        }
+      }
+  }
+
+  fun dismissDownloadQualityDialog() {
+    _uiState.update { current ->
+      if (current is DetailsUiState.Success) current.copy(downloadQualityDialog = null)
+      else current
+    }
+  }
+
+  /** Download, step 2: starts the download with the quality picked in the dialog. */
+  fun confirmDownloadQuality(qualityLabel: String) {
+    val dialog = (_uiState.value as? DetailsUiState.Success)?.downloadQualityDialog ?: return
+    dismissDownloadQualityDialog()
+    resolveAndDownload(episode = dialog.episode, preferredQualityLabel = qualityLabel)
+  }
+
+  /**
+   * Download: subtitle only — no dub fallback any more. Picks the direct
+   * link whose [StreamLink.qualityLabel] matches [preferredQualityLabel]
+   * ("720p" by default: the saved playback quality passed in from the
+   * screen), otherwise the first direct link. Uses the source's preferred
+   * download URL when one is provided.
+   *
+   * Contract with the player (1.0.2): the signature stays
+   * `resolveAndDownload(episode, preferredQualityLabel = "720p")`; the
+   * chosen quality is passed through [pickDownloadable] into
+   * [DownloadRepository.enqueueDownload], which stores the link's
+   * `qualityLabel` on the row and downloads that variant.
+   */
   fun resolveAndDownload(
     episode: Episode,
-    audioType: StreamAudioType,
     preferredQualityLabel: String = "720p",
   ) {
     val current = _uiState.value as? DetailsUiState.Success ?: return
@@ -217,50 +428,107 @@ class DetailsViewModel(
     resolveStreamJob =
       viewModelScope.launch {
         _streamResolutionState.value =
-          StreamResolutionState.Resolving(
-            episodeNumber = episode.episodeNumber,
-            audioType = audioType,
-          )
-        when (
-          val res =
+          StreamResolutionState.Resolving(episodeNumber = episode.episodeNumber)
+        val subResult =
+          withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
             animeRepository.resolveEpisodeStreams(
               anime = anime,
               episodeNumber = episode.episodeNumber,
-              audioType = audioType,
+              audioType = StreamAudioType.PERSIAN_SUB,
+              seasonNumber = effectiveSeasonNumber(episode),
             )
-        ) {
-          is NetworkResult.Success -> {
-            val directLinks = res.data.links.filter { it.isDirectHlsOrVideo }
-            val chosenLink =
-              directLinks.firstOrNull {
-                it.qualityLabel.contains(preferredQualityLabel, ignoreCase = true)
-              } ?: directLinks.firstOrNull()
+          }
+        val chosen = subResult?.let { pickDownloadable(it, preferredQualityLabel) }
 
-            if (chosenLink != null) {
-              repo.enqueueDownload(anime = anime, episode = episode, streamLink = chosenLink)
-              _streamResolutionState.value = StreamResolutionState.Idle
-              _downloadFeedback.emit(DownloadFeedbackEvent.Started(episode.episodeNumber))
-            } else {
-              _streamResolutionState.value = StreamResolutionState.Idle
-              _downloadFeedback.emit(DownloadFeedbackEvent.NoDirectLink)
-            }
-          }
-          is NetworkResult.Error -> {
-            _streamResolutionState.value =
-              StreamResolutionState.Failed(
-                message = res.failure.persianMessage,
-                anime = anime,
-                episode = episode,
-                audioType = audioType,
-              )
-          }
+        if (chosen != null) {
+          repo.enqueueDownload(anime = anime, episode = episode, streamLink = chosen)
+          _streamResolutionState.value = StreamResolutionState.Idle
+          _downloadFeedback.emit(DownloadFeedbackEvent.Started(episode.episodeNumber))
+        } else {
+          _streamResolutionState.value = StreamResolutionState.Idle
+          _downloadFeedback.emit(DownloadFeedbackEvent.NoDirectLink)
         }
       }
+  }
+
+  /**
+   * Picks the best direct link from a resolve result, swapping in the
+   * source's preferred download URL when one is provided.
+   */
+  private fun pickDownloadable(
+    result: NetworkResult<ResolvedStreamsResult>,
+    preferredQualityLabel: String,
+  ): com.example.data.remote.streaming.StreamLink? {
+    val data = (result as? NetworkResult.Success)?.data ?: return null
+    val directLinks = data.links.filter { it.isDirectHlsOrVideo }
+    val chosen =
+      directLinks.firstOrNull {
+        it.qualityLabel.contains(preferredQualityLabel, ignoreCase = true)
+      } ?: directLinks.firstOrNull()
+    return chosen?.let { link ->
+      link.downloadUrl?.takeIf { it.isNotBlank() }?.let { link.copy(url = it) } ?: link
+    }
+  }
+
+  /**
+   * Reports a broken link for one episode. [sourceName] / [streamUrl] are
+   * internal only (never shown in the UI): they come from the last resolved
+   * episode when this is the same episode, otherwise null — the contract
+   * allows both to be null. On success the episode's report button stays
+   * disabled for this screen.
+   */
+  fun reportBrokenLink(episode: Episode) {
+    val current = _uiState.value as? DetailsUiState.Success ?: return
+    val anime = current.anime
+    val seasonNumber = effectiveSeasonNumber(episode)
+    val key = (seasonNumber ?: 0) to episode.episodeNumber
+    if (key in current.reportedBrokenLinks) return
+    val isSameEpisode =
+      lastResolvedAnimeId == anime.id &&
+        lastResolvedSeasonNumber == seasonNumber &&
+        lastResolvedEpisodeNumber == episode.episodeNumber
+    val sourceName = if (isSameEpisode) lastResolvedSourceName else null
+    val streamUrl = if (isSameEpisode) lastResolvedStreamUrl else null
+    viewModelScope.launch {
+      try {
+        animeRepository.reportBrokenLink(
+          animeId = anime.id,
+          animeTitle = anime.displayTitle,
+          seasonNumber = seasonNumber,
+          episodeNumber = episode.episodeNumber,
+          sourceName = sourceName,
+          streamUrl = streamUrl,
+        )
+        _uiState.update { state ->
+          if (state is DetailsUiState.Success) {
+            state.copy(reportedBrokenLinks = state.reportedBrokenLinks + key)
+          } else {
+            state
+          }
+        }
+        _reportFeedback.emit(true)
+      } catch (_: Exception) {
+        _reportFeedback.emit(false)
+      }
+    }
   }
 
   fun clearResolutionState() {
     resolveStreamJob?.cancel()
     _streamResolutionState.value = StreamResolutionState.Idle
+  }
+
+  /**
+   * C8: a resolved episode with zero links must surface as a failure (so the
+   * StreamFailedDialog shows) instead of silently clearing the state.
+   */
+  fun failResolution(resolved: StreamResolutionState.Resolved, message: String) {
+    _streamResolutionState.value =
+      StreamResolutionState.Failed(
+        message = message,
+        anime = resolved.anime,
+        episode = resolved.episode,
+      )
   }
 
   private fun buildSeasonTabs(anime: Anime): List<SeasonTabOption> {
@@ -280,6 +548,13 @@ class DetailsViewModel(
     }
   }
 
+  private companion object {
+    // 1.0.3: resolve cap. The fallback chain is now bounded by the
+    // streaming client's 60s call timeout; 45s here is the user-visible
+    // ceiling — past it the UI shows an error, never an endless spinner.
+    const val RESOLVE_TIMEOUT_MS = 45_000L
+  }
+
   class Factory(
     private val animeId: Int,
     private val animeRepository: AnimeRepository,
@@ -296,3 +571,17 @@ class DetailsViewModel(
     }
   }
 }
+
+/**
+ * 1.0.5: one emission of the library observer combine (five flows —
+ * stdlib has no Quintuple, and the old Quadruple carried a nested
+ * Pair that hid what the second half was).
+ */
+private data class LibrarySnapshot(
+  val inWatchlist: Boolean,
+  val watchlistStatus: WatchlistStatus?,
+  val progress: ContinueWatchingProgress?,
+  val animeDownloads: Map<Int, DownloadItem>,
+  val progressByKey: Map<Pair<Int, Int>, EpisodeProgress>,
+  val highestWatched: EpisodeProgress?,
+)

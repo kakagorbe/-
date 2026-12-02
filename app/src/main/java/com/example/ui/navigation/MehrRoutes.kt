@@ -6,12 +6,10 @@ import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.DownloadForOffline
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.DownloadForOffline
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.R
 
@@ -94,17 +92,17 @@ enum class MehrTopLevelDestination(
     labelRes = R.string.nav_library,
     selectedIcon = Icons.Rounded.Bookmarks,
     unselectedIcon = Icons.Outlined.Bookmarks,
-  ),
-  SETTINGS(
-    route = MehrRoutes.SETTINGS,
-    labelRes = R.string.nav_settings,
-    selectedIcon = Icons.Rounded.Settings,
-    unselectedIcon = Icons.Outlined.Settings,
   );
 
   companion object {
-    // Explicit RTL visual order (rightmost -> leftmost): خانه، انیمه‌ها، دانلودها، کتابخانه، تنظیمات
+    // One button per section: Settings is NOT a bottom tab any more — the
+    // only way into Settings is the gear button at the top of Home
+    // (AmbientHomeTopBar -> MainShell navigateToTab(MehrRoutes.SETTINGS)).
+    // The "settings" route itself still exists (MainShell composable), only
+    // its bottom-tab entry was removed, so deep links / navigation to it
+    // keep working. R.string.nav_settings is now unused.
+    // Explicit RTL visual order (rightmost -> leftmost): خانه، انیمه‌ها، دانلودها، کتابخانه
     val rtlOrderedTabs: List<MehrTopLevelDestination> =
-      listOf(HOME, ANIME, DOWNLOADS, LIBRARY, SETTINGS)
+      listOf(HOME, ANIME, DOWNLOADS, LIBRARY)
   }
 }

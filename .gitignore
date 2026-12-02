@@ -16,3 +16,5 @@
 local.properties
 .env
 debug.keystore
+app/src/main/res/drawable/logo_*.webp
+app/src/main/res/font/*.ttf

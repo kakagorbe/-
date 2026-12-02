@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.model.AppAudioLanguage
 import com.example.domain.model.AppFontStyle
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
@@ -16,7 +17,6 @@ import com.example.domain.model.DefaultStreamQuality
 import com.example.domain.model.NumberFormatMode
 import com.example.domain.model.UserSettings
 import com.example.domain.repository.SettingsRepository
-import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -32,21 +32,30 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
     val LANGUAGE = stringPreferencesKey("app_language")
     val NUMBER_FORMAT = stringPreferencesKey("number_format_mode")
     val DEFAULT_QUALITY = stringPreferencesKey("default_stream_quality")
+    // 1.0.11: preferred anime audio language ("ja" / "en").
+    val AUDIO_LANGUAGE = stringPreferencesKey("audio_language")
     val AUTO_PLAY_NEXT = booleanPreferencesKey("auto_play_next_episode")
+    // 1.0.5 (group E): auto-skip openings/endings. Only the field is
+    // added here — the Settings screen toggle is group H's.
+    val AUTO_SKIP_OPENINGS = booleanPreferencesKey("auto_skip_openings")
     val ENABLE_SUBTITLES_BY_DEFAULT = booleanPreferencesKey("enable_subtitles_by_default")
     val DATA_SAVER = booleanPreferencesKey("data_saver_enabled")
-    val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+    // 1.0.5 (group H): per-source playback toggles (generic, no brand names).
+    val PLAYBACK_SOURCE_1_ENABLED = booleanPreferencesKey("playback_source_1_enabled")
+    val PLAYBACK_SOURCE_2_ENABLED = booleanPreferencesKey("playback_source_2_enabled")
+    val PLAYBACK_SOURCE_3_ENABLED = booleanPreferencesKey("playback_source_3_enabled")
     val SUBTITLE_FONT_SIZE = floatPreferencesKey("subtitle_font_size")
+    val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
+    val SUBTITLE_TEXT_COLOR = stringPreferencesKey("subtitle_text_color")
+    val SUBTITLE_BACKGROUND = stringPreferencesKey("subtitle_background")
   }
 
   override val settingsFlow: Flow<UserSettings> =
     context.settingsDataStore.data
-      .catch { exception ->
-        if (exception is IOException) {
-          emit(emptyPreferences())
-        } else {
-          throw exception
-        }
+      .catch {
+        // m-P14: a corrupt/odd DataStore read must not crash the app; fall back to defaults
+        // for any failure, not only IOException.
+        emit(emptyPreferences())
       }
       .map { prefs ->
         UserSettings(
@@ -55,11 +64,19 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
           language = AppLanguage.fromStorageKey(prefs[Keys.LANGUAGE]),
           numberFormatMode = NumberFormatMode.fromStorageKey(prefs[Keys.NUMBER_FORMAT]),
           defaultQuality = DefaultStreamQuality.fromStorageKey(prefs[Keys.DEFAULT_QUALITY]),
+          audioLanguage = AppAudioLanguage.fromStorageKey(prefs[Keys.AUDIO_LANGUAGE]),
           autoPlayNextEpisode = prefs[Keys.AUTO_PLAY_NEXT] ?: true,
+          autoSkipOpenings = prefs[Keys.AUTO_SKIP_OPENINGS] ?: false,
           enableSubtitlesByDefault = prefs[Keys.ENABLE_SUBTITLES_BY_DEFAULT] ?: true,
           dataSaverEnabled = prefs[Keys.DATA_SAVER] ?: false,
-          notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
-          subtitleFontSizeSp = prefs[Keys.SUBTITLE_FONT_SIZE] ?: 18f,
+          playbackSource1Enabled = prefs[Keys.PLAYBACK_SOURCE_1_ENABLED] ?: true,
+          playbackSource2Enabled = prefs[Keys.PLAYBACK_SOURCE_2_ENABLED] ?: true,
+          playbackSource3Enabled = prefs[Keys.PLAYBACK_SOURCE_3_ENABLED] ?: true,
+          // m-P12: clamp the persisted font size into the supported range on load.
+          subtitleFontSizeSp = (prefs[Keys.SUBTITLE_FONT_SIZE] ?: 18f).coerceIn(14f, 28f),
+          playbackSpeed = (prefs[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.0f),
+          subtitleTextColorName = prefs[Keys.SUBTITLE_TEXT_COLOR] ?: "WHITE",
+          subtitleBackgroundName = prefs[Keys.SUBTITLE_BACKGROUND] ?: "TRANSLUCENT",
         )
       }
 
@@ -83,8 +100,31 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
     context.settingsDataStore.edit { prefs -> prefs[Keys.DEFAULT_QUALITY] = quality.storageKey }
   }
 
+  // 1.0.11: preferred anime audio language.
+  override suspend fun updateAudioLanguage(language: AppAudioLanguage) {
+    context.settingsDataStore.edit { prefs -> prefs[Keys.AUDIO_LANGUAGE] = language.storageKey }
+  }
+
   override suspend fun updateAutoPlayNextEpisode(enabled: Boolean) {
     context.settingsDataStore.edit { prefs -> prefs[Keys.AUTO_PLAY_NEXT] = enabled }
+  }
+
+  // 1.0.5 (group E): auto-skip openings/endings in the player.
+  override suspend fun updateAutoSkipOpenings(enabled: Boolean) {
+    context.settingsDataStore.edit { prefs -> prefs[Keys.AUTO_SKIP_OPENINGS] = enabled }
+  }
+
+  // 1.0.5 (group H): per-source playback toggles.
+  override suspend fun updatePlaybackSource1Enabled(enabled: Boolean) {
+    context.settingsDataStore.edit { prefs -> prefs[Keys.PLAYBACK_SOURCE_1_ENABLED] = enabled }
+  }
+
+  override suspend fun updatePlaybackSource2Enabled(enabled: Boolean) {
+    context.settingsDataStore.edit { prefs -> prefs[Keys.PLAYBACK_SOURCE_2_ENABLED] = enabled }
+  }
+
+  override suspend fun updatePlaybackSource3Enabled(enabled: Boolean) {
+    context.settingsDataStore.edit { prefs -> prefs[Keys.PLAYBACK_SOURCE_3_ENABLED] = enabled }
   }
 
   override suspend fun updateEnableSubtitlesByDefault(enabled: Boolean) {
@@ -95,11 +135,23 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
     context.settingsDataStore.edit { prefs -> prefs[Keys.DATA_SAVER] = enabled }
   }
 
-  override suspend fun updateNotificationsEnabled(enabled: Boolean) {
-    context.settingsDataStore.edit { prefs -> prefs[Keys.NOTIFICATIONS_ENABLED] = enabled }
+  override suspend fun updateSubtitleFontSize(sizeSp: Float) {
+    context.settingsDataStore.edit { prefs ->
+      prefs[Keys.SUBTITLE_FONT_SIZE] = sizeSp.coerceIn(14f, 28f)
+    }
   }
 
-  override suspend fun updateSubtitleFontSize(sizeSp: Float) {
-    context.settingsDataStore.edit { prefs -> prefs[Keys.SUBTITLE_FONT_SIZE] = sizeSp }
+  override suspend fun updatePlaybackSpeed(speed: Float) {
+    context.settingsDataStore.edit { prefs ->
+      prefs[Keys.PLAYBACK_SPEED] = speed.coerceIn(0.5f, 2.0f)
+    }
+  }
+
+  override suspend fun updateSubtitleTextColor(colorName: String) {
+    context.settingsDataStore.edit { prefs -> prefs[Keys.SUBTITLE_TEXT_COLOR] = colorName }
+  }
+
+  override suspend fun updateSubtitleBackground(backgroundName: String) {
+    context.settingsDataStore.edit { prefs -> prefs[Keys.SUBTITLE_BACKGROUND] = backgroundName }
   }
 }

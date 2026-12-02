@@ -1,53 +1,71 @@
 package com.example.ui.player
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.OptIn
+import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.res.stringResource
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.text.Cue
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import com.example.LocaleHelper
 import com.example.R
 import com.example.data.local.SettingsDataStoreRepository
 import com.example.data.local.db.MehrAnimeDatabase
 import com.example.data.local.db.dao.DownloadDao
-import com.example.data.remote.anilist.AniListRemoteDataSource
-import com.example.data.remote.anilist.NetworkModule
+import com.example.data.remote.common.NetworkModule
+import com.example.data.remote.aniskip.AniSkipApiClient
+import com.example.data.remote.aniskip.SkipInterval
 import com.example.data.remote.common.NetworkResult
+import com.example.data.remote.jikan.JikanApiClient
+import com.example.data.remote.streaming.AnimexApiClient
+import com.example.data.remote.streaming.BolbolJanClient
+import com.example.data.remote.streaming.FilmjooApiClient
 import com.example.data.remote.streaming.JsoupStreamingScraper
 import com.example.data.remote.streaming.StreamAudioType
 import com.example.data.remote.streaming.StreamingFallbackResolver
+import com.example.data.remote.streaming.StreamingSource
 import com.example.data.repository.AnimeRepositoryImpl
 import com.example.data.repository.LibraryRepositoryImpl
+import com.example.domain.model.AppAudioLanguage
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.ContinueWatchingProgress
+import com.example.domain.model.DefaultStreamQuality
 import com.example.domain.model.DownloadStatus
 import com.example.domain.model.UserSettings
+import com.example.domain.repository.EpisodeProgress
 import com.example.ui.home.components.toPersianNumber
 import com.example.ui.theme.MehrAnimeTheme
 import com.example.ui.webview.WebViewPlayerActivity
@@ -56,20 +74,33 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
+
+  // The player keeps the locale the user picked in Settings, like
+  // MainActivity: without this the player would fall back to the device
+  // language. The activity declares configChanges in the manifest, so the
+  // wrap only applies to a fresh creation — that is enough here.
+  override fun attachBaseContext(newBase: Context) {
+    super.attachBaseContext(LocaleHelper.wrap(newBase))
+  }
 
   private lateinit var exoPlayer: ExoPlayer
   private lateinit var trackSelector: DefaultTrackSelector
   private lateinit var okHttpDataSourceFactory: OkHttpDataSource.Factory
   private lateinit var settingsRepository: SettingsDataStoreRepository
+  private lateinit var subtitleStyleStore: PlayerSubtitleStyleStore
   private lateinit var libraryRepository: LibraryRepositoryImpl
   private lateinit var animeRepository: AnimeRepositoryImpl
+  private lateinit var aniSkipApiClient: AniSkipApiClient
+  private lateinit var jikanApiClient: JikanApiClient
   private lateinit var downloadDao: DownloadDao
   private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -77,11 +108,30 @@ class PlayerActivity : ComponentActivity() {
   private var animeTitle: String = ""
   private var coverImageUrl: String? = null
   private var episodeNumber: Int = 1
+  // Season of the episode being played (1-based), from the intent when the
+  // caller knows it; null when unknown (never assumed to be season 1).
+  // Saved as 0 in episode-progress rows for "unknown season".
+  private var seasonNumber: Int? = null
   private var episodeTitle by mutableStateOf("")
-  private var audioType: StreamAudioType = StreamAudioType.PERSIAN_SUB
+  // Dub is gone (1.0.2): the audio type is always Persian subtitle. The
+  // field stays because the download id and the continue-watching record
+  // are keyed by it; anything that arrives as PERSIAN_DUB is coerced to
+  // PERSIAN_SUB in extractArgs().
+  private var audioType by mutableStateOf(StreamAudioType.PERSIAN_SUB)
   private var sourceName by mutableStateOf("")
   private var qualityOptions by mutableStateOf<List<PlayerQualityOption>>(emptyList())
   private var preferredQualityLabel: String = "720p"
+  // 1.0.11: audio language. [preferredAudioLanguageState] is the
+  // Settings choice (default Japanese — original audio); it is applied
+  // to the track selector as a soft preference, so a file without that
+  // track just plays its available audio. [audioTracksState] is the
+  // file's own audio tracks (from onTracksChanged); [currentAudioTrackState]
+  // is the one actually selected. A manual pick in the player overrides
+  // the preference for this episode only ([manualAudioOverride]).
+  private var preferredAudioLanguageState: AppAudioLanguage = AppAudioLanguage.JAPANESE
+  private var audioTracksState by mutableStateOf<List<PlayerAudioTrack>>(emptyList())
+  private var currentAudioTrackState by mutableStateOf<PlayerAudioTrack?>(null)
+  private var manualAudioOverride: Boolean = false
   private var autoPlayNextEpisode: Boolean = true
   private var dataSaverEnabled: Boolean = false
   private var episodePlaylist: List<Pair<Int, String>> = emptyList()
@@ -91,15 +141,86 @@ class PlayerActivity : ComponentActivity() {
   private var errorMessageState by mutableStateOf<String?>(null)
   private var currentPositionMsState by mutableLongStateOf(0L)
   private var durationMsState by mutableLongStateOf(0L)
+  // Effective timeline end for the seek bar: the real duration when the
+  // stream reports one, otherwise the furthest reachable point (buffered
+  // end / furthest position seen). See refreshPositionFromPlayer().
+  private var effectiveDurationMsState by mutableLongStateOf(0L)
+  // Position a seek is travelling towards (-1 = no seek in flight), shown
+  // by the seek bar instead of snapping back to the pre-seek position.
+  private var seekTargetMsState by mutableLongStateOf(-1L)
+  private var isSeekableState by mutableStateOf(false)
   private var playbackSpeedState by mutableFloatStateOf(1.0f)
   private var isFullscreenState by mutableStateOf(true)
   private var selectedQualityIndexState by mutableIntStateOf(0)
   private var subtitlesEnabledState by mutableStateOf(true)
   private var subtitleStyleState by mutableStateOf(PlayerSubtitleStyle())
   private var upNextState by mutableStateOf<PlayerUpNextState?>(null)
+  private var isLockedState by mutableStateOf(false)
+
+  // 1.0.5: opening/ending skip windows (AniSkip). Fetched once per
+  // episode, cached in memory for the activity lifetime; the screen
+  // shows a skip button while the position is inside a window, and
+  // auto-skip (when enabled) seeks to the window end once per window.
+  // No error is ever shown for this feature: a failed lookup just
+  // means no button.
+  private var skipTimesCache = mutableMapOf<Int, List<SkipInterval>>()
+  private var currentSkipTimes by mutableStateOf<List<SkipInterval>>(emptyList())
+  private var activeSkipWindow by mutableStateOf<SkipInterval?>(null)
+  private var autoSkipOpeningsState by mutableStateOf(false)
+  // Windows already auto-skipped, as "$episodeNumber|$startMs": after
+  // the seek the position is past the window end, so this cannot loop;
+  // if the user seeks back into the window, the button (not another
+  // auto-seek) is their way out.
+  private val autoSkippedWindows = mutableSetOf<String>()
+  private var skipTimesJob: Job? = null
+  // MAL id resolved once per anime (source details first, Jikan title
+  // search as fallback); the anime never changes within this activity.
+  private var resolvedMalId: Int? = null
+  // 1.0.10 (U1): a failed MAL lookup is cached as "done, no id" too, so a
+  // failed Jikan search is not re-run on every episode change.
+  private var malIdLookupDone: Boolean = false
+  private var skipTimesEpisode: Int = -1
+
+  // Subtitle sync: cues decoded from the stream, kept with the player
+  // position at which they were delivered, and the cues currently on
+  // screen after applying the offset. Media3 1.5.1's Cue carries no
+  // timing fields (startTimeUs/endTimeUs only exist from 1.6.0), so the
+  // delivery position is the cue's start; each cue shows for 5s (the old
+  // fallback for an unknown end). PlayerView's own subtitle view stays
+  // off; our SubtitleView renders displayedCuesState (see PlayerScreen).
+  // This is what makes the offset work for in-stream subtitles
+  // (HLS-embedded / mkv-internal): Media3 has no public subtitle-delay
+  // API, so the offset is applied here, on the decoded cues, instead of
+  // in the decoder.
+  private var subtitleOffsetMsState by mutableLongStateOf(0L)
+  private val subtitleCueBuffer = mutableListOf<BufferedCue>()
+  private var displayedCuesState by mutableStateOf<List<Cue>>(emptyList())
 
   private var upNextCountdownJob: Job? = null
   private var resolveNextJob: Job? = null
+  // M-P9: quality indices that already failed for this playback session, so the
+  // auto-fallback on error never retries the same broken stream in a loop.
+  private val failedQualityIndices = mutableSetOf<Int>()
+  // 1.0.10: source-level fallback (DESIGN.md Section 6) — the source whose
+  // links are currently loaded (null for a local downloaded file, or when
+  // the launch intent carried no source identity), the sources already
+  // excluded for this episode, and the re-resolve job. See
+  // startSourceLevelFallback().
+  private var currentSource: StreamingSource? = null
+  private val excludedSources = mutableSetOf<StreamingSource>()
+  private var sourceFallbackJob: Job? = null
+  // 1.0.4: buffer watchdog — start of the current continuous BUFFERING
+  // episode (elapsedRealtime, monotonic) and the job that fires when it
+  // lasts too long. Null / null means "not buffering right now".
+  private var bufferingStartedAtMs: Long? = null
+  private var bufferingWatchdogJob: Job? = null
+  // M-P15: position/episode/quality restored from onSaveInstanceState (preferred
+  // over the intent extras), plus whether the intent carried an explicit index.
+  private var restoredPositionMs: Long? = null
+  private var hasExplicitQualityIndex: Boolean = false
+  private var pendingSeekMs: Long? = null
+  private var seekTargetSetAtMs: Long = 0L
+  private var maxSeenPositionMs: Long = 0L
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -107,6 +228,7 @@ class PlayerActivity : ComponentActivity() {
 
     val appContext = applicationContext
     settingsRepository = SettingsDataStoreRepository(appContext)
+    subtitleStyleStore = PlayerSubtitleStyleStore(appContext)
     val db = MehrAnimeDatabase.getInstance(appContext)
     downloadDao = db.downloadDao()
     libraryRepository =
@@ -114,27 +236,61 @@ class PlayerActivity : ComponentActivity() {
         watchlistDao = db.watchlistDao(),
         continueWatchingDao = db.continueWatchingDao(),
         titleMappingDao = db.titleMappingDao(),
+        episodeProgressDao = db.episodeProgressDao(),
       )
 
-    val okHttpClient = NetworkModule.provideOkHttpClient(appContext)
-    val moshi = NetworkModule.provideMoshi()
+    // 1.0.10: AniList is gone — the repository is built from the
+    // streaming sources only, mirroring MainShell: one shared
+    // BolbolJanClient for the repo and the resolver (#6), and the
+    // playback-source toggles wired into the resolver (#1).
+    val streamingOkHttpClient = NetworkModule.provideStreamingOkHttpClient()
+    val streamingCacheDir = File(appContext.cacheDir, "streaming")
+    val bolbolJanClient = BolbolJanClient(streamingOkHttpClient, streamingCacheDir)
     animeRepository =
       AnimeRepositoryImpl(
-        remoteDataSource =
-          AniListRemoteDataSource(
-            apiService = NetworkModule.provideAniListApiService(okHttpClient, moshi),
-            offlineCacheDir = File(appContext.cacheDir, "anilist_offline_cache"),
-            moshi = moshi,
-          ),
         titleMappingDao = db.titleMappingDao(),
+        watchlistDao = db.watchlistDao(),
+        continueWatchingDao = db.continueWatchingDao(),
         streamingFallbackResolver =
-          StreamingFallbackResolver(StreamingFallbackResolver.defaultProviders(okHttpClient)),
+          StreamingFallbackResolver(
+            StreamingFallbackResolver.defaultProviders(
+              streamingOkHttpClient,
+              streamingCacheDir,
+              bolbolJanClient = bolbolJanClient,
+            ),
+            enabledSources = {
+              val s = settingsRepository.settingsFlow.first()
+              buildSet {
+                if (s.playbackSource1Enabled) add(StreamingSource.FILMJOO)
+                if (s.playbackSource2Enabled) add(StreamingSource.BOLBOL_JAN)
+                if (s.playbackSource3Enabled) add(StreamingSource.ANIMEX)
+              }
+            },
+          ),
+        brokenLinkReportDao = db.brokenLinkReportDao(),
+        filmjooApiClient = FilmjooApiClient(streamingOkHttpClient),
+        animexApiClient = AnimexApiClient(streamingOkHttpClient),
+        bolbolJanClient = bolbolJanClient,
       )
+    // 1.0.5: skip times run on the streaming client (no AniList
+    // rate-limit interceptor) — the same client the resolve chain uses.
+    aniSkipApiClient = AniSkipApiClient(streamingOkHttpClient)
+    jikanApiClient = JikanApiClient(streamingOkHttpClient)
 
-    extractArgs(intent)
+    extractArgs(intent, savedInstanceState)
+    // 1.0.10: the source of the episode the intent launched with, so a
+    // source-level fallback can exclude it (see sourceFromPersianName /
+    // sourceFromStreamUrl). The intent's sourceName is internal only and
+    // is never shown in the UI.
+    currentSource =
+      sourceFromPersianName(sourceName)
+        ?: qualityOptions.firstOrNull()?.url?.let(::sourceFromStreamUrl)
     applyFullscreenMode(enabled = true)
 
-    okHttpDataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
+    // 1.0.10: the ExoPlayer media source runs on the streaming client
+    // (60 s call timeout, no rate-limit interceptor) — the same client
+    // the resolve chain uses.
+    okHttpDataSourceFactory = OkHttpDataSource.Factory(streamingOkHttpClient)
     val dataSourceFactory = DefaultDataSource.Factory(this, okHttpDataSourceFactory)
     trackSelector =
       DefaultTrackSelector(this).apply {
@@ -153,6 +309,9 @@ class PlayerActivity : ComponentActivity() {
       ExoPlayer.Builder(this)
         .setTrackSelector(trackSelector)
         .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+        // M-P6: take audio focus while playing and pause on unplug (becoming noisy).
+        .setAudioAttributes(AudioAttributes.DEFAULT, true)
+        .setHandleAudioBecomingNoisy(true)
         .build()
 
     exoPlayer.addListener(
@@ -163,44 +322,151 @@ class PlayerActivity : ComponentActivity() {
 
         override fun onPlaybackStateChanged(playbackState: Int) {
           isBufferingState = playbackState == Player.STATE_BUFFERING
+          if (playbackState == Player.STATE_BUFFERING) {
+            // 1.0.4: a continuous BUFFERING episode starts the watchdog clock.
+            noteBufferingStarted()
+          } else {
+            // Leaving BUFFERING (READY / ENDED / IDLE) ends the episode:
+            // the clock resets, so short rebuffers never trip the watchdog.
+            resetBufferingWatchdog()
+          }
           if (playbackState == Player.STATE_READY) {
             errorMessageState = null
             durationMsState = exoPlayer.duration.coerceAtLeast(0L)
+            applyPendingSeekIfAny()
+            refreshPositionFromPlayer()
           } else if (playbackState == Player.STATE_ENDED) {
             persistContinueWatchingProgress()
             handleEpisodeEnded()
           }
         }
 
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+          refreshPositionFromPlayer()
+        }
+
+        // 1.0.11: the file's audio tracks arrive here — refresh the
+        // audio picker state (and the current-track label) whenever the
+        // track set changes (new episode, new quality, new source).
+        override fun onTracksChanged(tracks: Tracks) {
+          refreshAudioTracks()
+        }
+
+        override fun onPositionDiscontinuity(
+          oldPosition: Player.PositionInfo,
+          newPosition: Player.PositionInfo,
+          reason: Int,
+        ) {
+          refreshPositionFromPlayer()
+        }
+
+        // Subtitle cues, decoded from the stream (HLS-embedded or
+        // mkv-internal). They are buffered with the player position at
+        // delivery; the poll loop re-times them by the sync offset.
+        override fun onCues(cues: List<Cue>) {
+          val nowMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+          var changed = false
+          for (cue in cues) {
+            val entry = BufferedCue(cue, nowMs)
+            if (subtitleCueBuffer.none { cueKey(it) == cueKey(entry) }) {
+              subtitleCueBuffer += entry
+              changed = true
+            }
+          }
+          if (changed) {
+            refreshDisplayedCues(nowMs)
+          }
+        }
+
         override fun onPlayerError(error: PlaybackException) {
+          // 1.0.10: a source-level re-resolve is already running — the old
+          // stream erroring out is expected; stay on the buffering UI
+          // until the new links arrive instead of showing the error card.
+          if (sourceFallbackJob?.isActive == true) {
+            isBufferingState = true
+            return
+          }
           isBufferingState = false
-          errorMessageState =
-            error.localizedMessage ?: getString(R.string.player_error_default)
+          // 1.0.4: buffering ends here too — the watchdog clock stops; the
+          // fallback load (if any) restarts it for the new quality.
+          resetBufferingWatchdog()
+          // M-P9: never surface the raw ExoPlayer message (it may embed the
+          // stream URL). First try another quality that has not failed yet;
+          // only once every quality has failed try another source, and
+          // only then show the generic error card.
+          // Same fallback path as the buffer watchdog (tryFallbackToNextQuality).
+          if (!tryFallbackToNextQuality()) {
+            startSourceLevelFallback(R.string.player_error_default)
+          }
         }
       }
     )
 
-    val initialPositionMs = intent.getLongExtra(EXTRA_INITIAL_POSITION_MS, 0L)
-    loadQualityAtIndex(selectedQualityIndexState, startPositionMs = initialPositionMs)
-
+    // C7: nothing starts playing until the real settings are known, so Data Saver
+    // (480p cap + 480p quality pick) applies from the first seconds, not after
+    // playback has already started on the wrong quality.
     lifecycleScope.launch {
       val initialSettings = settingsRepository.settingsFlow.first()
-      subtitleStyleState = subtitleStyleState.copy(fontSizeSp = initialSettings.subtitleFontSizeSp)
-      autoPlayNextEpisode = initialSettings.autoPlayNextEpisode
       dataSaverEnabled = initialSettings.dataSaverEnabled
+      autoPlayNextEpisode = initialSettings.autoPlayNextEpisode
+      // 1.0.5: auto-skip openings/endings, off by default.
+      autoSkipOpeningsState = initialSettings.autoSkipOpenings
       preferredQualityLabel =
         if (initialSettings.dataSaverEnabled) "480p" else initialSettings.defaultQuality.label
+      if (!hasExplicitQualityIndex) {
+        selectedQualityIndexState =
+          selectPreferredQualityIndex(
+            options = qualityOptions,
+            preferredLabel = preferredQualityLabel,
+            dataSaver = dataSaverEnabled,
+          )
+      }
+      // M-P14: restore the full subtitle style (font size is already clamped to
+      // 14..28sp in SettingsDataStore); unknown stored names fall back safely.
+      // The extra fields (font family / bold / position / sync offset) come
+      // from the player-local subtitle store.
+      val subtitleExtras = subtitleStyleStore.extrasFlow.first()
+      subtitleStyleState =
+        PlayerSubtitleStyle(
+          fontSizeSp = initialSettings.subtitleFontSizeSp,
+          textColor =
+            runCatching { SubtitleTextColorOption.valueOf(initialSettings.subtitleTextColorName) }
+              .getOrDefault(SubtitleTextColorOption.WHITE),
+          background =
+            runCatching { SubtitleBackgroundOption.valueOf(initialSettings.subtitleBackgroundName) }
+              .getOrDefault(SubtitleBackgroundOption.TRANSLUCENT),
+          fontFamily = subtitleExtras.fontFamily,
+          bold = subtitleExtras.bold,
+          verticalPosition = subtitleExtras.verticalPosition,
+          subtitleOffsetMs = subtitleExtras.subtitleOffsetMs,
+        )
+      subtitleOffsetMsState = subtitleExtras.subtitleOffsetMs
+      // M-P5: restore the persisted playback speed.
+      playbackSpeedState = initialSettings.playbackSpeed
+      exoPlayer.setPlaybackSpeed(playbackSpeedState)
+      // 1.0.11: the audio-language preference (default Japanese —
+      // original audio) is applied as a soft ExoPlayer preference, so
+      // a file whose tracks include it plays it, and a file without
+      // it just plays its available audio. Persian subtitles are
+      // preferred the same way when a file carries several text tracks.
+      preferredAudioLanguageState = initialSettings.audioLanguage
+      applyAudioLanguagePreference()
       applySubtitlesEnabled(initialSettings.enableSubtitlesByDefault)
+      applyDataSaverTrackLimit()
+      // M-P15: a restored instance-state position wins over the intent extra.
+      val initialPositionMs =
+        restoredPositionMs ?: intent.getLongExtra(EXTRA_INITIAL_POSITION_MS, 0L)
+      loadQualityAtIndex(selectedQualityIndexState, startPositionMs = initialPositionMs)
+      // 1.0.5: skip windows for the episode that just started loading.
+      loadSkipTimesForEpisode()
     }
 
     lifecycleScope.launch {
       while (isActive) {
         if (::exoPlayer.isInitialized) {
-          currentPositionMsState = exoPlayer.currentPosition.coerceAtLeast(0L)
-          val dur = exoPlayer.duration
-          if (dur > 0L) durationMsState = dur
+          refreshPositionFromPlayer()
         }
-        delay(500L)
+        delay(250L)
       }
     }
 
@@ -209,6 +475,7 @@ class PlayerActivity : ComponentActivity() {
         delay(5_000L)
         if (isPlayingState) {
           persistContinueWatchingProgress()
+          persistEpisodeProgress()
         }
       }
     }
@@ -230,20 +497,47 @@ class PlayerActivity : ComponentActivity() {
           player = exoPlayer,
           animeTitle = animeTitle,
           episodeTitle = episodeTitle,
-          sourceName = sourceName,
-          audioLabel = stringResource(audioType.labelRes),
           isPlaying = isPlayingState,
           isBuffering = isBufferingState,
           errorMessage = errorMessageState,
           currentPositionMs = currentPositionMsState,
           durationMs = durationMsState,
+          effectiveDurationMs = effectiveDurationMsState,
+          seekTargetMs = seekTargetMsState.takeIf { it >= 0L },
+          canSeek = isSeekableState,
+          displayedCues = displayedCuesState,
           playbackSpeed = playbackSpeedState,
           isFullscreen = isFullscreenState,
           subtitlesEnabled = subtitlesEnabledState,
           subtitleStyle = subtitleStyleState,
           qualityOptions = qualityOptions,
           selectedQualityIndex = selectedQualityIndexState,
+          // 1.0.11: audio tracks for the AUDIO sheet + pill. The sheet
+          // writes the choice back via onAudioTrackSelected (a manual
+          // override for this episode); null clears it back to the
+          // Settings preference.
+          audioTracks = audioTracksState,
+          currentAudioTrack = currentAudioTrackState,
+          hasManualAudioOverride = manualAudioOverride,
+          onAudioTrackSelected = { track -> selectAudioTrack(track) },
+          hasPreviousEpisode = findPreviousEpisode() != null,
+          hasNextEpisode = findNextEpisode() != null,
+          isLocked = isLockedState,
           upNextState = upNextState,
+          skipWindow = activeSkipWindow,
+          autoSkipOpenings = autoSkipOpeningsState,
+          onSkipWindow = { window -> performSeek(window.endMs) },
+          onAutoSkipOpeningsChanged = { enabled ->
+            autoSkipOpeningsState = enabled
+            lifecycleScope.launch {
+              settingsRepository.updateAutoSkipOpenings(enabled)
+            }
+          },
+          onPlayWithExternalPlayer = {
+            openWithExternalPlayer(
+              qualityOptions.getOrNull(selectedQualityIndexState)?.subtitleUrl
+            )
+          },
           onPlayNextNow = { playNextEpisode() },
           onCancelUpNext = { dismissUpNext() },
           onBackClick = {
@@ -253,18 +547,13 @@ class PlayerActivity : ComponentActivity() {
           onPlayPauseToggle = {
             if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
           },
-          onSeekTo = { position ->
-            exoPlayer.seekTo(position.coerceAtLeast(0L))
-            currentPositionMsState = exoPlayer.currentPosition.coerceAtLeast(0L)
-          },
-          onSeekBy = { deltaMs ->
-            val target = (exoPlayer.currentPosition + deltaMs).coerceAtLeast(0L)
-            exoPlayer.seekTo(target)
-            currentPositionMsState = exoPlayer.currentPosition.coerceAtLeast(0L)
-          },
+          onSeekTo = { position -> performSeek(position) },
+          onSeekBy = { deltaMs -> performSeek(exoPlayer.currentPosition + deltaMs) },
           onSpeedSelected = { speed ->
             playbackSpeedState = speed
             exoPlayer.setPlaybackSpeed(speed)
+            // M-P5: persist the speed so the next playback restores it.
+            lifecycleScope.launch { settingsRepository.updatePlaybackSpeed(speed) }
           },
           onSubtitlesEnabledChanged = { enabled ->
             applySubtitlesEnabled(enabled)
@@ -274,17 +563,40 @@ class PlayerActivity : ComponentActivity() {
           },
           onSubtitleStyleChanged = { newStyle ->
             subtitleStyleState = newStyle
+            subtitleOffsetMsState = newStyle.subtitleOffsetMs
+            // Persist: the three legacy fields in the shared settings
+            // store, the new fields in the player-local subtitle store.
             lifecycleScope.launch {
               settingsRepository.updateSubtitleFontSize(newStyle.fontSizeSp)
+              settingsRepository.updateSubtitleTextColor(newStyle.textColor.name)
+              settingsRepository.updateSubtitleBackground(newStyle.background.name)
+              subtitleStyleStore.updateAll(newStyle)
             }
+            refreshDisplayedCues(exoPlayer.currentPosition.coerceAtLeast(0L))
           },
           onQualitySelected = { index ->
             if (index != selectedQualityIndexState) {
               val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
               selectedQualityIndexState = index
+              failedQualityIndices.clear()
               loadQualityAtIndex(index, startPositionMs = resumePos)
+              // Persist the user's pick as the default quality, so the next
+              // episode (and the next download) starts on it.
+              val label = qualityOptions.getOrNull(index)?.qualityLabel.orEmpty()
+              DefaultStreamQuality.entries
+                .firstOrNull { label.contains(it.label, ignoreCase = true) }
+                ?.let { quality ->
+                  lifecycleScope.launch {
+                    settingsRepository.updateDefaultQuality(quality)
+                  }
+                }
             }
           },
+          onPlayPrevious = { playPreviousEpisode() },
+          onPlayNext = { playNextEpisodeManually() },
+          onToggleLock = { isLockedState = !isLockedState },
+          onBrightnessChanged = { value -> applyBrightness(value) },
+          onReportBrokenLink = { reportBrokenLink() },
           onToggleFullscreen = {
             val next = !isFullscreenState
             isFullscreenState = next
@@ -292,6 +604,12 @@ class PlayerActivity : ComponentActivity() {
           },
           onRetry = {
             val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            failedQualityIndices.clear()
+            // 1.0.10: a manual retry is a fresh attempt — sources excluded
+            // by an earlier fallback chain are back in play, and any
+            // re-resolve still running is abandoned.
+            excludedSources.clear()
+            sourceFallbackJob?.cancel()
             loadQualityAtIndex(selectedQualityIndexState, startPositionMs = resumePos)
           },
         )
@@ -299,11 +617,12 @@ class PlayerActivity : ComponentActivity() {
     }
   }
 
-  private fun extractArgs(intent: Intent) {
+  private fun extractArgs(intent: Intent, savedInstanceState: Bundle? = null) {
     animeId = intent.getIntExtra(EXTRA_ANIME_ID, 0)
     animeTitle = intent.getStringExtra(EXTRA_ANIME_TITLE).orEmpty()
     coverImageUrl = intent.getStringExtra(EXTRA_COVER_IMAGE_URL)
     episodeNumber = intent.getIntExtra(EXTRA_EPISODE_NUMBER, 1)
+    seasonNumber = intent.getIntExtra(EXTRA_SEASON_NUMBER, -1).takeIf { it > 0 }
     episodeTitle =
       intent.getStringExtra(EXTRA_EPISODE_TITLE).orEmpty().ifBlank {
         getString(R.string.episode_fallback_title, toPersianNumber(episodeNumber))
@@ -312,6 +631,10 @@ class PlayerActivity : ComponentActivity() {
       intent.getStringExtra(EXTRA_AUDIO_TYPE)?.let { name ->
         runCatching { StreamAudioType.valueOf(name) }.getOrNull()
       } ?: StreamAudioType.PERSIAN_SUB
+    // Dub no longer exists: anything arriving as dub plays as subtitle.
+    if (audioType == StreamAudioType.PERSIAN_DUB) {
+      audioType = StreamAudioType.PERSIAN_SUB
+    }
     sourceName = intent.getStringExtra(EXTRA_SOURCE_NAME).orEmpty()
     preferredQualityLabel = intent.getStringExtra(EXTRA_PREFERRED_QUALITY).orEmpty().ifBlank { "720p" }
     autoPlayNextEpisode = intent.getBooleanExtra(EXTRA_AUTO_PLAY_NEXT, true)
@@ -333,6 +656,9 @@ class PlayerActivity : ComponentActivity() {
     val labels = intent.getStringArrayListExtra(EXTRA_QUALITY_LABELS).orEmpty()
     val referers = intent.getStringArrayListExtra(EXTRA_QUALITY_REFERERS).orEmpty()
     val userAgents = intent.getStringArrayListExtra(EXTRA_QUALITY_USER_AGENTS).orEmpty()
+    // 1.0.10 (#10): subtitle URL per quality, carried by createIntent from
+    // the PlayerQualityOption list (empty for callers that predate it).
+    val subtitleUrls = intent.getStringArrayListExtra(EXTRA_QUALITY_SUBTITLE_URLS).orEmpty()
 
     qualityOptions =
       urls.mapIndexed { idx, url ->
@@ -343,12 +669,14 @@ class PlayerActivity : ComponentActivity() {
           referer = referers.getOrNull(idx).orEmpty(),
           userAgent =
             userAgents.getOrNull(idx).orEmpty().ifBlank { JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT },
+          subtitleUrl = subtitleUrls.getOrNull(idx)?.takeIf { it.isNotBlank() },
         )
       }
 
     val explicitIndex = intent.getIntExtra(EXTRA_SELECTED_QUALITY_INDEX, -1)
+    hasExplicitQualityIndex = explicitIndex in qualityOptions.indices
     selectedQualityIndexState =
-      if (explicitIndex in qualityOptions.indices) {
+      if (hasExplicitQualityIndex) {
         explicitIndex
       } else {
         selectPreferredQualityIndex(
@@ -357,6 +685,24 @@ class PlayerActivity : ComponentActivity() {
           dataSaver = dataSaverEnabled,
         )
       }
+
+    // M-P15: a saved instance state (rotation / process recreation) wins over the
+    // intent extras for episode, quality and start position.
+    if (savedInstanceState != null) {
+      episodeNumber = savedInstanceState.getInt(KEY_SAVED_EPISODE_NUMBER, episodeNumber)
+      savedInstanceState.getString(KEY_SAVED_EPISODE_TITLE)?.takeIf { it.isNotBlank() }?.let {
+        episodeTitle = it
+      }
+      val savedQualityIndex = savedInstanceState.getInt(KEY_SAVED_QUALITY_INDEX, -1)
+      if (savedQualityIndex in qualityOptions.indices) {
+        selectedQualityIndexState = savedQualityIndex
+        hasExplicitQualityIndex = true
+      }
+      if (savedInstanceState.containsKey(KEY_SAVED_POSITION_MS)) {
+        restoredPositionMs = savedInstanceState.getLong(KEY_SAVED_POSITION_MS, 0L)
+      }
+      isLockedState = savedInstanceState.getBoolean(KEY_SAVED_LOCKED, false)
+    }
   }
 
   private fun selectPreferredQualityIndex(
@@ -389,6 +735,15 @@ class PlayerActivity : ComponentActivity() {
     return episodePlaylist.firstOrNull { it.first > episodeNumber }
   }
 
+  private fun findPreviousEpisode(): Pair<Int, String>? {
+    if (episodePlaylist.isEmpty()) return null
+    val currentIndex = episodePlaylist.indexOfFirst { it.first == episodeNumber }
+    if (currentIndex > 0) {
+      return episodePlaylist[currentIndex - 1]
+    }
+    return episodePlaylist.lastOrNull { it.first < episodeNumber }
+  }
+
   private fun handleEpisodeEnded() {
     val nextEp = findNextEpisode() ?: return
     if (upNextState != null) return
@@ -418,6 +773,9 @@ class PlayerActivity : ComponentActivity() {
           }
         }
     }
+    // When auto-play is off, playback simply stops here: the Up Next card
+    // stays on screen so the user can start the next episode manually.
+    // Nothing is resolved or preloaded in that case.
   }
 
   private fun dismissUpNext() {
@@ -426,6 +784,7 @@ class PlayerActivity : ComponentActivity() {
     upNextState = null
   }
 
+  /** Auto-play path: the Up Next card's countdown finished (or "play now"). */
   private fun playNextEpisode() {
     val target = upNextState ?: return
     if (target.isLoading) return
@@ -436,110 +795,383 @@ class PlayerActivity : ComponentActivity() {
 
     resolveNextJob =
       lifecycleScope.launch {
-        val nextNum = target.nextEpisodeNumber
-        val nextTitle = target.nextEpisodeTitle
-
-        // 1. Check offline downloaded file first
-        val downloadId = "${animeId}_ep_${nextNum}_${audioType.name}"
-        val downloaded = downloadDao.getById(downloadId)
-        val localFile = downloaded?.localFilePath?.let(::File)?.takeIf { it.exists() }
-        if (downloaded?.status == DownloadStatus.COMPLETED.raw && localFile != null) {
-          episodeNumber = nextNum
-          episodeTitle = nextTitle
-          sourceName = downloaded.sourceName
-          qualityOptions =
-            listOf(
-              PlayerQualityOption(
-                url = Uri.fromFile(localFile).toString(),
-                qualityLabel = downloaded.qualityLabel,
-                referer = "",
-                userAgent = downloaded.userAgent,
-              )
-            )
-          selectedQualityIndexState = 0
-          upNextState = null
-          loadQualityAtIndex(0, startPositionMs = 0L)
-          return@launch
-        }
-
-        // 2. Fetch anime details (memory/disk cached) and resolve streams
-        val detailsResult = animeRepository.getAnimeDetails(animeId, forceRefresh = false)
-        val anime = (detailsResult as? NetworkResult.Success)?.data
-        if (anime == null) {
+        val ok = resolveAndPlayEpisode(target.nextEpisodeNumber, target.nextEpisodeTitle)
+        if (!ok) {
           upNextState =
             target.copy(
               isLoading = false,
               errorMessage = getString(R.string.player_up_next_error),
             )
-          return@launch
-        }
-
-        when (
-          val streamResult =
-            animeRepository.resolveEpisodeStreams(
-              anime = anime,
-              episodeNumber = nextNum,
-              audioType = audioType,
-            )
-        ) {
-          is NetworkResult.Success -> {
-            val directLinks = streamResult.data.links.filter { it.isDirectHlsOrVideo }
-            if (directLinks.isNotEmpty()) {
-              val options =
-                directLinks.map { link ->
-                  PlayerQualityOption(
-                    url = link.url,
-                    qualityLabel = link.qualityLabel,
-                    referer = link.headers["Referer"].orEmpty(),
-                    userAgent =
-                      link.headers["User-Agent"].orEmpty().ifBlank {
-                        JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT
-                      },
-                  )
-                }
-              episodeNumber = nextNum
-              episodeTitle = nextTitle
-              sourceName = streamResult.data.activeSource.persianName
-              qualityOptions = options
-              selectedQualityIndexState =
-                selectPreferredQualityIndex(
-                  options = options,
-                  preferredLabel = preferredQualityLabel,
-                  dataSaver = dataSaverEnabled,
-                )
-              upNextState = null
-              loadQualityAtIndex(selectedQualityIndexState, startPositionMs = 0L)
-            } else {
-              val embedLink = streamResult.data.links.firstOrNull()
-              if (embedLink != null) {
-                startActivity(
-                  WebViewPlayerActivity.createIntent(
-                    context = this@PlayerActivity,
-                    url = embedLink.url,
-                    title = "$animeTitle - $nextTitle",
-                    sourceName = streamResult.data.activeSource.persianName,
-                    referer = embedLink.headers["Referer"].orEmpty(),
-                  )
-                )
-                finish()
-              } else {
-                upNextState =
-                  target.copy(
-                    isLoading = false,
-                    errorMessage = getString(R.string.player_up_next_error),
-                  )
-              }
-            }
-          }
-          is NetworkResult.Error -> {
-            upNextState =
-              target.copy(
-                isLoading = false,
-                errorMessage = streamResult.failure.localizedMessage(this@PlayerActivity),
-              )
-          }
         }
       }
+  }
+
+  /** Manual next/previous buttons: same resolve flow, failure is a toast. */
+  private fun playAdjacentEpisode(targetNumber: Int, targetTitle: String) {
+    if (targetNumber == episodeNumber) return
+    resolveNextJob?.cancel()
+    // 1.0.6: the previous episode's watchdog is still armed (set by
+    // loadQualityAtIndex via restartBufferingWatchdog); without a reset
+    // here it could fire mid-resolve of the NEW episode and run
+    // tryFallbackToNextQuality for the OLD one, with a misleading toast.
+    resetBufferingWatchdog()
+    isBufferingState = true
+    resolveNextJob =
+      lifecycleScope.launch {
+        val ok = resolveAndPlayEpisode(targetNumber, targetTitle)
+        if (!ok) {
+          isBufferingState = false
+          Toast.makeText(
+            this@PlayerActivity,
+            getString(R.string.player_up_next_error),
+            Toast.LENGTH_SHORT,
+          ).show()
+        }
+      }
+  }
+
+  private fun playPreviousEpisode() {
+    val prev = findPreviousEpisode() ?: return
+    dismissUpNext()
+    playAdjacentEpisode(prev.first, prev.second)
+  }
+
+  private fun playNextEpisodeManually() {
+    val next = findNextEpisode() ?: return
+    dismissUpNext()
+    playAdjacentEpisode(next.first, next.second)
+  }
+
+  /**
+   * Resolves [number] (downloaded file first, then the network) and starts
+   * playback from position 0. Returns false when the episode could not be
+   * played at all (no details, no direct link and no embed link, or a
+   * resolve error) — the caller decides how to surface that.
+   */
+  private suspend fun resolveAndPlayEpisode(number: Int, title: String): Boolean {
+    // 1.0.10: a new episode starts with a clean source-exclusion set, and
+    // any re-resolve of the previous episode is abandoned. The watchdog
+    // is reset here too, so a slow resolve of the new episode cannot be
+    // cut short by the previous episode's clock (#11, all entry paths:
+    // manual prev/next as well as the auto-play Up Next path).
+    sourceFallbackJob?.cancel()
+    excludedSources.clear()
+    resetBufferingWatchdog()
+    // 1. Check offline downloaded file first
+    val downloadId = "${animeId}_ep_${number}_${audioType.name}"
+    val downloaded = downloadDao.getById(downloadId)
+    val localFile = downloaded?.localFilePath?.let(::File)?.takeIf { it.exists() }
+    if (downloaded?.status == DownloadStatus.COMPLETED.raw && localFile != null) {
+      episodeNumber = number
+      episodeTitle = title
+      sourceName = downloaded.sourceName
+      // 1.0.10: a local file has no streaming source to exclude — if it
+      // fails, the quality fallback is the only level and the error card
+      // follows (startSourceLevelFallback handles the null).
+      currentSource = null
+      qualityOptions =
+        listOf(
+          PlayerQualityOption(
+            url = Uri.fromFile(localFile).toString(),
+            qualityLabel = downloaded.qualityLabel,
+            referer = "",
+            userAgent = downloaded.userAgent,
+            subtitleUrl = null,
+          )
+        )
+      selectedQualityIndexState = 0
+      upNextState = null
+      failedQualityIndices.clear()
+      // 1.0.2: a new episode starts clean — otherwise the previous
+      // episode's max position and subtitle cues leak into this one
+      // (wrong effective duration for HLS, stale cues at the same timestamps).
+      maxSeenPositionMs = 0L
+      subtitleCueBuffer.clear()
+      displayedCuesState = emptyList()
+      seekTargetMsState = -1L
+      pendingSeekMs = null
+      loadQualityAtIndex(0, startPositionMs = 0L)
+      // 1.0.5: skip windows for the episode that just started.
+      loadSkipTimesForEpisode()
+      return true
+    }
+
+    // 2. Fetch anime details (memory/disk cached) and resolve streams
+    val detailsResult = animeRepository.getAnimeDetails(animeId, forceRefresh = false)
+    val anime = (detailsResult as? NetworkResult.Success)?.data ?: return false
+
+    when (
+      val streamResult =
+        animeRepository.resolveEpisodeStreams(
+          anime = anime,
+          episodeNumber = number,
+          audioType = audioType,
+          // 1.0.10: the season was dropped here before — sources with
+          // per-season catalogues (Bolbol Jan) filter on it.
+          seasonNumber = seasonNumber,
+          // 1.0.11: prefer streams whose audio matches the Settings
+          // choice (soft — unknown-language links keep their order).
+          preferredAudioLanguage = preferredAudioLanguageState.exoLanguage,
+        )
+    ) {
+      is NetworkResult.Success -> {
+        val directLinks = streamResult.data.links.filter { it.isDirectHlsOrVideo }
+        if (directLinks.isNotEmpty()) {
+          val options =
+            directLinks.map { link ->
+              PlayerQualityOption(
+                url = link.url,
+                qualityLabel = link.qualityLabel,
+                referer = link.headers["Referer"].orEmpty(),
+                userAgent =
+                  link.headers["User-Agent"].orEmpty().ifBlank {
+                    JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT
+                  },
+                // 1.0.10 (#10): StreamLink.subtitleUrl, when the source
+                // carries one (Filmjoo); Animex/Bolbol pass null.
+                subtitleUrl = link.subtitleUrl,
+              )
+            }
+          episodeNumber = number
+          episodeTitle = title
+          sourceName = streamResult.data.activeSource.persianName
+          // 1.0.10: the source that served this episode, for the
+          // source-level fallback (startSourceLevelFallback).
+          currentSource = streamResult.data.activeSource
+          qualityOptions = options
+          selectedQualityIndexState =
+            selectPreferredQualityIndex(
+              options = options,
+              preferredLabel = preferredQualityLabel,
+              dataSaver = dataSaverEnabled,
+            )
+          upNextState = null
+          failedQualityIndices.clear()
+          // 1.0.2: a new episode starts clean — otherwise the previous
+          // episode's max position and subtitle cues leak into this one
+          // (wrong effective duration for HLS, stale cues at the same timestamps).
+          maxSeenPositionMs = 0L
+          subtitleCueBuffer.clear()
+          displayedCuesState = emptyList()
+          seekTargetMsState = -1L
+          pendingSeekMs = null
+          loadQualityAtIndex(selectedQualityIndexState, startPositionMs = 0L)
+          // 1.0.5: skip windows for the episode that just started.
+          loadSkipTimesForEpisode()
+          return true
+        } else {
+          val embedLink = streamResult.data.links.firstOrNull()
+          if (embedLink != null) {
+            startActivity(
+              WebViewPlayerActivity.createIntent(
+                context = this@PlayerActivity,
+                url = embedLink.url,
+                title = "$animeTitle - $title",
+                sourceName = streamResult.data.activeSource.persianName,
+                referer = embedLink.headers["Referer"].orEmpty(),
+              )
+            )
+            finish()
+            return true
+          }
+          return false
+        }
+      }
+      is NetworkResult.Error -> return false
+    }
+  }
+
+  /**
+   * Broken-link report for the episode that failed to play. The contract
+   * lives on AnimeRepository (data agent): the implementation only inserts
+   * a row into the local `broken_link_reports` table — there is no server
+   * receiving reports yet and no admin view for them. The toast therefore
+   * says the report was *recorded*, and never names the source.
+   * The season comes from the intent when the caller passed it (the
+   * details screen does); it stays null only when the caller did not know it.
+   */
+  private fun reportBrokenLink() {
+    val streamUrl = qualityOptions.getOrNull(selectedQualityIndexState)?.url
+    lifecycleScope.launch {
+      val ok =
+        runCatching {
+          animeRepository.reportBrokenLink(
+            animeId = animeId,
+            animeTitle = animeTitle,
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber,
+            sourceName = sourceName.ifBlank { null },
+            streamUrl = streamUrl,
+          )
+        }.isSuccess
+      Toast.makeText(
+        this@PlayerActivity,
+        if (ok) getString(R.string.player_report_broken_link_done)
+        else getString(R.string.player_report_broken_link_failed),
+        Toast.LENGTH_SHORT,
+      ).show()
+    }
+  }
+
+  // ---- Opening / ending skip (1.0.5, AniSkip + Jikan) -----------------
+  // Fetched once per episode, in the background, while playback runs:
+  // the player never waits for it and a failure just means no button.
+  // The MAL id comes from the source details first (idMal when the source
+  // carries one); only when it is null does the Jikan title search run.
+  // A failed lookup — no idMal anywhere, no Jikan match, no network —
+  // leaves currentSkipTimes empty and shows nothing.
+  // 1.0.10 (DESIGN.md Section 6): the Jikan-resolved MAL id IS the id
+  // passed to the AniSkip call (resolveMalId, below) — verified, no
+  // wiring change needed. Source Anime rows carry idMal == null, so
+  // skip windows stay unavailable unless that lookup resolved one;
+  // no MAL id is ever invented.
+  private fun loadSkipTimesForEpisode() {
+    val episode = episodeNumber
+    skipTimesJob?.cancel()
+    if (episode != skipTimesEpisode) {
+      skipTimesEpisode = episode
+      autoSkippedWindows.clear()
+    }
+    skipTimesCache[episode]?.let {
+      currentSkipTimes = it
+      activeSkipWindow = null
+      return
+    }
+    currentSkipTimes = emptyList()
+    activeSkipWindow = null
+    skipTimesJob =
+      lifecycleScope.launch {
+        val intervals =
+          runCatching {
+            val malId = resolveMalId() ?: return@launch
+            aniSkipApiClient.getSkipTimes(malId, episode)
+          }.getOrDefault(emptyList())
+        // The episode may have changed while the lookup ran; never
+        // apply another episode's windows to this one.
+        if (episode != episodeNumber) return@launch
+        skipTimesCache[episode] = intervals
+        currentSkipTimes = intervals
+      }
+  }
+
+  private suspend fun resolveMalId(): Int? {
+    resolvedMalId?.let { return it }
+    // 1.0.10 (U1): a failed lookup stays failed for this activity — the
+    // flag is set whether the details had no idMal, Jikan found no
+    // match, or the network failed, so the Jikan search is not re-run
+    // on every episode change.
+    if (malIdLookupDone) return null
+    val detailsResult = animeRepository.getAnimeDetails(animeId, forceRefresh = false)
+    val anime = (detailsResult as? NetworkResult.Success)?.data
+    anime?.idMal?.let {
+      resolvedMalId = it
+      malIdLookupDone = true
+      return it
+    }
+    // The source details gave no idMal (source Anime rows carry
+    // idMal == null): fall back to a Jikan title search on the display
+    // title. A Persian title cannot match Jikan's Latin titles and
+    // yields null — still silent, still no button.
+    val found = jikanApiClient.findMalId(animeTitle)
+    malIdLookupDone = true
+    found?.let { resolvedMalId = it }
+    return found
+  }
+
+  /**
+   * The window the current position falls in (if any) drives the skip
+   * button; with auto-skip on, entering a window seeks to its end
+   * once. Called from [refreshPositionFromPlayer], i.e. from the 250 ms
+   * poll loop and from the player callbacks.
+   */
+  private fun refreshSkipWindow(positionMs: Long) {
+    val window = currentSkipTimes.firstOrNull { positionMs in it.startMs until it.endMs }
+    if (window != activeSkipWindow) activeSkipWindow = window
+    if (window != null && autoSkipOpeningsState) {
+      val key = "$episodeNumber|${window.startMs}"
+      if (autoSkippedWindows.add(key)) {
+        performSeek(window.endMs)
+      }
+    }
+  }
+
+  // ---- External player (1.0.5) -----------------------------------------
+  // Hands the current stream to another video app through ACTION_VIEW +
+  // a system chooser, so MX Player / VLC / mpv-android (or any video
+  // app) can play it. The in-app player pauses itself via onPause when
+  // the external app comes to the foreground, so nothing keeps playing
+  // behind it; returning here resumes from the saved position as usual.
+  //
+  // Extras sent (verified against the players' own intent docs):
+  // - "title" (String): "$animeTitle - $episodeTitle" — all three read it.
+  // - "position" (Int, ms): current position. MX Player and mpv-android
+  //   document it as Int; VLC's wiki sample uses a Long for the same
+  //   key, so VLC starts from the beginning instead (the user can seek
+  //   there). One key cannot carry both types, and Int honours two of
+  //   the three players.
+  // - Subtitles: sent when the selected quality carries a subtitle URL
+  //   (1.0.10, #10 — WIRED now). MX Player and mpv-android take "subs"
+  //   (Uri[]) + "subs.enable" (Uri[], the ones shown immediately) +
+  //   "subs.name" (String[]); VLC takes "subtitles_location" (String,
+  //   path of the subtitle file). The URL arrives on
+  //   PlayerQualityOption.subtitleUrl from StreamLink.subtitleUrl
+  //   (Filmjoo links carry subtitle_url); Animex/Bolbol links pass null
+  //   and this branch stays skipped, as before. Before 1.0.10 the
+  //   branch was dead and was removed in 1.0.6 — it could never run,
+  //   because no subtitle URL reached the player layer.
+  // - Headers are NOT sent: no documented extra carries Referer /
+  //   User-Agent to MX Player, VLC or mpv-android. Links that only
+  //   work with the in-app headers may therefore fail outside — the
+  //   tokenised direct links used here normally do not need them.
+  // - MIME type: HLS playlists go as "application/x-mpegURL", .mkv as
+  //   "video/x-matroska", everything else as "video/*" (the chooser
+  //   then offers every video app, not just the ones above).
+  private fun openWithExternalPlayer(subtitleUrl: String? = null) {
+    val option = qualityOptions.getOrNull(selectedQualityIndexState) ?: return
+    val videoUri = Uri.parse(option.url)
+    val mimeType =
+      when {
+        option.url.contains(".m3u8", ignoreCase = true) -> "application/x-mpegURL"
+        option.url.contains(".mkv", ignoreCase = true) -> "video/x-matroska"
+        else -> "video/*"
+      }
+    val positionMs =
+      if (::exoPlayer.isInitialized) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
+    val intent =
+      Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(videoUri, mimeType)
+        putExtra("title", "$animeTitle - $episodeTitle")
+        putExtra("position", positionMs.toInt())
+        // 1.0.10 (#10): subtitles, only when the selected quality carries
+        // a URL (Filmjoo); null (Animex/Bolbol/local file) skips this.
+        if (!subtitleUrl.isNullOrBlank()) {
+          val subtitleUri = Uri.parse(subtitleUrl)
+          putExtra("subs", arrayOf(subtitleUri))
+          putExtra("subs.enable", arrayOf(subtitleUri))
+          putExtra("subs.name", arrayOf("$animeTitle - $episodeTitle"))
+          putExtra("subtitles_location", subtitleUrl)
+        }
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+    try {
+      startActivity(
+        Intent.createChooser(intent, getString(R.string.player_external_player))
+      )
+    } catch (e: ActivityNotFoundException) {
+      // No video app installed at all (the chooser itself throws):
+      // same toast path as the other player failures.
+      Toast.makeText(
+        this,
+        getString(R.string.player_external_player_not_found),
+        Toast.LENGTH_SHORT,
+      ).show()
+    }
+  }
+
+  private fun applyBrightness(value: Float) {
+    val params = window.attributes
+    params.screenBrightness = value.coerceIn(0.05f, 1f)
+    window.attributes = params
   }
 
   private fun applySubtitlesEnabled(enabled: Boolean) {
@@ -552,10 +1184,366 @@ class PlayerActivity : ComponentActivity() {
     }
   }
 
+  /** Re-applies the Data Saver 480p cap with the current [dataSaverEnabled] value. */
+  private fun applyDataSaverTrackLimit() {
+    if (!::trackSelector.isInitialized) return
+    trackSelector.parameters =
+      trackSelector.buildUponParameters()
+        .apply {
+          if (dataSaverEnabled) {
+            setMaxVideoSize(854, 480)
+          } else {
+            setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+          }
+        }
+        .build()
+  }
+
+  // ---- Audio language (1.0.11) ---------------------------------------
+  // No source states a stream's audio language, so the real language
+  // choice happens here, on the file's own audio tracks. The Settings
+  // preference is a soft ExoPlayer preference (preferredAudioLanguage):
+  // when the file has a track in that language ExoPlayer picks it, and
+  // when it does not, the file's default track plays — never silence.
+  // A manual pick in the player overrides the preference for this
+  // episode only (an explicit TrackSelectionOverride on the group; a
+  // new episode brings new track-group objects, so the stale override
+  // simply does not apply there and the preference stands).
+  private fun applyAudioLanguagePreference() {
+    if (!::trackSelector.isInitialized) return
+    trackSelector.parameters =
+      trackSelector.buildUponParameters()
+        .setPreferredAudioLanguage(preferredAudioLanguageState.exoLanguage)
+        // 1.0.11: same soft preference for subtitles — when a file
+        // carries several text tracks, the Persian one is picked.
+        .setPreferredTextLanguage("fa")
+        .build()
+  }
+
+  /**
+   * Rebuilds the audio picker state from the player's current tracks.
+   * Called from onTracksChanged (new episode / quality / source) and
+   * after a manual pick. A track's language comes from the file itself
+   * (mkv reports 3-letter codes like "jpn"/"eng" — see
+   * [normalizeAudioLanguageCode]); the selected track is the one the
+   * selector currently has. With no audio tracks at all both states
+   * stay empty/null and the UI hides the audio row.
+   */
+  private fun refreshAudioTracks() {
+    if (!::exoPlayer.isInitialized) return
+    val tracks = exoPlayer.currentTracks
+    val found = ArrayList<PlayerAudioTrack>()
+    var selected: PlayerAudioTrack? = null
+    for ((groupIndex, group) in tracks.groups.withIndex()) {
+      if (group.type != C.TRACK_TYPE_AUDIO) continue
+      for (index in 0 until group.length) {
+        if (!group.isTrackSupported(index)) continue
+        val format = group.getTrackFormat(index)
+        val track =
+          PlayerAudioTrack(
+            groupIndex = groupIndex,
+            trackIndex = index,
+            language = format.language,
+            label = format.label,
+          )
+        found += track
+        if (group.isTrackSelected(index)) selected = track
+      }
+    }
+    audioTracksState = found
+    currentAudioTrackState = selected
+  }
+
+  /**
+   * Manual audio pick from the player sheet. Sets an explicit override
+   * on the track's group, so the choice survives rebuffers and quality
+   * changes within this episode; a null track clears the override and
+   * returns to the Settings preference. The override is per-episode by
+   * construction (see [applyAudioLanguagePreference]).
+   */
+  private fun selectAudioTrack(track: PlayerAudioTrack?) {
+    if (!::trackSelector.isInitialized || !::exoPlayer.isInitialized) return
+    if (track == null) {
+      trackSelector.parameters =
+        trackSelector.buildUponParameters()
+          .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+          .build()
+      manualAudioOverride = false
+    } else {
+      val group = exoPlayer.currentTracks.groups.getOrNull(track.groupIndex) ?: return
+      if (group.type != C.TRACK_TYPE_AUDIO) return
+      val override = TrackSelectionOverride(group.mediaTrackGroup, track.trackIndex)
+      trackSelector.parameters =
+        trackSelector.buildUponParameters()
+          .setOverrideForType(override)
+          .build()
+      manualAudioOverride = true
+    }
+    refreshAudioTracks()
+  }
+
+  // ---- Buffer watchdog (1.0.4) -------------------------------------------
+  // ExoPlayer can sit in STATE_BUFFERING forever without ever raising
+  // onPlayerError (stalled network, dead HLS playlist); before 1.0.4 the
+  // spinner just spun. The watchdog fires after 30s of *continuous*
+  // buffering and reuses the exact onPlayerError fallback: try another
+  // quality that has not failed yet, and only when none is left show the
+  // existing error card (with its retry button) via errorMessageState.
+  // No new blocking dialog; the subtitle cue buffer, gestures, quality /
+  // speed / lock controls are untouched by this section.
+  private fun noteBufferingStarted() {
+    if (bufferingStartedAtMs == null) {
+      bufferingStartedAtMs = SystemClock.elapsedRealtime()
+    }
+    if (bufferingWatchdogJob?.isActive != true) {
+      startBufferingWatchdogJob()
+    }
+  }
+
+  private fun startBufferingWatchdogJob() {
+    bufferingWatchdogJob =
+      lifecycleScope.launch {
+        delay(BUFFERING_WATCHDOG_TIMEOUT_MS)
+        onBufferingWatchdogTimeout()
+      }
+  }
+
+  /** A new load is a new buffering episode: restart the clock for it. */
+  private fun restartBufferingWatchdog() {
+    bufferingWatchdogJob?.cancel()
+    bufferingWatchdogJob = null
+    bufferingStartedAtMs = SystemClock.elapsedRealtime()
+    startBufferingWatchdogJob()
+  }
+
+  private fun resetBufferingWatchdog() {
+    bufferingWatchdogJob?.cancel()
+    bufferingWatchdogJob = null
+    bufferingStartedAtMs = null
+  }
+
+  private fun onBufferingWatchdogTimeout() {
+    if (!::exoPlayer.isInitialized) return
+    // The job can fire a little early if BUFFERING was re-entered without
+    // an exit event: only act once 30s of continuous buffering really passed.
+    val startedAt = bufferingStartedAtMs ?: return
+    val elapsedMs = SystemClock.elapsedRealtime() - startedAt
+    if (elapsedMs < BUFFERING_WATCHDOG_TIMEOUT_MS) {
+      bufferingWatchdogJob =
+        lifecycleScope.launch {
+          delay(BUFFERING_WATCHDOG_TIMEOUT_MS - elapsedMs)
+          onBufferingWatchdogTimeout()
+        }
+      return
+    }
+    if (!isBufferingState || errorMessageState != null) return
+    // 1.0.10: a source-level re-resolve is already running — give it
+    // another window instead of acting on the stale (exhausted) qualities.
+    if (sourceFallbackJob?.isActive == true) {
+      restartBufferingWatchdog()
+      return
+    }
+    // Stop the clock first: the fallback load restarts it for the new quality.
+    resetBufferingWatchdog()
+    if (tryFallbackToNextQuality()) {
+      // Non-blocking toast (same pattern as the up-next failure toast):
+      // playback continues on the next quality, the user just knows why.
+      Toast.makeText(
+        this,
+        getString(R.string.player_buffering_timeout_fallback),
+        Toast.LENGTH_SHORT,
+      ).show()
+    } else {
+      // 1.0.10: every quality stalled or failed — re-resolve the same
+      // episode with the failed source excluded. The existing
+      // buffering-timeout UI stays up while retrying; the error card
+      // (player_buffering_timeout) only shows if the re-resolve runs
+      // out of sources too.
+      startSourceLevelFallback(R.string.player_buffering_timeout)
+    }
+  }
+
+  /**
+   * Shared by onPlayerError and the buffer watchdog: marks the current
+   * quality failed and loads the first quality that has not failed yet,
+   * resuming from the current position. Returns false when no untried
+   * quality is left (caller shows the error card instead).
+   */
+  private fun tryFallbackToNextQuality(): Boolean {
+    failedQualityIndices += selectedQualityIndexState
+    val nextIndex = qualityOptions.indices.firstOrNull { it !in failedQualityIndices }
+      ?: return false
+    val resumePos =
+      if (::exoPlayer.isInitialized) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
+    selectedQualityIndexState = nextIndex
+    loadQualityAtIndex(nextIndex, startPositionMs = resumePos)
+    return true
+  }
+
+  // ---- Source-level fallback (1.0.10, DESIGN.md Section 6) --------------
+  // The 1.0.8 gap: when every quality of the current source stalls or
+  // errors, the player used to stop at the error card even though another
+  // source might serve the same episode. The chain is now quality
+  // fallback first, then ONE re-resolve per remaining source with the
+  // failed source excluded. No new user-visible source names anywhere:
+  // the retry shows the existing buffering UI and the error card only
+  // appears when no source is left.
+
+  /**
+   * The [StreamingSource] for an internal (never displayed) Persian
+   * source name — the reverse of [StreamingSource.persianName]. Only the
+   * three live sources map; anything else (including a blank name, which
+   * is what the details screen currently passes) yields null.
+   */
+  private fun sourceFromPersianName(name: String): StreamingSource? =
+    when (name) {
+      StreamingSource.FILMJOO.persianName -> StreamingSource.FILMJOO
+      StreamingSource.BOLBOL_JAN.persianName -> StreamingSource.BOLBOL_JAN
+      StreamingSource.ANIMEX.persianName -> StreamingSource.ANIMEX
+      else -> null
+    }
+
+  /**
+   * Best-effort source guess from a stream URL's host, used only when
+   * the launch intent carried no source identity (DetailsScreen passes
+   * an empty sourceName today). The authoritative path is the intent
+   * extra — this only keeps the first episode's fallback working until
+   * that is wired (see REPORT.md). Hosts are the ones the sources
+   * stream from: Filmjoo serves from its own domain, Animex from its
+   * file hosts, Bolbol Jan from its upload/file hosts.
+   */
+  private fun sourceFromStreamUrl(url: String?): StreamingSource? {
+    val host =
+      runCatching { Uri.parse(url.orEmpty()).host.orEmpty().lowercase() }.getOrDefault("")
+    if (host.isBlank()) return null
+    return when {
+      "filmjo" in host -> StreamingSource.FILMJOO
+      "animex" in host || "hollowofthealley" in host -> StreamingSource.ANIMEX
+      "uuploadi" in host || "tcenteri" in host -> StreamingSource.BOLBOL_JAN
+      else -> null
+    }
+  }
+
+  /**
+   * Last resort when every quality of the current source stalled or
+   * errored: re-resolve the SAME episode with the failed source excluded
+   * and play whatever another source returns, resuming from the current
+   * position. One retry per remaining source — [excludedSources] grows
+   * by one source per attempt, so each source is excluded at most once
+   * and the chain ends when no source is left. While retrying, the
+   * existing buffering UI stays up (isBufferingState = true, no error
+   * card); the watchdog is re-armed for the re-resolve itself, and the
+   * watchdog-timeout and player-error paths ignore the old stream while
+   * a re-resolve is in flight. [fallbackErrorRes] is the error
+   * card shown only when the re-resolve also fails
+   * (player_error_default for a playback error,
+   * player_buffering_timeout for a watchdog timeout).
+   */
+  private fun startSourceLevelFallback(@StringRes fallbackErrorRes: Int) {
+    if (sourceFallbackJob?.isActive == true) return
+    val failedSource = currentSource
+    if (failedSource == null || failedSource in excludedSources) {
+      errorMessageState = getString(fallbackErrorRes)
+      return
+    }
+    // The existing buffering-timeout UI state while retrying: the
+    // spinner pill stays up, no error card yet.
+    isBufferingState = true
+    errorMessageState = null
+    // Re-arm (not just reset) the watchdog for the re-resolve itself: a
+    // plain reset would leave no clock running while the old stream sits
+    // in BUFFERING, so a hung re-resolve would spin forever. If the
+    // re-resolve outlasts the 30s window, the timeout sees the job in
+    // flight and re-arms instead of acting (see above).
+    restartBufferingWatchdog()
+    sourceFallbackJob =
+      lifecycleScope.launch {
+        excludedSources += failedSource
+        val ok = reResolveExcludingFailedSource()
+        if (!ok) {
+          errorMessageState = getString(fallbackErrorRes)
+        }
+      }
+  }
+
+  /**
+   * Re-resolves the current episode with [excludedSources] excluded and
+   * loads the result. Returns false when the re-resolve failed, returned
+   * no direct link, or (defensively) returned an excluded source again.
+   * Same-episode state is kept: skip windows are NOT re-fetched and the
+   * position resumes where playback stalled. The watchdog is restarted
+   * by [loadQualityAtIndex] for the new stream.
+   */
+  private suspend fun reResolveExcludingFailedSource(): Boolean {
+    val detailsResult = animeRepository.getAnimeDetails(animeId, forceRefresh = false)
+    val anime = (detailsResult as? NetworkResult.Success)?.data ?: return false
+    val streamResult =
+      animeRepository.resolveEpisodeStreams(
+        anime = anime,
+        episodeNumber = episodeNumber,
+        audioType = audioType,
+        seasonNumber = seasonNumber,
+        // 1.0.11: the re-resolve keeps the audio preference too.
+        preferredAudioLanguage = preferredAudioLanguageState.exoLanguage,
+        excludedSources = excludedSources.toSet(),
+      )
+    val resolved = (streamResult as? NetworkResult.Success)?.data ?: return false
+    // Defensive: the resolver must never hand back an excluded source.
+    if (resolved.activeSource in excludedSources) return false
+    val directLinks = resolved.links.filter { it.isDirectHlsOrVideo }
+    if (directLinks.isNotEmpty()) {
+      val resumePos =
+        if (::exoPlayer.isInitialized) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
+      val options =
+        directLinks.map { link ->
+          PlayerQualityOption(
+            url = link.url,
+            qualityLabel = link.qualityLabel,
+            referer = link.headers["Referer"].orEmpty(),
+            userAgent =
+              link.headers["User-Agent"].orEmpty().ifBlank {
+                JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT
+              },
+            subtitleUrl = link.subtitleUrl,
+          )
+        }
+      sourceName = resolved.activeSource.persianName
+      currentSource = resolved.activeSource
+      qualityOptions = options
+      selectedQualityIndexState =
+        selectPreferredQualityIndex(
+          options = options,
+          preferredLabel = preferredQualityLabel,
+          dataSaver = dataSaverEnabled,
+        )
+      failedQualityIndices.clear()
+      loadQualityAtIndex(selectedQualityIndexState, startPositionMs = resumePos)
+      return true
+    }
+    val embedLink = resolved.links.firstOrNull()
+    if (embedLink != null) {
+      startActivity(
+        WebViewPlayerActivity.createIntent(
+          context = this@PlayerActivity,
+          url = embedLink.url,
+          title = "$animeTitle - $episodeTitle",
+          sourceName = resolved.activeSource.persianName,
+          referer = embedLink.headers["Referer"].orEmpty(),
+        )
+      )
+      finish()
+      return true
+    }
+    return false
+  }
+
   private fun loadQualityAtIndex(index: Int, startPositionMs: Long) {
     val option = qualityOptions.getOrNull(index) ?: return
     errorMessageState = null
     isBufferingState = true
+    // 1.0.4: a new load is a new buffering episode — restart the watchdog
+    // clock for it (placed after the null return: no media, no watchdog).
+    restartBufferingWatchdog()
 
     val headers = buildMap {
       if (option.referer.isNotBlank()) put("Referer", option.referer)
@@ -587,32 +1575,219 @@ class PlayerActivity : ComponentActivity() {
     }
   }
 
-  private fun persistContinueWatchingProgress() {
-    if (animeId <= 0 || !::exoPlayer.isInitialized) return
+  // ---- Seek: position / duration / seekability ---------------------------
+
+  /**
+   * Single place that reads the real player state into the UI state.
+   * Duration comes from the player only when it is known (> 0); some of
+   * these HLS playlists report TIME_UNSET, in which case the effective
+   * duration is the furthest reachable point (buffered end / furthest
+   * position seen) so the seek bar and the times stay usable instead of
+   * freezing at 00:00 — that was the 1.0.1 bug (see NOTES.md).
+   */
+  private fun refreshPositionFromPlayer() {
+    if (!::exoPlayer.isInitialized) return
+    val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+    currentPositionMsState = pos
+    if (pos > maxSeenPositionMs) maxSeenPositionMs = pos
+    val dur = exoPlayer.duration
+    if (dur > 0L) durationMsState = dur
+    val buffered = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+    effectiveDurationMsState =
+      if (durationMsState > 0L) durationMsState
+      else maxOf(buffered, maxSeenPositionMs, pos)
+    isSeekableState =
+      exoPlayer.playbackState != Player.STATE_IDLE &&
+        exoPlayer.currentTimeline.windowCount > 0
+    if (seekTargetMsState >= 0L) {
+      val reached = kotlin.math.abs(pos - seekTargetMsState) <= 1_000L
+      val timedOut = System.currentTimeMillis() - seekTargetSetAtMs > 4_000L
+      if (reached || timedOut) seekTargetMsState = -1L
+    }
+    refreshDisplayedCues(pos)
+    // 1.0.5: skip button / auto-skip follow the current position.
+    refreshSkipWindow(pos)
+  }
+
+  /** Furthest point a seek may land on. Unknown duration (live-window HLS)
+   * clamps to the buffered end, so a +10s jump can never seek into the void
+   * and stall playback — the other half of the 1.0.1 seek bug. */
+  private fun seekableEndMs(): Long {
+    val dur = exoPlayer.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
+    if (dur != Long.MAX_VALUE) return dur
+    return maxOf(exoPlayer.bufferedPosition, exoPlayer.currentPosition).coerceAtLeast(0L)
+  }
+
+  private fun isPlayerSeekable(): Boolean {
+    if (!::exoPlayer.isInitialized) return false
+    if (exoPlayer.playbackState == Player.STATE_IDLE) return false
+    return exoPlayer.currentTimeline.windowCount > 0
+  }
+
+  private fun performSeek(targetMs: Long) {
+    val target = targetMs.coerceAtLeast(0L)
+    if (!isPlayerSeekable()) {
+      // Player has no timeline yet (still loading / switching quality):
+      // remember the seek and apply it the moment the player is READY
+      // instead of dropping it (the old code sought into the void).
+      pendingSeekMs = target
+      seekTargetMsState = target
+      seekTargetSetAtMs = System.currentTimeMillis()
+      return
+    }
+    val clamped = target.coerceIn(0L, seekableEndMs())
+    exoPlayer.seekTo(clamped)
+    seekTargetMsState = clamped
+    seekTargetSetAtMs = System.currentTimeMillis()
+    refreshDisplayedCues(exoPlayer.currentPosition.coerceAtLeast(0L))
+  }
+
+  private fun applyPendingSeekIfAny() {
+    val pending = pendingSeekMs ?: return
+    pendingSeekMs = null
+    performSeek(pending)
+  }
+
+  // ---- Subtitle cue scheduler --------------------------------------------
+
+  /** A decoded cue plus the player position at which it was delivered. */
+  private data class BufferedCue(val cue: Cue, val startMs: Long)
+
+  private fun cueKey(entry: BufferedCue): String = "${entry.startMs}|${entry.cue.text}"
+
+  private fun cueStartMs(entry: BufferedCue): Long = entry.startMs.coerceAtLeast(0L)
+
+  // Media3 1.5.1 Cue has no end time either: a delivered cue shows for
+  // 5s (the old fallback for an unknown end).
+  private fun cueEndMs(entry: BufferedCue): Long = cueStartMs(entry) + 5_000L
+
+  /**
+   * Which buffered cues are on screen at [positionMs] after the sync
+   * offset is applied. Positive offsets are exact (the cue is buffered and
+   * simply shown later); negative offsets can only show a cue once the
+   * renderer has delivered it, so a cue shifted earlier still appears at
+   * its delivery time at the earliest — see NOTES.md.
+   */
+  private fun refreshDisplayedCues(positionMs: Long) {
+    val offset = subtitleOffsetMsState
+    subtitleCueBuffer.removeAll { entry ->
+      positionMs > cueEndMs(entry) + offset + 2_000L
+    }
+    val active =
+      subtitleCueBuffer.filter { entry ->
+        val startMs = cueStartMs(entry)
+        val endMs = cueEndMs(entry)
+        positionMs in (startMs + offset)..(endMs + offset)
+      }.map { it.cue }
+    if (active != displayedCuesState) displayedCuesState = active
+  }
+
+  /**
+   * Builds the progress row to persist, or null when there is nothing worth saving.
+   * M-P2: a position within 5s of the end counts as finished, so continue-watching
+   * never resumes at the very end of an episode.
+   */
+  private fun buildProgressToPersist(): ContinueWatchingProgress? {
+    // 1.0.11: the guard used to be `animeId <= 0` — but since 1.0.10
+    // every source anime id is NEGATIVE (SourceIds: filmjoo
+    // -(1_000_000+mediaId), bolbol -(2_000_000+postId), animex -id),
+    // so the guard was always true and NOTHING was ever saved — the
+    // watch-history bug. Only 0 means "no anime" (the field's initial
+    // value); a negative id is a real anime.
+    if (animeId == 0 || !::exoPlayer.isInitialized) return null
     val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
     val dur = exoPlayer.duration.coerceAtLeast(0L)
-    if (pos <= 0L) return
+    if (pos <= 0L) return null
+    val savePos = if (dur > 0 && pos >= dur - 5_000) 0L else pos
+    return ContinueWatchingProgress(
+      animeId = animeId,
+      animeTitle = animeTitle,
+      coverImageUrl = coverImageUrl,
+      episodeNumber = episodeNumber,
+      episodeTitle = episodeTitle,
+      positionMs = savePos,
+      durationMs = dur,
+      lastAudioType = audioType,
+      lastSourceName = sourceName.ifBlank { null },
+    )
+  }
 
+  private fun persistContinueWatchingProgress() {
+    val progress = buildProgressToPersist() ?: return
+    persistenceScope.launch { libraryRepository.saveWatchProgress(progress) }
+  }
+
+  /**
+   * Per-episode progress for the details screen ("ادامه پخش + X٪" / "دیده شده"
+   * and "up to which episode was last watched"). Called from the same points
+   * as [persistContinueWatchingProgress]: the 5s save loop and onDestroy
+   * (via [persistEpisodeProgressSync]).
+   *
+   * NOTE: the position saved here is the player's real current position, NOT
+   * [ContinueWatchingProgress.positionMs] from [buildProgressToPersist]:
+   * that helper zeroes the position within 5s of the end (a continue-watching
+   * resume rule, so playback never resumes at the very end). Reusing the
+   * zeroed value here would upsert positionMs = 0 over the >= 90% row at
+   * the end of an episode and erase the "watched" state. The duration and
+   * the nothing-to-save guard still come from [buildProgressToPersist].
+   * Unknown season is stored as 0 (the same convention as
+   * episodeProgressKey in DetailsModels).
+   */
+  private fun persistEpisodeProgress() {
+    val progress = buildProgressToPersist() ?: return
+    val positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
     persistenceScope.launch {
-      libraryRepository.saveWatchProgress(
-        ContinueWatchingProgress(
+      libraryRepository.saveEpisodeProgress(
+        EpisodeProgress(
           animeId = animeId,
-          animeTitle = animeTitle,
-          coverImageUrl = coverImageUrl,
+          seasonNumber = seasonNumber ?: 0,
           episodeNumber = episodeNumber,
-          episodeTitle = episodeTitle,
-          positionMs = pos,
-          durationMs = dur,
-          lastAudioType = audioType,
-          lastSourceName = sourceName.ifBlank { null },
+          positionMs = positionMs,
+          durationMs = progress.durationMs,
         )
       )
     }
   }
 
+  /** Synchronous last write used from onDestroy, before the scope is cancelled. */
+  private fun persistContinueWatchingProgressSync() {
+    val progress = buildProgressToPersist() ?: return
+    runBlocking { libraryRepository.saveWatchProgress(progress) }
+  }
+
+  /** Synchronous per-episode last write used from onDestroy. */
+  private fun persistEpisodeProgressSync() {
+    val progress = buildProgressToPersist() ?: return
+    val positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+    runBlocking {
+      libraryRepository.saveEpisodeProgress(
+        EpisodeProgress(
+          animeId = animeId,
+          seasonNumber = seasonNumber ?: 0,
+          episodeNumber = episodeNumber,
+          positionMs = positionMs,
+          durationMs = progress.durationMs,
+        )
+      )
+    }
+  }
+
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    // M-P15: rotation / recreation restores exactly where playback was.
+    if (::exoPlayer.isInitialized) {
+      outState.putLong(KEY_SAVED_POSITION_MS, exoPlayer.currentPosition.coerceAtLeast(0L))
+    }
+    outState.putInt(KEY_SAVED_EPISODE_NUMBER, episodeNumber)
+    outState.putString(KEY_SAVED_EPISODE_TITLE, episodeTitle)
+    outState.putInt(KEY_SAVED_QUALITY_INDEX, selectedQualityIndexState)
+    outState.putBoolean(KEY_SAVED_LOCKED, isLockedState)
+  }
+
   override fun onPause() {
     super.onPause()
     persistContinueWatchingProgress()
+    persistEpisodeProgress()
     if (::exoPlayer.isInitialized) {
       exoPlayer.pause()
     }
@@ -626,7 +1801,14 @@ class PlayerActivity : ComponentActivity() {
   override fun onDestroy() {
     upNextCountdownJob?.cancel()
     resolveNextJob?.cancel()
-    persistContinueWatchingProgress()
+    sourceFallbackJob?.cancel()
+    bufferingWatchdogJob?.cancel()
+    skipTimesJob?.cancel()
+    // M-P7: the last progress write runs synchronously, then the scope is cancelled
+    // so no coroutine outlives the activity.
+    persistContinueWatchingProgressSync()
+    persistEpisodeProgressSync()
+    persistenceScope.cancel()
     if (::exoPlayer.isInitialized) {
       exoPlayer.release()
     }
@@ -634,10 +1816,17 @@ class PlayerActivity : ComponentActivity() {
   }
 
   companion object {
+    // 1.0.4: continuous BUFFERING longer than this trips the watchdog.
+    // 1.0.8: raised 12s -> 30s. On slow networks (Iran + VPN) even a tiny
+    // base-URL response measured 12s in the connection test, so a 12s
+    // watchdog killed streams that were merely slow, not dead.
+    private const val BUFFERING_WATCHDOG_TIMEOUT_MS = 30_000L
+
     private const val EXTRA_ANIME_ID = "extra_anime_id"
     private const val EXTRA_ANIME_TITLE = "extra_anime_title"
     private const val EXTRA_COVER_IMAGE_URL = "extra_cover_image_url"
     private const val EXTRA_EPISODE_NUMBER = "extra_episode_number"
+    private const val EXTRA_SEASON_NUMBER = "extra_season_number"
     private const val EXTRA_EPISODE_TITLE = "extra_episode_title"
     private const val EXTRA_AUDIO_TYPE = "extra_audio_type"
     private const val EXTRA_SOURCE_NAME = "extra_source_name"
@@ -653,6 +1842,13 @@ class PlayerActivity : ComponentActivity() {
     private const val EXTRA_QUALITY_LABELS = "extra_quality_labels"
     private const val EXTRA_QUALITY_REFERERS = "extra_quality_referers"
     private const val EXTRA_QUALITY_USER_AGENTS = "extra_quality_user_agents"
+    // 1.0.10 (#10): subtitle URL per quality, parallel to the lists above.
+    private const val EXTRA_QUALITY_SUBTITLE_URLS = "extra_quality_subtitle_urls"
+    private const val KEY_SAVED_POSITION_MS = "saved_position_ms"
+    private const val KEY_SAVED_EPISODE_NUMBER = "saved_episode_number"
+    private const val KEY_SAVED_EPISODE_TITLE = "saved_episode_title"
+    private const val KEY_SAVED_QUALITY_INDEX = "saved_quality_index"
+    private const val KEY_SAVED_LOCKED = "saved_locked"
 
     fun createIntent(
       context: Context,
@@ -661,6 +1857,7 @@ class PlayerActivity : ComponentActivity() {
       coverImageUrl: String?,
       episodeNumber: Int,
       episodeTitle: String,
+      seasonNumber: Int? = null,
       audioType: StreamAudioType,
       sourceName: String,
       initialPositionMs: Long,
@@ -679,6 +1876,7 @@ class PlayerActivity : ComponentActivity() {
         putExtra(EXTRA_COVER_IMAGE_URL, coverImageUrl)
         putExtra(EXTRA_EPISODE_NUMBER, episodeNumber)
         putExtra(EXTRA_EPISODE_TITLE, episodeTitle)
+        putExtra(EXTRA_SEASON_NUMBER, seasonNumber ?: -1)
         putExtra(EXTRA_AUDIO_TYPE, audioType.name)
         putExtra(EXTRA_SOURCE_NAME, sourceName)
         putExtra(EXTRA_INITIAL_POSITION_MS, initialPositionMs)
@@ -698,6 +1896,12 @@ class PlayerActivity : ComponentActivity() {
         putStringArrayListExtra(
           EXTRA_QUALITY_USER_AGENTS,
           ArrayList(qualityOptions.map { it.userAgent }),
+        )
+        // 1.0.10 (#10): subtitle URLs ride with the quality list so the
+        // external player can send them (see extractArgs).
+        putStringArrayListExtra(
+          EXTRA_QUALITY_SUBTITLE_URLS,
+          ArrayList(qualityOptions.map { it.subtitleUrl.orEmpty() }),
         )
       }
   }

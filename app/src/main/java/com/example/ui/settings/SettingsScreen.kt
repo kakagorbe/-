@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Cached
@@ -31,6 +34,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.DataSaverOn
 import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,12 +59,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.remote.common.ConnectivityProbe
+import com.example.data.remote.common.ConnectivityProbeResult
+import com.example.data.remote.common.ProbeErrorKind
+import com.example.domain.model.AppAudioLanguage
 import com.example.domain.model.AppFontStyle
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
@@ -73,6 +82,8 @@ import com.example.ui.components.rememberMehrToastState
 import com.example.ui.home.components.HomeSectionHeader
 import com.example.ui.home.components.toPersianDigitsString
 import com.example.ui.theme.LocalMehrColors
+import com.example.ui.theme.themePreviewAccent
+import com.example.ui.theme.toFontFamily
 
 private enum class SettingsLegalDialog {
   ABOUT_US,
@@ -88,9 +99,12 @@ fun SettingsScreen(
   val imageCacheSizeBytes by viewModel.imageCacheSizeBytes.collectAsStateWithLifecycle()
   val downloadedStorageBytes by viewModel.downloadedStorageBytes.collectAsStateWithLifecycle()
   val isRefreshingIndex by viewModel.isRefreshingIndex.collectAsStateWithLifecycle()
+  val connectivityResults by viewModel.connectivityResults.collectAsStateWithLifecycle()
+  val isTestingConnectivity by viewModel.isTestingConnectivity.collectAsStateWithLifecycle()
   val toastState = rememberMehrToastState()
   var activeLegalDialog by remember { mutableStateOf<SettingsLegalDialog?>(null) }
   var showClearDownloadsDialog by remember { mutableStateOf(false) }
+  var showClearHistoryDialog by remember { mutableStateOf(false) }
   val unitMb = stringResource(R.string.unit_mb)
   val unitKb = stringResource(R.string.unit_kb)
 
@@ -123,17 +137,23 @@ fun SettingsScreen(
             showSeeAll = false,
           )
           SettingsGroupCard {
-            SettingsSegmentedRow(
+            // 1.0.12: seven themes now — a single segmented row would
+            // squeeze each label to ~1/7 of the width, so themes use a
+            // wrapping chip grid (each chip with its accent dot) instead.
+            SettingsThemeGrid(
               title = stringResource(R.string.settings_label_theme),
               options =
                 listOf(
                   AppThemeMode.EMERALD to stringResource(R.string.settings_theme_emerald),
                   AppThemeMode.CRIMSON to stringResource(R.string.settings_theme_crimson),
                   AppThemeMode.BLEND to stringResource(R.string.settings_theme_blend),
+                  AppThemeMode.GOLD to stringResource(R.string.settings_theme_gold),
+                  AppThemeMode.EMERALD_CINEMA to stringResource(R.string.settings_theme_emerald_cinema),
+                  AppThemeMode.VIOLET_NIGHT to stringResource(R.string.settings_theme_violet),
+                  AppThemeMode.OCEAN_CALM to stringResource(R.string.settings_theme_ocean),
                 ),
               selected = settings.themeMode,
               onSelect = viewModel::setThemeMode,
-              testTagPrefix = "settings_theme",
             )
 
             SettingsGroupDivider()
@@ -149,6 +169,10 @@ fun SettingsScreen(
               selected = settings.fontStyle,
               onSelect = viewModel::setFontStyle,
               testTagPrefix = "settings_font",
+              // 1.0.11: each option label renders in its own font, so the
+              // difference is visible right here in the picker (the three
+              // Persian fonts look close at a glance in body text).
+              labelFontFamily = { it.toFontFamily() },
             )
 
             SettingsGroupDivider()
@@ -206,6 +230,27 @@ fun SettingsScreen(
 
             SettingsGroupDivider()
 
+            // 1.0.11: audio language — the anime's original audio is
+            // Japanese; some files also carry an English audio track.
+            // The choice applies in the player (preferred audio track);
+            // when the chosen language is not in the file, the available
+            // audio plays instead. Persian dub is not offered (removed
+            // in 1.0.2).
+            SettingsSegmentedRow(
+              title = stringResource(R.string.settings_label_audio_language),
+              subtitle = stringResource(R.string.settings_audio_language_desc),
+              options =
+                listOf(
+                  AppAudioLanguage.JAPANESE to stringResource(R.string.settings_audio_japanese),
+                  AppAudioLanguage.ENGLISH to stringResource(R.string.settings_audio_english),
+                ),
+              selected = settings.audioLanguage,
+              onSelect = viewModel::setAudioLanguage,
+              testTagPrefix = "settings_audio_language",
+            )
+
+            SettingsGroupDivider()
+
             SettingsToggleRow(
               icon = Icons.Rounded.FastForward,
               title = stringResource(R.string.settings_autoplay_next),
@@ -236,6 +281,7 @@ fun SettingsScreen(
               onCheckedChange = viewModel::setDataSaverEnabled,
               testTag = "settings_toggle_data_saver",
             )
+
           }
         }
       }
@@ -266,7 +312,8 @@ fun SettingsScreen(
               icon = Icons.Outlined.DeleteSweep,
               title = stringResource(R.string.settings_clear_history),
               subtitle = stringResource(R.string.settings_clear_history_desc),
-              onClick = viewModel::clearWatchHistory,
+              // M-P13: confirm first, like clearing downloads.
+              onClick = { showClearHistoryDialog = true },
               testTag = "settings_action_clear_history",
             )
 
@@ -293,6 +340,67 @@ fun SettingsScreen(
               isLoading = isRefreshingIndex,
               onClick = viewModel::refreshAnimeIndex,
               testTag = "settings_action_refresh_index",
+            )
+          }
+        }
+      }
+
+      // 3a. Connectivity test (1.0.4): info server + 3 playback servers.
+      item(key = "section_connectivity_test") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          HomeSectionHeader(
+            title = stringResource(R.string.settings_connectivity_title),
+            showSeeAll = false,
+          )
+          SettingsGroupCard {
+            ConnectivityTestSection(
+              results = connectivityResults,
+              isTesting = isTestingConnectivity,
+              onRunTest = viewModel::runConnectivityTest,
+            )
+          }
+        }
+      }
+
+      // 3b. Playback sources (1.0.5): generic on/off per source, brand-free
+      // labels. 1.0.10: these toggles are wired into the playback
+      // resolver — turning one off removes that source from probing.
+      item(key = "section_playback_sources") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          HomeSectionHeader(
+            title = stringResource(R.string.settings_section_playback_sources),
+            showSeeAll = false,
+          )
+          SettingsGroupCard {
+            SettingsToggleRow(
+              icon = Icons.Rounded.PlayArrow,
+              title = stringResource(R.string.settings_playback_source_1),
+              subtitle = stringResource(R.string.settings_playback_source_1_desc),
+              checked = settings.playbackSource1Enabled,
+              onCheckedChange = viewModel::setPlaybackSource1Enabled,
+              testTag = "settings_toggle_playback_source_1",
+            )
+
+            SettingsGroupDivider()
+
+            SettingsToggleRow(
+              icon = Icons.Rounded.PlayArrow,
+              title = stringResource(R.string.settings_playback_source_2),
+              subtitle = stringResource(R.string.settings_playback_source_2_desc),
+              checked = settings.playbackSource2Enabled,
+              onCheckedChange = viewModel::setPlaybackSource2Enabled,
+              testTag = "settings_toggle_playback_source_2",
+            )
+
+            SettingsGroupDivider()
+
+            SettingsToggleRow(
+              icon = Icons.Rounded.PlayArrow,
+              title = stringResource(R.string.settings_playback_source_3),
+              subtitle = stringResource(R.string.settings_playback_source_3_desc),
+              checked = settings.playbackSource3Enabled,
+              onCheckedChange = viewModel::setPlaybackSource3Enabled,
+              testTag = "settings_toggle_playback_source_3",
             )
           }
         }
@@ -415,6 +523,55 @@ fun SettingsScreen(
       )
     }
 
+    if (showClearHistoryDialog) {
+      AlertDialog(
+        onDismissRequest = { showClearHistoryDialog = false },
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        title = {
+          Text(
+            text = stringResource(R.string.settings_clear_history),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+          )
+        },
+        text = {
+          Text(
+            text = stringResource(R.string.settings_clear_history_desc),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        },
+        confirmButton = {
+          Button(
+            onClick = {
+              showClearHistoryDialog = false
+              viewModel.clearWatchHistory()
+            },
+            shape = RoundedCornerShape(100.dp),
+            colors =
+              ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.error,
+                contentColor = MaterialTheme.colorScheme.onError,
+              ),
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("settings_clear_history_confirm"),
+          ) {
+            Text(text = stringResource(R.string.downloads_clear_all))
+          }
+        },
+        dismissButton = {
+          TextButton(
+            onClick = { showClearHistoryDialog = false },
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("settings_clear_history_cancel"),
+          ) {
+            Text(text = stringResource(R.string.action_cancel))
+          }
+        },
+      )
+    }
+
     if (showClearDownloadsDialog) {
       AlertDialog(
         onDismissRequest = { showClearDownloadsDialog = false },
@@ -510,6 +667,11 @@ private fun <T> SettingsSegmentedRow(
   selected: T,
   onSelect: (T) -> Unit,
   testTagPrefix: String,
+  // 1.0.11: optional hint line under the title, and an optional per-option
+  // font family — the font row renders each label in its own font so the
+  // difference is visible in the picker itself.
+  subtitle: String? = null,
+  labelFontFamily: ((T) -> FontFamily)? = null,
 ) {
   Column(
     modifier = Modifier.fillMaxWidth(),
@@ -520,6 +682,14 @@ private fun <T> SettingsSegmentedRow(
       style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
       color = MaterialTheme.colorScheme.onSurface,
     )
+
+    if (subtitle != null) {
+      Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
 
     Surface(
       modifier = Modifier.fillMaxWidth(),
@@ -563,11 +733,100 @@ private fun <T> SettingsSegmentedRow(
               text = label,
               style =
                 MaterialTheme.typography.labelMedium.copy(
+                  fontFamily = labelFontFamily?.invoke(value)
+                    ?: MaterialTheme.typography.labelMedium.fontFamily,
                   fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                 ),
               color = textColor,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * 1.0.12: theme picker as a wrapping chip grid (seven themes — a
+ * segmented row would squeeze each label). Each chip shows the theme's
+ * accent dot, so the choice is visible at a glance. Switching applies
+ * app-wide immediately through the same ThemeViewModel/settings flow
+ * as before (MainActivity reads `settings.themeMode`).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SettingsThemeGrid(
+  title: String,
+  options: List<Pair<AppThemeMode, String>>,
+  selected: AppThemeMode,
+  onSelect: (AppThemeMode) -> Unit,
+) {
+  Column(
+    modifier = Modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Text(
+      text = title,
+      style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+      color = MaterialTheme.colorScheme.onSurface,
+    )
+    FlowRow(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      options.forEachIndexed { index, (value, label) ->
+        val isSelected = value == selected
+        val bgColor by
+          animateColorAsState(
+            targetValue =
+              if (isSelected) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.surfaceContainerLow,
+            label = "theme_chip_bg_$index",
+          )
+        val textColor by
+          animateColorAsState(
+            targetValue =
+              if (isSelected) MaterialTheme.colorScheme.onPrimary
+              else MaterialTheme.colorScheme.onSurfaceVariant,
+            label = "theme_chip_text_$index",
+          )
+        Surface(
+          shape = RoundedCornerShape(100.dp),
+          color = bgColor,
+          border =
+            BorderStroke(
+              1.dp,
+              if (isSelected) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            ),
+        ) {
+          Row(
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(100.dp))
+                .clickable { onSelect(value) }
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .testTag("settings_theme_$index"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Box(
+              modifier =
+                Modifier.size(10.dp)
+                  .clip(CircleShape)
+                  .background(themePreviewAccent(value)),
+            )
+            Text(
+              text = label,
+              style =
+                MaterialTheme.typography.labelMedium.copy(
+                  fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                ),
+              color = textColor,
+              maxLines = 1,
             )
           }
         }
@@ -683,6 +942,133 @@ private fun SettingsActionRow(
 
     Spacer(modifier = Modifier.width(4.dp))
   }
+}
+
+@Composable
+private fun ConnectivityTestSection(
+  results: List<ConnectivityProbeResult>?,
+  isTesting: Boolean,
+  onRunTest: () -> Unit,
+) {
+  Column(
+    modifier = Modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Text(
+      text = stringResource(R.string.settings_connectivity_desc),
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    Button(
+      onClick = onRunTest,
+      enabled = !isTesting,
+      shape = RoundedCornerShape(100.dp),
+      modifier =
+        Modifier.minimumInteractiveComponentSize()
+          .testTag("settings_connectivity_test_button"),
+    ) {
+      if (isTesting) {
+        CircularProgressIndicator(
+          modifier = Modifier.size(18.dp),
+          strokeWidth = 2.dp,
+          color = MaterialTheme.colorScheme.onPrimary,
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(text = stringResource(R.string.settings_connectivity_testing))
+      } else {
+        Text(text = stringResource(if (results == null) R.string.settings_connectivity_start else R.string.settings_connectivity_retest))
+      }
+    }
+
+    if (isTesting && results == null) {
+      Text(
+        text = stringResource(R.string.settings_connectivity_testing_servers),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+
+    results?.forEach { result ->
+      SettingsGroupDivider()
+      ConnectivityTestResultRow(result = result)
+    }
+  }
+}
+
+@Composable
+private fun ConnectivityTestResultRow(result: ConnectivityProbeResult) {
+  val label =
+    when (result.targetId) {
+      ConnectivityProbe.TARGET_INFO -> stringResource(R.string.settings_connectivity_info_server)
+      ConnectivityProbe.TARGET_STREAM_1 -> stringResource(R.string.settings_connectivity_stream_1)
+      ConnectivityProbe.TARGET_STREAM_2 -> stringResource(R.string.settings_connectivity_stream_2)
+      ConnectivityProbe.TARGET_STREAM_3 -> stringResource(R.string.settings_connectivity_stream_3)
+      else -> stringResource(R.string.settings_connectivity_server)
+    }
+  val statusColor =
+    if (result.isOk) MaterialTheme.colorScheme.primary
+    else MaterialTheme.colorScheme.error
+  Row(
+    modifier =
+      Modifier.fillMaxWidth()
+        .padding(vertical = 4.dp)
+        .testTag("settings_connectivity_result_${result.targetId}"),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Box(
+      modifier =
+        Modifier.size(10.dp)
+          .clip(CircleShape)
+          .background(statusColor),
+    )
+    Column(
+      modifier = Modifier.weight(1f),
+      verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      Text(
+        text = label,
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+      Text(
+        text = connectivityResultDetail(result),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+  }
+}
+
+/**
+ * One detail line per probe: status first, then the IP from DNS, the HTTP
+ * code and the elapsed time when known. The IP keeps Latin digits (it is
+ * an address, not a number to localise); codes and times use Persian digits
+ * like the rest of Settings.
+ */
+@Composable
+private fun connectivityResultDetail(result: ConnectivityProbeResult): String {
+  val status =
+    if (result.isOk) {
+      stringResource(R.string.settings_connectivity_ok)
+    } else {
+      when (result.errorKind) {
+        ProbeErrorKind.DNS -> stringResource(R.string.settings_connectivity_err_dns)
+        ProbeErrorKind.TIMEOUT -> stringResource(R.string.settings_connectivity_err_timeout)
+        ProbeErrorKind.TLS -> stringResource(R.string.settings_connectivity_err_tls)
+        ProbeErrorKind.HTTP -> stringResource(R.string.settings_connectivity_err_http)
+        ProbeErrorKind.NETWORK -> stringResource(R.string.settings_connectivity_err_network)
+        ProbeErrorKind.UNKNOWN, null -> stringResource(R.string.settings_connectivity_err_unknown)
+      }
+    }
+  val parts =
+    mutableListOf(status).apply {
+      result.resolvedIp?.let { add("IP: $it") }
+      result.httpCode?.let { add(stringResource(R.string.settings_connectivity_code, toPersianDigitsString(it.toString()))) }
+      add(stringResource(R.string.settings_connectivity_duration, toPersianDigitsString(result.durationMs.toString())))
+    }
+  return parts.joinToString(" • ")
 }
 
 private fun formatBytesPersian(bytes: Long, unitMb: String, unitKb: String): String {

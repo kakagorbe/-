@@ -38,6 +38,43 @@ fun HomeGenreChipsRow(
   onSelectGenre: (AnimeGenreOption) -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  HomeGenreChipsRowContent(
+    genres = genres,
+    isSelected = { genre -> genre == selectedGenre },
+    onGenreClick = onSelectGenre,
+    modifier = modifier,
+  )
+}
+
+/**
+ * 1.0.2 — multi-select variant for Browse: several genres can be selected
+ * at once; tapping a selected genre again deselects it, and tapping the
+ * "All" chip (genreName == null) clears the whole selection. An empty
+ * set means "all genres". The single-select overload above is unchanged
+ * and still used by the home genre row.
+ */
+@Composable
+fun HomeGenreChipsRow(
+  genres: List<AnimeGenreOption>,
+  selectedGenres: Set<AnimeGenreOption>,
+  onToggleGenre: (AnimeGenreOption) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  HomeGenreChipsRowContent(
+    genres = genres,
+    isSelected = { genre -> genre in selectedGenres },
+    onGenreClick = onToggleGenre,
+    modifier = modifier,
+  )
+}
+
+@Composable
+private fun HomeGenreChipsRowContent(
+  genres: List<AnimeGenreOption>,
+  isSelected: (AnimeGenreOption) -> Boolean,
+  onGenreClick: (AnimeGenreOption) -> Unit,
+  modifier: Modifier = Modifier,
+) {
   val pulseAlpha = rememberNeonPulseAlpha(minAlpha = 0.50f, maxAlpha = 0.95f)
   val rowState = rememberLazyListState()
   val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = rowState)
@@ -50,8 +87,8 @@ fun HomeGenreChipsRow(
     horizontalArrangement = Arrangement.spacedBy(8.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    items(items = genres, key = { it.aniListGenre ?: "all" }) { genre ->
-      val selected = genre == selectedGenre
+    items(items = genres, key = { it.genreName ?: "all" }) { genre ->
+      val selected = isSelected(genre)
       val chipShape = RoundedCornerShape(100.dp)
 
       val containerColor by
@@ -90,8 +127,8 @@ fun HomeGenreChipsRow(
                 Modifier
               }
             )
-            .clickable { onSelectGenre(genre) }
-            .testTag("genre_chip_${genre.aniListGenre ?: "all"}"),
+            .clickable { onGenreClick(genre) }
+            .testTag("genre_chip_${genre.genreName ?: "all"}"),
         shape = chipShape,
         color = containerColor,
         border =
@@ -103,7 +140,9 @@ fun HomeGenreChipsRow(
           contentAlignment = Alignment.Center,
         ) {
           Text(
-            text = stringResource(genre.labelRes),
+            // Server-fetched genres carry the Persian name itself
+            // (customLabel); the static list uses its string resource.
+            text = genre.customLabel ?: genre.labelRes?.let { stringResource(it) }.orEmpty(),
             style =
               MaterialTheme.typography.labelLarge.copy(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium

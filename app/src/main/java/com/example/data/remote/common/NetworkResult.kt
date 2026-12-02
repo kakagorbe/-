@@ -8,7 +8,15 @@ import com.squareup.moshi.JsonEncodingException
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 import retrofit2.HttpException
 
 sealed interface NetworkResult<out T> {
@@ -28,6 +36,20 @@ sealed class NetworkFailure(
     NetworkFailure(
       "اتصال اینترنت برقرار نیست. لطفاً شبکه خود را بررسی کنید.",
       R.string.err_no_internet,
+      cause,
+    )
+
+  /**
+   * 1.0.9: the info server (AniList) is unreachable, but the device is
+   * online — the fallback sources answered, or the connectivity check
+   * says so. Shown instead of [NoInternet] so the user is never told
+   * they have no internet when they do: the problem is the server on
+   * this network, not their connection.
+   */
+  class InfoServerUnreachable(cause: Throwable? = null) :
+    NetworkFailure(
+      "سرور اطلاعات از این اینترنت در دسترس نیست. با فیلترشکن دوباره تلاش کنید.",
+      R.string.err_info_server_unavailable,
       cause,
     )
 
@@ -80,6 +102,19 @@ sealed class NetworkFailure(
     NetworkFailure("خطای غیرمنتظره رخ داد. لطفاً دوباره تلاش کنید.", R.string.err_unknown, cause)
 }
 
+/**
+ * 1.0.6: typed HTTP error. [fetchTextCancellable] used to throw a plain
+ * [IllegalStateException] for a non-2xx status, which [safeNetworkCall]
+ * folded into [NetworkFailure.Unknown] — so the `HttpError` branch of
+ * `failureReason` in StreamingSourceProvider (the "خطای سرور (کد …)"
+ * message) was unreachable and every server error showed as "unknown
+ * error". A non-2xx response now throws [HttpStatusException] and
+ * [safeNetworkCall] maps it to [NetworkFailure.HttpError] with the real
+ * status code. Deliberately NOT an [IOException]: that would be caught
+ * by the NoInternet branch below.
+ */
+class HttpStatusException(val code: Int) : Exception("HTTP $code")
+
 inline fun <T, R> NetworkResult<T>.map(transform: (T) -> R): NetworkResult<R> =
   when (this) {
     is NetworkResult.Success -> NetworkResult.Success(transform(data), fromCache)
@@ -106,6 +141,10 @@ suspend fun <T> safeNetworkCall(block: suspend () -> T): NetworkResult<T> {
         else -> NetworkFailure.HttpError(code, e.message(), e)
       }
     NetworkResult.Error(failure)
+  } catch (e: HttpStatusException) {
+    // 1.0.6: non-2xx from fetchTextCancellable (OkHttp path, no Retrofit
+    // HttpException) — same HttpError mapping, so the server code survives.
+    NetworkResult.Error(NetworkFailure.HttpError(e.code, e.message, e))
   } catch (e: JsonDataException) {
     NetworkResult.Error(NetworkFailure.ParsingError(e))
   } catch (e: JsonEncodingException) {
@@ -115,4 +154,62 @@ suspend fun <T> safeNetworkCall(block: suspend () -> T): NetworkResult<T> {
   } catch (e: Exception) {
     NetworkResult.Error(NetworkFailure.Unknown(e))
   }
+}
+
+/**
+ * 1.0.4: cancellable OkHttp execution.
+ *
+ * The streaming clients used to call `Call.execute()`, which blocks its
+ * thread with no suspension point — so `withTimeoutOrNull` in the caller
+ * could never interrupt a stuck request and a resolve chain could spin for
+ * minutes. These helpers run the call with `enqueue` and cancel it when the
+ * awaiting coroutine is cancelled, so the 45 s resolve cap actually works.
+ *
+ * [fetchTextCancellable] reads the whole body on the OkHttp callback thread
+ * and throws [HttpStatusException] for a non-2xx status (mapped to
+ * [NetworkFailure.HttpError] by [safeNetworkCall]) or an
+ * [IllegalStateException] for an empty body, matching what the clients' old
+ * `fetchText` helpers did. [executeCancellable]
+ * returns the raw [Response] instead — for large streamed downloads (the
+ * 28 MB Bolbol index) that must never be buffered into a String; the caller
+ * owns closing it.
+ */
+suspend fun OkHttpClient.fetchTextCancellable(request: Request): String =
+  enqueueCancellable(request) { response ->
+    response.use {
+      if (!it.isSuccessful) throw HttpStatusException(it.code)
+      val body = it.body?.string().orEmpty()
+      if (body.isBlank()) throw IllegalStateException("Empty response body (HTTP ${it.code})")
+      body
+    }
+  }
+
+/** Cancellable raw execution; the caller must close the returned [Response]. */
+suspend fun OkHttpClient.executeCancellable(request: Request): Response =
+  enqueueCancellable(request) { it }
+
+private suspend fun <T> OkHttpClient.enqueueCancellable(
+  request: Request,
+  onResponse: (Response) -> T,
+): T = suspendCancellableCoroutine { cont ->
+  val call = newCall(request)
+  cont.invokeOnCancellation { call.cancel() }
+  call.enqueue(object : Callback {
+    override fun onFailure(call: Call, e: IOException) {
+      if (cont.isActive) cont.resumeWithException(e)
+    }
+
+    override fun onResponse(call: Call, response: Response) {
+      if (!cont.isActive) {
+        response.close()
+        return
+      }
+      try {
+        cont.resume(onResponse(response))
+      } catch (e: Throwable) {
+        response.close()
+        if (cont.isActive) cont.resumeWithException(e)
+      }
+    }
+  })
 }

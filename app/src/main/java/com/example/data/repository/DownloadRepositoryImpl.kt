@@ -1,10 +1,13 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.util.Log
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.example.data.download.EpisodeDownloadWorker
@@ -19,6 +22,10 @@ import com.example.domain.model.DownloadStatus
 import com.example.domain.model.Episode
 import com.example.domain.repository.DownloadRepository
 import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -29,17 +36,69 @@ class DownloadRepositoryImpl(
 
   private val workManager: WorkManager by lazy { WorkManager.getInstance(appContext) }
 
+  @Volatile private var loggedUnknownStatus = false
+  @Volatile private var loggedUnknownAudioType = false
+
   override fun observeAllDownloads(): Flow<List<DownloadItem>> =
     downloadDao.observeAllDownloads().map { list -> list.map { it.toDomain() } }
 
+  /**
+   * Enqueues a download for the given [streamLink] — i.e. exactly the
+   * quality the caller picked (the link's [StreamLink.qualityLabel] is
+   * stored on the row and drives the HLS variant choice in
+   * [EpisodeDownloadWorker]). Callers that let the user choose a quality
+   * pass the link whose label matches the choice; the default is the saved
+   * playback quality (720p) — see NOTES.md for the exact call signature
+   * the details screen must use.
+   *
+   * 1.0.2 crash fix: this must never throw. It runs on the Main dispatcher
+   * from DetailsViewModel, so any exception from Room or from WorkManager
+   * (e.g. WorkManager not initialized, enqueue rejected) used to propagate
+   * as an uncaught crash right after tapping download. Now a failure marks
+   * the row FAILED (best effort) and returns the id, so the user sees a
+   * failed row with a retry instead of the app closing.
+   */
   override suspend fun enqueueDownload(
     anime: Anime,
     episode: Episode,
     streamLink: StreamLink,
   ): String {
     val downloadId = "${anime.id}_ep_${episode.episodeNumber}_${streamLink.audioType.name}"
-    val existing = downloadDao.getById(downloadId)
+    // 1.0.2: getById must not escape — enqueueDownload never throws, so a
+    // Room failure here degrades to "no existing row" (fresh download) and
+    // the upsert below (inside try) still reports failures as FAILED.
+    val existing = runCatching { downloadDao.getById(downloadId) }.getOrNull()
     val now = System.currentTimeMillis()
+
+    // Never re-enqueue/resume a completed download into the same file: if
+    // the finished file is still there, this is a no-op.
+    if (existing != null && existing.status == DownloadStatus.COMPLETED.raw) {
+      val finishedFile = existing.localFilePath?.let(::File)
+      if (finishedFile != null && finishedFile.exists()) return downloadId
+      // Completed row but the file is gone: fall through to a fresh
+      // re-download with reset progress (handled below).
+    }
+
+    // A different stream URL means the old partial file (and its HLS resume
+    // meta) belongs to another playlist: delete it and restart at 0 instead
+    // of appending new segments onto foreign bytes.
+    val streamChanged = existing != null && existing.streamUrl != streamLink.url
+    if (streamChanged) {
+      existing?.localFilePath?.let { deleteFileAndMeta(File(it)) }
+    }
+    val existingFileMissing =
+      existing?.localFilePath?.let { !File(it).exists() } ?: true
+    if (existingFileMissing) {
+      // Stale progress with no file on disk (e.g. the file was deleted
+      // outside the app): drop the orphaned resume meta and restart at 0.
+      existing?.localFilePath?.let { path ->
+        val oldFile = File(path)
+        val segMeta = oldFile.parentFile?.let { parent -> File(parent, "${oldFile.name}.seg") }
+        if (segMeta != null && segMeta.exists()) segMeta.delete()
+      }
+    }
+    val keepProgress = existing != null && !streamChanged && !existingFileMissing
+
     val entity =
       DownloadItemEntity(
         id = downloadId,
@@ -57,17 +116,29 @@ class DownloadRepositoryImpl(
           streamLink.headers["User-Agent"].orEmpty().ifBlank {
             JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT
           },
-        localFilePath = existing?.localFilePath,
-        downloadedBytes = existing?.downloadedBytes ?: 0L,
-        totalBytes = existing?.totalBytes ?: 0L,
-        progressPercent = existing?.progressPercent ?: 0,
+        localFilePath = if (keepProgress) existing?.localFilePath else null,
+        downloadedBytes = if (keepProgress) existing?.downloadedBytes ?: 0L else 0L,
+        totalBytes = if (keepProgress) existing?.totalBytes ?: 0L else 0L,
+        progressPercent = if (keepProgress) existing?.progressPercent ?: 0 else 0,
         status = DownloadStatus.DOWNLOADING.raw,
         errorMessage = null,
         createdAtEpochMs = existing?.createdAtEpochMs ?: now,
         updatedAtEpochMs = now,
       )
-    downloadDao.upsert(entity)
-    scheduleWorker(downloadId)
+    try {
+      downloadDao.upsert(entity)
+      scheduleWorker(downloadId)
+    } catch (e: Exception) {
+      Log.w("DownloadRepository", "Failed to enqueue download $downloadId", e)
+      runCatching {
+        downloadDao.updateStatus(
+          id = downloadId,
+          status = DownloadStatus.FAILED.raw,
+          localFilePath = null,
+          errorMessage = e.localizedMessage,
+        )
+      }
+    }
     return downloadId
   }
 
@@ -84,6 +155,22 @@ class DownloadRepositoryImpl(
 
   override suspend fun resumeDownload(downloadId: String) {
     val existing = downloadDao.getById(downloadId) ?: return
+    if (existing.status == DownloadStatus.COMPLETED.raw) {
+      // Completed: only resume when the finished file is actually gone (then
+      // this is a fresh re-download); if the file exists, do nothing.
+      val finishedFile = existing.localFilePath?.let(::File)
+      if (finishedFile != null && finishedFile.exists()) return
+      downloadDao.updateProgress(
+        id = downloadId,
+        downloadedBytes = 0L,
+        totalBytes = 0L,
+        progressPercent = 0,
+        status = DownloadStatus.DOWNLOADING.raw,
+        localFilePath = null,
+      )
+      scheduleWorker(downloadId)
+      return
+    }
     downloadDao.updateStatus(
       id = downloadId,
       status = DownloadStatus.DOWNLOADING.raw,
@@ -94,13 +181,22 @@ class DownloadRepositoryImpl(
   }
 
   override suspend fun deleteDownload(downloadId: String) {
-    workManager.cancelUniqueWork(uniqueWorkName(downloadId))
+    // cancelUniqueWork is async: wait until no worker for this download is
+    // RUNNING/ENQUEUED anymore before deleting anything, otherwise the
+    // worker could recreate the file (and the row) after we deleted it.
+    // If the worker does not go quiet in time, keep the row untouched.
+    if (!awaitWorkerQuiescence(downloadId)) return
     val existing = downloadDao.getById(downloadId)
-    existing?.localFilePath?.let { path ->
+    val path = existing?.localFilePath
+    if (path != null) {
       val file = File(path)
-      if (file.exists()) file.delete()
-      val segMeta = File(file.parentFile, "${file.name}.seg")
-      if (segMeta.exists()) segMeta.delete()
+      if (file.exists() && !file.delete()) {
+        // File delete failed: keep the row so the entry (and its file) is
+        // not lost silently.
+        return
+      }
+      val segMeta = file.parentFile?.let { File(it, "${file.name}.seg") }
+      if (segMeta != null && segMeta.exists()) segMeta.delete()
     }
     downloadDao.deleteById(downloadId)
   }
@@ -110,25 +206,71 @@ class DownloadRepositoryImpl(
     allItems.forEach { item ->
       workManager.cancelUniqueWork(uniqueWorkName(item.id))
       item.localFilePath?.let { path ->
-        val file = File(path)
-        if (file.exists()) file.delete()
-        val segMeta = File(file.parentFile, "${file.name}.seg")
-        if (segMeta.exists()) segMeta.delete()
+        deleteFileAndMeta(File(path))
       }
     }
     val downloadsDir = File(appContext.filesDir, "downloads")
     if (downloadsDir.exists() && downloadsDir.isDirectory) {
-      downloadsDir.listFiles()?.forEach { it.delete() }
+      // Recursive: stale subdirectories (if any) must go too, not just
+      // top-level files.
+      downloadsDir.listFiles()?.forEach { it.deleteRecursively() }
     }
     downloadDao.deleteAll()
   }
 
-  override suspend fun getTotalDownloadedBytes(): Long {
-    val downloadsDir = File(appContext.filesDir, "downloads")
-    if (!downloadsDir.exists() || !downloadsDir.isDirectory) return 0L
-    return downloadsDir.listFiles()?.sumOf { file ->
-      if (file.isFile) file.length() else 0L
-    } ?: 0L
+  override suspend fun getTotalDownloadedBytes(): Long =
+    runCatching {
+      val downloadsDir = File(appContext.filesDir, "downloads")
+      if (!downloadsDir.exists() || !downloadsDir.isDirectory) return@runCatching 0L
+      // Count only real media files that a download row actually references:
+      // ".seg" HLS resume meta files and orphaned files (no DB row) are not
+      // downloaded media and must not inflate the total.
+      val knownPaths = downloadDao.getAllOnce().mapNotNull { it.localFilePath }.toSet()
+      downloadsDir.listFiles()?.sumOf { file ->
+        if (file.isFile && !file.name.endsWith(".seg") && file.absolutePath in knownPaths) {
+          file.length()
+        } else {
+          0L
+        }
+      } ?: 0L
+    }.getOrDefault(0L)
+
+  /**
+   * Cancels the unique work for [downloadId] and waits (up to ~5s) until no
+   * worker for it is RUNNING or ENQUEUED anymore. Returns false when the
+   * worker does not go quiet in time (or cannot be observed) — the caller
+   * must then leave the row alone.
+   */
+  private suspend fun awaitWorkerQuiescence(
+    downloadId: String,
+    timeoutMs: Long = 5_000L,
+  ): Boolean {
+    val name = uniqueWorkName(downloadId)
+    workManager.cancelUniqueWork(name)
+    val deadline = System.currentTimeMillis() + timeoutMs
+    while (System.currentTimeMillis() < deadline) {
+      val infos =
+        try {
+          withContext(Dispatchers.IO) {
+            workManager.getWorkInfosForUniqueWork(name).get()
+          }
+        } catch (e: Exception) {
+          return false
+        }
+      val stillActive =
+        infos.any {
+          it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED
+        }
+      if (!stillActive) return true
+      delay(200L)
+    }
+    return false
+  }
+
+  private fun deleteFileAndMeta(file: File) {
+    if (file.exists()) file.delete()
+    val segMeta = file.parentFile?.let { File(it, "${file.name}.seg") }
+    if (segMeta != null && segMeta.exists()) segMeta.delete()
   }
 
   private fun scheduleWorker(downloadId: String) {
@@ -138,12 +280,15 @@ class DownloadRepositoryImpl(
       OneTimeWorkRequestBuilder<EpisodeDownloadWorker>()
         .setConstraints(constraints)
         .setInputData(workDataOf(EpisodeDownloadWorker.KEY_DOWNLOAD_ID to downloadId))
+        .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
         .addTag(uniqueWorkName(downloadId))
         .build()
 
     workManager.enqueueUniqueWork(
       uniqueWorkName(downloadId),
-      ExistingWorkPolicy.REPLACE,
+      // KEEP: re-enqueueing while a worker is already queued/running must not
+      // restart (and re-download) the same download.
+      ExistingWorkPolicy.KEEP,
       request,
     )
   }
@@ -160,7 +305,10 @@ class DownloadRepositoryImpl(
       episodeTitle = episodeTitle,
       qualityLabel = qualityLabel,
       audioType =
-        runCatching { StreamAudioType.valueOf(audioType) }.getOrDefault(StreamAudioType.PERSIAN_SUB),
+        runCatching { StreamAudioType.valueOf(audioType) }.getOrElse {
+          logUnknownAudioTypeOnce(audioType)
+          StreamAudioType.RAW
+        },
       sourceName = sourceName,
       streamUrl = streamUrl,
       referer = referer,
@@ -169,9 +317,32 @@ class DownloadRepositoryImpl(
       downloadedBytes = downloadedBytes,
       totalBytes = totalBytes,
       progressPercent = progressPercent,
-      status = DownloadStatus.fromRaw(status),
+      // NOTE: DownloadStatus.fromRaw lives in the (unowned) domain model and
+      // still defaults unknown values to PAUSED; the mapping here applies the
+      // corrected default instead: an unknown stored status is FAILED, never
+      // silently "paused".
+      status =
+        DownloadStatus.entries.firstOrNull { it.raw.equals(status, ignoreCase = true) }
+          ?: run {
+            logUnknownStatusOnce(status)
+            DownloadStatus.FAILED
+          },
       errorMessage = errorMessage,
       createdAtEpochMs = createdAtEpochMs,
       updatedAtEpochMs = updatedAtEpochMs,
     )
+
+  private fun logUnknownStatusOnce(raw: String) {
+    if (!loggedUnknownStatus) {
+      loggedUnknownStatus = true
+      Log.w("DownloadRepository", "Unknown DownloadStatus raw value \"$raw\"; treating as FAILED")
+    }
+  }
+
+  private fun logUnknownAudioTypeOnce(raw: String) {
+    if (!loggedUnknownAudioType) {
+      loggedUnknownAudioType = true
+      Log.w("DownloadRepository", "Unknown StreamAudioType raw value \"$raw\"; treating as RAW")
+    }
+  }
 }

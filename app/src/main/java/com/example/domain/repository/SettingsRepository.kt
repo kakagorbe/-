@@ -1,5 +1,6 @@
 package com.example.domain.repository
 
+import com.example.domain.model.AppAudioLanguage
 import com.example.domain.model.AppFontStyle
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
@@ -21,13 +22,30 @@ interface SettingsRepository {
 
   suspend fun updateDefaultQuality(quality: DefaultStreamQuality)
 
+  // 1.0.11: preferred anime audio language (Japanese original by default).
+  suspend fun updateAudioLanguage(language: AppAudioLanguage)
+
   suspend fun updateAutoPlayNextEpisode(enabled: Boolean)
+
+  // 1.0.5 (group E): auto-skip openings/endings in the player.
+  suspend fun updateAutoSkipOpenings(enabled: Boolean)
+
+  // 1.0.5 (group H): per-source playback toggles (generic, no brand names).
+  suspend fun updatePlaybackSource1Enabled(enabled: Boolean)
+
+  suspend fun updatePlaybackSource2Enabled(enabled: Boolean)
+
+  suspend fun updatePlaybackSource3Enabled(enabled: Boolean)
 
   suspend fun updateEnableSubtitlesByDefault(enabled: Boolean)
 
   suspend fun updateDataSaverEnabled(enabled: Boolean)
 
-  suspend fun updateNotificationsEnabled(enabled: Boolean)
-
   suspend fun updateSubtitleFontSize(sizeSp: Float)
+
+  suspend fun updatePlaybackSpeed(speed: Float)
+
+  suspend fun updateSubtitleTextColor(colorName: String)
+
+  suspend fun updateSubtitleBackground(backgroundName: String)
 }

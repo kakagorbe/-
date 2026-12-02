@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import com.example.data.local.db.entity.DownloadItemEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -20,7 +21,7 @@ interface DownloadDao {
   suspend fun upsert(item: DownloadItemEntity)
 
   @Query(
-    "UPDATE downloads SET downloadedBytes = :downloadedBytes, totalBytes = :totalBytes, progressPercent = :progressPercent, status = :status, localFilePath = :localFilePath, updatedAtEpochMs = :updatedAt WHERE id = :id"
+    "UPDATE downloads SET downloadedBytes = :downloadedBytes, totalBytes = :totalBytes, progressPercent = :progressPercent, status = :status, localFilePath = :localFilePath, errorMessage = NULL, updatedAtEpochMs = :updatedAt WHERE id = :id"
   )
   suspend fun updateProgress(
     id: String,
@@ -46,9 +47,10 @@ interface DownloadDao {
   @Query("DELETE FROM downloads WHERE id = :id")
   suspend fun deleteById(id: String)
 
-  @Query("SELECT * FROM downloads")
+  @Query("SELECT * FROM downloads ORDER BY updatedAtEpochMs DESC")
   suspend fun getAllOnce(): List<DownloadItemEntity>
 
+  @Transaction
   @Query("DELETE FROM downloads")
   suspend fun deleteAll()
 }

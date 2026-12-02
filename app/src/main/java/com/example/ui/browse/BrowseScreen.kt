@@ -1,16 +1,26 @@
-@file:OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+@file:OptIn(
+  androidx.compose.animation.ExperimentalSharedTransitionApi::class,
+  androidx.compose.material3.ExperimentalMaterial3Api::class,
+)
 
 package com.example.ui.browse
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,13 +44,18 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,8 +84,9 @@ import com.example.ui.home.components.diagonalGlassShimmer
 import com.example.ui.home.components.formatScorePersian
 import com.example.ui.home.components.liquidMorphPoster
 import com.example.ui.home.components.rememberGyroscopeParallaxOffset
+import com.example.ui.home.components.rememberPosterPlaceholderPainter
 import com.example.ui.home.components.toPersianNumber
-import com.example.ui.search.SearchFilterChip
+import com.example.ui.search.SearchUiState
 import com.example.ui.search.SearchViewMode
 import com.example.ui.search.components.SearchFilterChipsRow
 import com.example.ui.theme.LocalMehrColors
@@ -128,6 +144,60 @@ fun BrowseScreen(
           }
         }
 
+        // 1.0.5 (group F): full browse filters (year / excluded genres)
+        // — same Tune button + badge pattern as the search top bar; the
+        // panel itself sits under the genre row. 1.0.10: format / season
+        // are gone — the sources have no equivalent, so the panel no
+        // longer offers them.
+        Surface(
+          shape = CircleShape,
+          color =
+            if (uiState.isFiltersExpanded || uiState.activeBrowseFilterCount > 0) {
+              MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
+            } else {
+              mehrColors.glassSurface
+            },
+          border =
+            BorderStroke(
+              width = 1.dp,
+              color =
+                if (uiState.isFiltersExpanded || uiState.activeBrowseFilterCount > 0) {
+                  MaterialTheme.colorScheme.primary
+                } else {
+                  mehrColors.glassBorder.copy(alpha = 0.45f)
+                },
+            ),
+        ) {
+          IconButton(
+            onClick = viewModel::toggleFiltersExpanded,
+            modifier = Modifier.minimumInteractiveComponentSize().testTag("browse_filters_toggle"),
+          ) {
+            BadgedBox(
+              badge = {
+                if (uiState.activeBrowseFilterCount > 0) {
+                  Badge(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                  ) {
+                    Text(text = toPersianNumber(uiState.activeBrowseFilterCount))
+                  }
+                }
+              }
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Tune,
+                contentDescription = stringResource(R.string.search_advanced_filters),
+                tint =
+                  if (uiState.isFiltersExpanded || uiState.activeBrowseFilterCount > 0) {
+                    MaterialTheme.colorScheme.primary
+                  } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                  },
+              )
+            }
+          }
+        }
+
         Surface(
           shape = CircleShape,
           color = mehrColors.glassSurface,
@@ -158,18 +228,40 @@ fun BrowseScreen(
 
     Spacer(modifier = Modifier.height(6.dp))
 
-    // Existing Filter Chips (همه، دوبله فارسی، زیرنویس فارسی، فصل جاری، در حال پخش، تمام شده)
+    // Existing Filter Chips (همه، فصل جاری، در حال پخش، تمام شده)
     SearchFilterChipsRow(
       selectedFilter = uiState.selectedFilter,
       onSelectFilter = viewModel::selectFilter,
       modifier = Modifier.padding(bottom = 8.dp),
     )
 
-    // Genre Quick Filter Row
+    // Genre Quick Filter Row — multi-select: several genres at once, tap
+    // again to deselect, "All" clears the selection. Every toggle reloads
+    // the list (BrowseViewModel.toggleGenre).
+    // 1.0.5 (group F): the method reference is now a lambda on purpose —
+    // `viewModel::toggleGenre` has a second (defaulted) parameter and
+    // relying on the reference adapting to a 1-arg function type is a
+    // needlessly uncertain compile point (known since 1.0.2).
     HomeGenreChipsRow(
-      genres = AnimeGenreOption.defaultGenres,
-      selectedGenre = uiState.selectedGenre,
-      onSelectGenre = viewModel::selectGenre,
+      genres = uiState.availableGenres,
+      selectedGenres = uiState.selectedGenres,
+      onToggleGenre = { viewModel.toggleGenre(it) },
+      modifier = Modifier.padding(bottom = 10.dp),
+    )
+
+    // 1.0.5 (group F): full browse filters panel — same glass-panel
+    // pattern as the search advanced-filters panel: year and excluded
+    // genres, with a reset. 1.0.10: format / season are gone (no source
+    // equivalent — see BrowseViewModel).
+    BrowseFiltersPanel(
+      visible = uiState.isFiltersExpanded,
+      availableGenres = uiState.availableGenres,
+      selectedYear = uiState.selectedYear,
+      excludedGenres = uiState.excludedGenres,
+      activeFilterCount = uiState.activeBrowseFilterCount,
+      onSelectYear = viewModel::selectYear,
+      onToggleExcludedGenre = { viewModel.toggleExcludedGenre(it) },
+      onResetFilters = viewModel::resetBrowseFilters,
       modifier = Modifier.padding(bottom = 10.dp),
     )
 
@@ -177,7 +269,11 @@ fun BrowseScreen(
       val listState = rememberLazyListState()
       val parallaxOffset = rememberGyroscopeParallaxOffset()
 
-      LaunchedEffect(listState, uiState.items.size, uiState.hasNextPage, uiState.isLoadingMore) {
+      // The scroll watcher is keyed only on listState: keying it on item
+      // size / paging flags restarted it on every page load. Live state is
+      // read from the ViewModel inside the collector instead of a stale
+      // composition capture.
+      LaunchedEffect(listState) {
         snapshotFlow {
           val layoutInfo = listState.layoutInfo
           val totalItems = layoutInfo.totalItemsCount
@@ -186,115 +282,338 @@ fun BrowseScreen(
         }
           .distinctUntilChanged()
           .collect { (lastVisible, totalItems) ->
+            val state = viewModel.uiState.value
             if (
               totalItems > 0 &&
                 lastVisible >= totalItems - 3 &&
-                uiState.hasNextPage &&
-                !uiState.isLoading &&
-                !uiState.isLoadingMore
+                state.hasNextPage &&
+                !state.isLoading &&
+                !state.isLoadingMore
             ) {
               viewModel.loadNextPage()
             }
           }
       }
 
-      LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp).testTag("browse_results_list"),
-        contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+      // Scroll back to the top when the user commits a sort/filter/genre change.
+      LaunchedEffect(
+        uiState.selectedSort,
+        uiState.selectedGenres,
+        uiState.selectedFilter,
+        uiState.selectedYear,
+        uiState.excludedGenres,
       ) {
-        when {
-          uiState.isLoading -> {
-            item(key = "browse_lottie_loading") { MehrLottieLoadingBadge() }
-            item(key = "browse_shimmer") { PosterGridShimmerSkeleton(rows = 3) }
-          }
+        listState.scrollToItem(0)
+      }
 
-          uiState.errorMessage != null -> {
-            item(key = "browse_error") {
-              BrowseErrorCard(
-                message = uiState.errorMessage.orEmpty(),
-                onRetry = viewModel::retry,
-              )
+      PullToRefreshBox(
+        isRefreshing = uiState.isLoading && uiState.items.isNotEmpty(),
+        onRefresh = viewModel::retry,
+        modifier = Modifier.fillMaxSize(),
+      ) {
+        LazyColumn(
+          state = listState,
+          modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp).testTag("browse_results_list"),
+          contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
+          verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+          when {
+            uiState.isLoading && uiState.items.isEmpty() -> {
+              item(key = "browse_lottie_loading") { MehrLottieLoadingBadge() }
+              item(key = "browse_shimmer") { PosterGridShimmerSkeleton(rows = 3) }
             }
-          }
 
-          uiState.items.isEmpty() -> {
-            item(key = "browse_empty") {
-              MehrLottieEmptyState(
-                title = stringResource(R.string.home_empty_title),
-                subtitle = stringResource(R.string.home_empty_message),
-                ctaLabel = stringResource(R.string.search_filter_reset),
-                onCtaClick = {
-                  viewModel.selectFilter(SearchFilterChip.ALL)
-                  viewModel.selectGenre(AnimeGenreOption.defaultGenres.first())
-                },
-              )
-            }
-          }
-
-          else -> {
-            if (uiState.viewMode == SearchViewMode.GRID) {
-              val rows = uiState.items.chunked(3)
-              itemsIndexed(
-                items = rows,
-                key = { _, row -> "browse_grid_${row.first().id}" },
-              ) { _, rowItems ->
-                Row(
-                  modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                  horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                  rowItems.forEach { anime ->
-                    val sharedKey = "browse_grid_poster_${anime.id}"
-                    AnimePosterGridCard(
-                      anime = anime,
-                      showEpisodeBadge = false,
-                      sharedKey = sharedKey,
-                      sharedTransitionScope = sharedTransitionScope,
-                      animatedVisibilityScope = animatedVisibilityScope,
-                      parallaxOffset = parallaxOffset,
-                      onClick = { onOpenAnimeDetails(anime, sharedKey) },
-                      modifier = Modifier.weight(1f),
-                    )
-                  }
-                  repeat(3 - rowItems.size) {
-                    Spacer(modifier = Modifier.weight(1f))
-                  }
-                }
-              }
-            } else {
-              itemsIndexed(
-                items = uiState.items,
-                key = { _, anime -> "browse_list_${anime.id}" },
-              ) { _, anime ->
-                val sharedKey = "browse_list_poster_${anime.id}"
-                BrowseAnimeListCard(
-                  anime = anime,
-                  sharedKey = sharedKey,
-                  sharedTransitionScope = sharedTransitionScope,
-                  animatedVisibilityScope = animatedVisibilityScope,
-                  onClick = { onOpenAnimeDetails(anime, sharedKey) },
+            uiState.errorMessage != null && uiState.items.isEmpty() -> {
+              item(key = "browse_error") {
+                BrowseErrorCard(
+                  message = uiState.errorMessage.orEmpty(),
+                  onRetry = viewModel::retry,
                 )
               }
             }
 
-            if (uiState.isLoadingMore) {
-              item(key = "browse_loading_more") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                  MehrLottieLoadingBadge()
-                  Box(
-                    modifier =
-                      Modifier.fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .height(72.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .diagonalGlassShimmer()
+            uiState.items.isEmpty() -> {
+              item(key = "browse_empty") {
+                MehrLottieEmptyState(
+                  title = stringResource(R.string.home_empty_title),
+                  subtitle = stringResource(R.string.home_empty_message),
+                  ctaLabel = stringResource(R.string.search_filter_reset),
+                  // 1.0.10 (U4): one reset call — resetBrowseFilters
+                  // already clears the status chip and the genres too,
+                  // so the old extra selectFilter/toggleGenre calls
+                  // only fired two more page-1 loads for nothing.
+                  onCtaClick = { viewModel.resetBrowseFilters() },
+                )
+              }
+            }
+
+            else -> {
+              // A failed refresh keeps the previous items: surface the error
+              // as a compact inline row instead of wiping the list.
+              if (uiState.errorMessage != null) {
+                item(key = "browse_inline_error") {
+                  BrowseInlineErrorRow(
+                    message = uiState.errorMessage.orEmpty(),
+                    onRetry = viewModel::retry,
                   )
+                }
+              }
+              if (uiState.viewMode == SearchViewMode.GRID) {
+                val rows = uiState.items.chunked(3)
+                itemsIndexed(
+                  items = rows,
+                  key = { _, row -> "browse_grid_${row.first().id}_${row.sumOf { it.id }}" },
+                ) { _, rowItems ->
+                  Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                  ) {
+                    rowItems.forEach { anime ->
+                      val sharedKey = "browse_grid_poster_${anime.id}"
+                      AnimePosterGridCard(
+                        anime = anime,
+                        showEpisodeBadge = false,
+                        sharedKey = sharedKey,
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedVisibilityScope = animatedVisibilityScope,
+                        parallaxOffset = parallaxOffset,
+                        onClick = { onOpenAnimeDetails(anime, sharedKey) },
+                        modifier = Modifier.weight(1f),
+                      )
+                    }
+                    repeat(3 - rowItems.size) {
+                      Spacer(modifier = Modifier.weight(1f))
+                    }
+                  }
+                }
+              } else {
+                itemsIndexed(
+                  items = uiState.items,
+                  key = { index, anime -> "browse_list_${index}_${anime.id}" },
+                ) { _, anime ->
+                  val sharedKey = "browse_list_poster_${anime.id}"
+                  BrowseAnimeListCard(
+                    anime = anime,
+                    sharedKey = sharedKey,
+                    sharedTransitionScope = sharedTransitionScope,
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    onClick = { onOpenAnimeDetails(anime, sharedKey) },
+                  )
+                }
+              }
+
+              if (uiState.isLoadingMore) {
+                item(key = "browse_loading_more") {
+                  Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MehrLottieLoadingBadge()
+                    Box(
+                      modifier =
+                        Modifier.fillMaxWidth()
+                          .padding(horizontal = 16.dp)
+                          .height(72.dp)
+                          .clip(RoundedCornerShape(16.dp))
+                          .diagonalGlassShimmer()
+                    )
+                  }
                 }
               }
             }
           }
         }
+      }
+    }
+  }
+}
+
+/**
+ * 1.0.5 (group F) — full browse filters, laid out on the search
+ * advanced-filters panel's pattern (same glass Surface, same pill rows):
+ * year, and the excluded-genres row, which reuses the multi-select
+ * genre chips — tapping "All" there clears the exclusion set. A genre
+ * cannot be both included (genre row above) and excluded: excluding it
+ * drops it from the included set and vice versa.
+ * 1.0.10: format / season rows are gone — the sources have no
+ * equivalent for them, so they are not offered (not faked).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BrowseFiltersPanel(
+  visible: Boolean,
+  availableGenres: List<AnimeGenreOption>,
+  selectedYear: Int?,
+  excludedGenres: Set<AnimeGenreOption>,
+  activeFilterCount: Int,
+  onSelectYear: (Int?) -> Unit,
+  onToggleExcludedGenre: (AnimeGenreOption) -> Unit,
+  onResetFilters: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val mehrColors = LocalMehrColors.current
+
+  AnimatedVisibility(
+    visible = visible,
+    enter = fadeIn() + expandVertically(),
+    exit = fadeOut() + shrinkVertically(),
+    modifier = modifier.fillMaxWidth(),
+  ) {
+    Surface(
+      modifier =
+        Modifier.fillMaxWidth()
+          .padding(horizontal = 16.dp, vertical = 4.dp)
+          .testTag("browse_filters_panel"),
+      shape = RoundedCornerShape(20.dp),
+      color = mehrColors.glassSurface,
+      border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.45f)),
+    ) {
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = stringResource(R.string.search_advanced_filters),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          if (activeFilterCount > 0) {
+            TextButton(
+              onClick = onResetFilters,
+              modifier = Modifier.minimumInteractiveComponentSize().testTag("browse_filters_reset"),
+            ) {
+              Text(
+                text = stringResource(R.string.search_filter_reset),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary,
+              )
+            }
+          }
+        }
+
+        // Year Filter Row
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = stringResource(R.string.search_filter_year),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            BrowseFilterPill(
+              label = stringResource(R.string.filter_all),
+              selected = selectedYear == null,
+              onClick = { onSelectYear(null) },
+              testTag = "browse_filter_year_all",
+            )
+            SearchUiState.availableYears.forEach { year ->
+              BrowseFilterPill(
+                label = toPersianNumber(year),
+                selected = selectedYear == year,
+                onClick = { onSelectYear(year) },
+                testTag = "browse_filter_year_$year",
+              )
+            }
+          }
+        }
+
+        // Excluded Genres Row
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = stringResource(R.string.browse_filter_excluded_genres),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          HomeGenreChipsRow(
+            genres = availableGenres,
+            selectedGenres = excludedGenres,
+            onToggleGenre = onToggleExcludedGenre,
+            modifier = Modifier.testTag("browse_excluded_genres_row"),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun BrowseFilterPill(
+  label: String,
+  selected: Boolean,
+  onClick: () -> Unit,
+  testTag: String,
+) {
+  val shape = RoundedCornerShape(100.dp)
+  Surface(
+    modifier =
+      Modifier.minimumInteractiveComponentSize()
+        .clip(shape)
+        .clickable(onClick = onClick)
+        .testTag(testTag),
+    shape = shape,
+    color =
+      if (selected) MaterialTheme.colorScheme.primary
+      else MaterialTheme.colorScheme.surfaceContainerLow,
+    border =
+      if (selected) null
+      else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+  ) {
+    Box(
+      modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(
+        text = label,
+        style =
+          MaterialTheme.typography.labelMedium.copy(
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+          ),
+        color =
+          if (selected) MaterialTheme.colorScheme.onPrimary
+          else MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+  }
+}
+
+@Composable
+private fun BrowseInlineErrorRow(
+  message: String,
+  onRetry: () -> Unit,
+) {
+  val mehrColors = LocalMehrColors.current
+  Surface(
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    shape = RoundedCornerShape(16.dp),
+    color = mehrColors.glassSurface,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = message,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f).padding(end = 8.dp),
+      )
+      TextButton(
+        onClick = onRetry,
+        modifier = Modifier.minimumInteractiveComponentSize().testTag("browse_inline_retry"),
+      ) {
+        Text(
+          text = stringResource(R.string.action_retry),
+          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+          color = MaterialTheme.colorScheme.error,
+        )
       }
     }
   }
@@ -379,6 +698,7 @@ private fun BrowseAnimeListCard(
 ) {
   val mehrColors = LocalMehrColors.current
   val cardShape = RoundedCornerShape(20.dp)
+  val posterPlaceholder = rememberPosterPlaceholderPainter()
 
   Surface(
     modifier =
@@ -402,6 +722,9 @@ private fun BrowseAnimeListCard(
         model = anime.coverImageUrl,
         contentDescription = anime.displayTitle,
         contentScale = ContentScale.Crop,
+        placeholder = posterPlaceholder,
+        error = posterPlaceholder,
+        fallback = posterPlaceholder,
         modifier =
           Modifier.fillMaxHeight()
             .aspectRatio(2f / 3f, matchHeightConstraintsFirst = true)

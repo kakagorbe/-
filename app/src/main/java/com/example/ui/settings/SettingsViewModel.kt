@@ -7,6 +7,10 @@ import androidx.lifecycle.viewModelScope
 import coil.annotation.ExperimentalCoilApi
 import coil.imageLoader
 import com.example.R
+import com.example.data.remote.common.ConnectivityProbe
+import com.example.data.remote.common.ConnectivityProbeResult
+import com.example.data.remote.common.NetworkResult
+import com.example.domain.model.AppAudioLanguage
 import com.example.domain.model.AppFontStyle
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
@@ -17,9 +21,8 @@ import com.example.domain.repository.AnimeRepository
 import com.example.domain.repository.DownloadRepository
 import com.example.domain.repository.LibraryRepository
 import com.example.domain.repository.SettingsRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -55,7 +58,18 @@ class SettingsViewModel(
   private val _isRefreshingIndex = MutableStateFlow(false)
   val isRefreshingIndex: StateFlow<Boolean> = _isRefreshingIndex.asStateFlow()
 
-  private val _events = MutableSharedFlow<String>()
+  // 1.0.4: connectivity-test results live in the ViewModel, so a rotation
+  // does not wipe them. Null = never tested since the app started.
+  private val _connectivityResults = MutableStateFlow<List<ConnectivityProbeResult>?>(null)
+  val connectivityResults: StateFlow<List<ConnectivityProbeResult>?> =
+    _connectivityResults.asStateFlow()
+
+  private val _isTestingConnectivity = MutableStateFlow(false)
+  val isTestingConnectivity: StateFlow<Boolean> = _isTestingConnectivity.asStateFlow()
+
+  // M-P11: one slot of buffer so an event emitted before the screen starts
+  // collecting (e.g. right after a rotation) is not lost.
+  private val _events = MutableSharedFlow<String>(extraBufferCapacity = 1)
   val events: SharedFlow<String> = _events.asSharedFlow()
 
   init {
@@ -91,6 +105,11 @@ class SettingsViewModel(
     viewModelScope.launch { settingsRepository.updateDefaultQuality(quality) }
   }
 
+  // 1.0.11: preferred anime audio language (Japanese original by default).
+  fun setAudioLanguage(language: AppAudioLanguage) {
+    viewModelScope.launch { settingsRepository.updateAudioLanguage(language) }
+  }
+
   fun setAutoPlayNextEpisode(enabled: Boolean) {
     viewModelScope.launch { settingsRepository.updateAutoPlayNextEpisode(enabled) }
   }
@@ -101,6 +120,19 @@ class SettingsViewModel(
 
   fun setDataSaverEnabled(enabled: Boolean) {
     viewModelScope.launch { settingsRepository.updateDataSaverEnabled(enabled) }
+  }
+
+  // 1.0.5 (group H): generic playback-source toggles.
+  fun setPlaybackSource1Enabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.updatePlaybackSource1Enabled(enabled) }
+  }
+
+  fun setPlaybackSource2Enabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.updatePlaybackSource2Enabled(enabled) }
+  }
+
+  fun setPlaybackSource3Enabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.updatePlaybackSource3Enabled(enabled) }
   }
 
   @OptIn(ExperimentalCoilApi::class)
@@ -128,15 +160,46 @@ class SettingsViewModel(
     viewModelScope.launch {
       _isRefreshingIndex.value = true
       try {
-        listOf(
-            async { animeRepository.getTrendingAnime(page = 1, forceRefresh = true) },
-            async { animeRepository.getLatestUpdatingAnime(page = 1, forceRefresh = true) },
-            async { animeRepository.getTopRatedAnime(page = 1, forceRefresh = true) },
-          )
-          .awaitAll()
-        _events.emit(appContext.getString(R.string.settings_msg_index_refreshed))
+        // M-P17: a failed list (or a throw) must report failure, not success.
+        // 1.0.10: the home feeds are one source call now — refreshing the
+        // index re-fetches them. (DESIGN §2: getSourceHomeFeeds takes
+        // forceRefresh; the repo's 5-min cache is bypassed for a manual
+        // refresh.)
+        val result = animeRepository.getSourceHomeFeeds(forceRefresh = true)
+        if (result is NetworkResult.Success) {
+          _events.emit(appContext.getString(R.string.settings_msg_index_refreshed))
+        } else {
+          _events.emit(appContext.getString(R.string.settings_msg_index_refresh_failed))
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        _events.emit(appContext.getString(R.string.settings_msg_index_refresh_failed))
       } finally {
         _isRefreshingIndex.value = false
+      }
+    }
+  }
+
+  /**
+   * 1.0.4: probes the info server + the 3 playback servers in parallel
+   * (see ConnectivityProbe). A second tap while a test is running is
+   * ignored. Previous results stay visible until the new ones arrive.
+   */
+  fun runConnectivityTest() {
+    if (_isTestingConnectivity.value) return
+    viewModelScope.launch {
+      _isTestingConnectivity.value = true
+      try {
+        _connectivityResults.value = ConnectivityProbe.runAll()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        // Individual probes never throw (each failure is a result), so
+        // reaching here means something unexpected broke the whole run.
+        // Keep the previous results; the button stays usable for a retry.
+      } finally {
+        _isTestingConnectivity.value = false
       }
     }
   }

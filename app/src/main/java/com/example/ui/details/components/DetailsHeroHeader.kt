@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -61,6 +63,9 @@ fun DetailsHeroHeader(
   sharedTransitionScope: SharedTransitionScope?,
   animatedVisibilityScope: AnimatedVisibilityScope?,
   onBackClick: () -> Unit,
+  // 1.0.12: highest-watched episode number (null = nothing watched
+  // yet) — shown as the small badge above the title (Solution 2).
+  highestWatchedEpisodeNumber: Int? = null,
   modifier: Modifier = Modifier,
 ) {
   val mehrColors = LocalMehrColors.current
@@ -68,6 +73,8 @@ fun DetailsHeroHeader(
   val bgColor = MaterialTheme.colorScheme.background
   val accentColor = parseHexColorOrNull(anime.accentColorHex) ?: MaterialTheme.colorScheme.primary
   val posterShape = RoundedCornerShape(20.dp)
+  // m-P13: shared placeholder/error/fallback paint for banner and poster.
+  val imageFallback = ColorPainter(MaterialTheme.colorScheme.surfaceContainerLow)
 
   Box(modifier = modifier.fillMaxWidth()) {
     // Banner Image with atmospheric fade to background color
@@ -86,6 +93,10 @@ fun DetailsHeroHeader(
         model = anime.bannerImageUrl ?: anime.coverImageUrl,
         contentDescription = safeTitle,
         contentScale = ContentScale.Crop,
+        // m-P13: never show a blank hole while loading or when the URL fails.
+        placeholder = imageFallback,
+        error = imageFallback,
+        fallback = imageFallback,
         modifier = Modifier.fillMaxSize(),
       )
 
@@ -137,6 +148,11 @@ fun DetailsHeroHeader(
         model = anime.coverImageUrl,
         contentDescription = safeTitle,
         contentScale = ContentScale.Crop,
+        // m-P13: placeholder/error/fallback so a missing poster is a tinted
+        // surface, not an empty gap.
+        placeholder = imageFallback,
+        error = imageFallback,
+        fallback = imageFallback,
         modifier =
           Modifier.width(118.dp)
             .aspectRatio(2f / 3f)
@@ -160,6 +176,41 @@ fun DetailsHeroHeader(
         modifier = Modifier.weight(1f).padding(bottom = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
+        // 1.0.12: "last watched episode" badge (Solution 2 — Amin's
+        // choice): a small pill ABOVE the title, carrying only the
+        // episode number — the percentage stays in the continue banner
+        // and on the episode row. Colours are the sample's exact
+        // values (dark-green pill, light-green text).
+        if (highestWatchedEpisodeNumber != null) {
+          Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = Color(0xFF0E2A1F),
+            border = BorderStroke(1.dp, Color(0xFF1D4A38)),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 11.dp, vertical = 3.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = null,
+                tint = Color(0xFFC9F2DD),
+                modifier = Modifier.size(13.dp),
+              )
+              Text(
+                text =
+                  stringResource(
+                    R.string.details_last_watched_episode_short,
+                    toPersianNumber(highestWatchedEpisodeNumber),
+                  ),
+                style = MaterialTheme.typography.labelMedium,
+                color = Color(0xFFC9F2DD),
+              )
+            }
+          }
+        }
+
         Text(
           text = safeTitle,
           style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),

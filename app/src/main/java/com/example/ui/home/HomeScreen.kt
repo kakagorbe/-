@@ -1,24 +1,37 @@
-@file:OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+@file:OptIn(
+  androidx.compose.animation.ExperimentalSharedTransitionApi::class,
+  androidx.compose.material3.ExperimentalMaterial3Api::class,
+)
 
 package com.example.ui.home
 
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -26,17 +39,31 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.domain.model.Anime
 import com.example.domain.model.ContinueWatchingProgress
@@ -48,10 +75,13 @@ import com.example.ui.home.components.GenreChipsShimmerSkeleton
 import com.example.ui.home.components.GyroscopeParallaxHero
 import com.example.ui.home.components.HeroShimmerSkeleton
 import com.example.ui.home.components.HomeGenreChipsRow
+import com.example.ui.home.components.HomeSectionHeader
 import com.example.ui.home.components.PosterCarouselShimmerSkeleton
 import com.example.ui.home.components.animePosterCarouselSection
 import com.example.ui.home.components.rememberGyroscopeParallaxOffset
 import com.example.ui.home.components.rememberPosterDominantColor
+import com.example.ui.home.components.rememberPosterPlaceholderPainter
+import com.example.ui.home.components.toPersianNumber
 import com.example.ui.navigation.SearchPreset
 import com.example.ui.theme.LocalMehrColors
 
@@ -76,235 +106,560 @@ fun HomeScreen(
   val airingTitle = stringResource(R.string.section_airing)
   val completedTitle = stringResource(R.string.section_completed)
   val genreResultsPrefix = stringResource(R.string.genre_results_prefix)
-  val selectedGenreLabel = stringResource(uiState.selectedGenre.labelRes)
+  val selectedGenreLabel =
+    uiState.selectedGenre.customLabel
+      ?: uiState.selectedGenre.labelRes?.let { stringResource(it) }.orEmpty()
+
+  // 1.0.2 — freshness: the ViewModel only loads in init / pull-to-refresh,
+  // so returning to home (e.g. back from details) would otherwise keep a
+  // stale list. Every ON_RESUME refetches the feeds (the data layer always
+  // re-fetches home feeds, including the weekly schedule, on load); the
+  // ViewModel skips the first resume, which fires while the init load runs.
+  val lifecycleOwner = LocalLifecycleOwner.current
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshOnReturn()
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
+  // 1.0.4 — no playability filtering: the home lists show every item
+  // the metadata feeds return. Whether an anime plays is decided only
+  // when the user opens it (resolve at tap time); a slow or failed
+  // probe must never hide an anime from these lists.
+  val heroItems = uiState.heroItems
+  val trendingItems = uiState.trendingItems
+  val latestItems = uiState.latestItems
+  val topRatedItems = uiState.topRatedItems
+  val weeklyReleaseItems = uiState.weeklyReleaseItems
+  val airingItems = uiState.airingItems
+  val completedItems = uiState.completedItems
+  val genreFilteredItems = uiState.genreFilteredItems
 
   val listState = rememberLazyListState()
+  val density = LocalDensity.current
+  // Measured hero height: the top bar fades out over exactly one hero height
+  // instead of a hardcoded pixel constant (the hero card itself is 238dp).
+  var heroHeightPx by remember { mutableIntStateOf(0) }
+  val heroHeightFallbackPx = with(density) { 238.dp.toPx() }
   val scrollFraction by remember {
     derivedStateOf {
       val firstIdx = listState.firstVisibleItemIndex
       val offset = listState.firstVisibleItemScrollOffset
+      val heroHeight = heroHeightPx.takeIf { it > 0 }?.toFloat() ?: heroHeightFallbackPx
       when {
         firstIdx > 0 -> 1f
-        else -> (offset / 320f).coerceIn(0f, 1f)
+        else -> (offset / heroHeight).coerceIn(0f, 1f)
       }
     }
   }
 
-  val activeHero = uiState.activeHeroAnime
+  // The ambient colour follows the hero actually shown, with the active
+  // index clamped to the hero list.
+  val activeHero =
+    heroItems.getOrNull(uiState.activeHeroIndex.coerceIn(0, (heroItems.size - 1).coerceAtLeast(0)))
+      ?: heroItems.firstOrNull()
   val paletteDominantColor =
     rememberPosterDominantColor(
-      imageUrl = activeHero?.coverImageUrl ?: activeHero?.bannerImageUrl,
-      fallbackHex = uiState.activeAmbientColorHex,
+      // The hero shows the banner image as its backdrop, so the ambient colour
+      // is extracted from the same URL (banner when present, else cover).
+      imageUrl = activeHero?.bannerImageUrl ?: activeHero?.coverImageUrl,
+      fallbackHex = activeHero?.accentColorHex,
     )
   val parallaxOffset = rememberGyroscopeParallaxOffset()
 
   Column(modifier = modifier.fillMaxSize()) {
     AmbientHomeTopBar(
-      ambientColorHex = uiState.activeAmbientColorHex,
+      ambientColorHex = activeHero?.accentColorHex,
       dominantColor = paletteDominantColor,
       scrollFraction = scrollFraction,
       onSearchClick = { onNavigateToSearch(SearchPreset.TRENDING, "", "") },
-      onHistoryClick = onNavigateToHistory,
       onSettingsClick = onNavigateToSettings,
     )
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-      LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp).testTag("home_feed_list"),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+      PullToRefreshBox(
+        isRefreshing = uiState.isInitialLoading && heroItems.isNotEmpty(),
+        onRefresh = { viewModel.loadHomeFeeds(forceRefresh = true) },
+        modifier = Modifier.fillMaxSize(),
       ) {
-        when {
-          uiState.isInitialLoading && uiState.heroItems.isEmpty() -> {
-            item(key = "skeleton_lottie") { MehrLottieLoadingBadge() }
-            item(key = "skeleton_hero") { HeroShimmerSkeleton() }
-            item(key = "skeleton_chips") { GenreChipsShimmerSkeleton() }
-            item(key = "skeleton_carousel_1") { PosterCarouselShimmerSkeleton() }
-            item(key = "skeleton_carousel_2") { PosterCarouselShimmerSkeleton() }
-          }
-
-          uiState.errorMessage != null && uiState.heroItems.isEmpty() -> {
-            if (uiState.continueWatching.isNotEmpty()) {
-              item(key = "continue_watching_offline") {
-                ContinueWatchingSection(
-                  items = uiState.continueWatching,
-                  onContinueClick = onResumeWatching,
-                  onSeeAllClick = onNavigateToHistory,
-                  parallaxOffset = parallaxOffset,
-                )
-              }
-            }
-            item(key = "home_error_state") {
-              HomeErrorCard(
-                message = uiState.errorMessage.orEmpty(),
-                onRetry = { viewModel.loadHomeFeeds(forceRefresh = true) },
-              )
-            }
-          }
-
-          else -> {
-            item(key = "hero_carousel") {
-              GyroscopeParallaxHero(
-                items = uiState.heroItems,
-                watchlistIds = uiState.watchlistIds,
-                onActivePageChanged = viewModel::onHeroPageChanged,
-                onAnimeClick = onOpenAnimeDetails,
-                onPlayClick = onPlayAnime,
-                onToggleWatchlist = viewModel::toggleWatchlist,
-                sharedTransitionScope = sharedTransitionScope,
-                animatedVisibilityScope = animatedVisibilityScope,
-              )
+        LazyColumn(
+          state = listState,
+          modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp).testTag("home_feed_list"),
+          contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
+          verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+          when {
+            uiState.isInitialLoading && heroItems.isEmpty() -> {
+              item(key = "skeleton_lottie") { MehrLottieLoadingBadge() }
+              item(key = "skeleton_hero") { HeroShimmerSkeleton() }
+              item(key = "skeleton_chips") { GenreChipsShimmerSkeleton() }
+              item(key = "skeleton_carousel_1") { PosterCarouselShimmerSkeleton() }
+              item(key = "skeleton_carousel_2") { PosterCarouselShimmerSkeleton() }
             }
 
-            item(key = "genre_chips") {
-              HomeGenreChipsRow(
-                genres = AnimeGenreOption.defaultGenres,
-                selectedGenre = uiState.selectedGenre,
-                onSelectGenre = viewModel::selectGenre,
-              )
-            }
-
-            if (uiState.continueWatching.isNotEmpty()) {
-              item(key = "continue_watching") {
-                ContinueWatchingSection(
-                  items = uiState.continueWatching,
-                  onContinueClick = onResumeWatching,
-                  onSeeAllClick = onNavigateToHistory,
-                  parallaxOffset = parallaxOffset,
-                )
-              }
-            }
-
-            if (uiState.selectedGenre.aniListGenre != null) {
-              when {
-                uiState.isGenreLoading -> {
-                  item(key = "genre_lottie") { MehrLottieLoadingBadge() }
-                  item(key = "genre_loading_shimmer") { PosterCarouselShimmerSkeleton() }
-                }
-
-                uiState.errorMessage != null && uiState.genreFilteredItems.isEmpty() -> {
-                  item(key = "genre_error") {
-                    HomeErrorCard(
-                      message = uiState.errorMessage.orEmpty(),
-                      onRetry = { viewModel.selectGenre(uiState.selectedGenre) },
-                    )
-                  }
-                }
-
-                uiState.genreFilteredItems.isEmpty() -> {
-                  item(key = "genre_empty") {
-                    MehrLottieEmptyState(
-                      title = stringResource(R.string.home_empty_title),
-                      subtitle = stringResource(R.string.home_empty_message),
-                      ctaLabel = stringResource(R.string.genre_all),
-                      onCtaClick = { viewModel.selectGenre(AnimeGenreOption.defaultGenres.first()) },
-                    )
-                  }
-                }
-
-                else -> {
-                  animePosterCarouselSection(
-                    sectionKey = "genre_${uiState.selectedGenre.aniListGenre}",
-                    title = "$genreResultsPrefix $selectedGenreLabel",
-                    items = uiState.genreFilteredItems,
-                    maxItems = 18,
-                    showEpisodeBadge = false,
+            uiState.feedErrorMessage != null && heroItems.isEmpty() -> {
+              if (uiState.continueWatching.isNotEmpty()) {
+                item(key = "continue_watching_offline") {
+                  ContinueWatchingSection(
+                    items = uiState.continueWatching,
+                    onContinueClick = onResumeWatching,
+                    onSeeAllClick = onNavigateToHistory,
                     parallaxOffset = parallaxOffset,
-                    sharedTransitionScope = sharedTransitionScope,
-                    animatedVisibilityScope = animatedVisibilityScope,
-                    onSeeAllClick = {
-                      onNavigateToSearch(
-                        SearchPreset.GENRE,
-                        uiState.selectedGenre.aniListGenre.orEmpty(),
-                        selectedGenreLabel,
-                      )
-                    },
-                    onAnimeClick = onOpenAnimeDetails,
                   )
                 }
               }
-            } else {
-              animePosterCarouselSection(
-                sectionKey = "trending",
-                title = trendingTitle,
-                items = uiState.trendingItems,
-                maxItems = 14,
-                showEpisodeBadge = false,
-                parallaxOffset = parallaxOffset,
-                sharedTransitionScope = sharedTransitionScope,
-                animatedVisibilityScope = animatedVisibilityScope,
-                onSeeAllClick = { onNavigateToSearch(SearchPreset.TRENDING, "", "") },
-                onAnimeClick = onOpenAnimeDetails,
-              )
+              // 1.0.5: "next up" stays visible offline too — it is
+              // derived from local continue-watching, not the feeds.
+              if (uiState.nextUpItems.isNotEmpty()) {
+                item(key = "next_up_offline") {
+                  NextUpSection(
+                    items = uiState.nextUpItems,
+                    onNextUpClick = { item ->
+                      onOpenAnimeDetails(item.toAnimeCardModel(), "next_up_poster_${item.animeId}")
+                    },
+                  )
+                }
+              }
+              item(key = "home_error_state") {
+                HomeErrorCard(
+                  message = uiState.feedErrorMessage.orEmpty(),
+                  onRetry = { viewModel.loadHomeFeeds(forceRefresh = true) },
+                )
+              }
+            }
 
-              animePosterCarouselSection(
-                sectionKey = "latest",
-                title = latestTitle,
-                items = uiState.latestItems,
-                maxItems = 14,
-                showEpisodeBadge = true,
-                parallaxOffset = parallaxOffset,
-                sharedTransitionScope = sharedTransitionScope,
-                animatedVisibilityScope = animatedVisibilityScope,
-                onSeeAllClick = { onNavigateToSearch(SearchPreset.LATEST, "", "") },
-                onAnimeClick = onOpenAnimeDetails,
-              )
+            else -> {
+              item(key = "hero_carousel") {
+                GyroscopeParallaxHero(
+                  items = heroItems,
+                  watchlistIds = uiState.watchlistIds,
+                  onActivePageChanged = viewModel::onHeroPageChanged,
+                  onAnimeClick = onOpenAnimeDetails,
+                  onPlayClick = onPlayAnime,
+                  onToggleWatchlist = viewModel::toggleWatchlist,
+                  sharedTransitionScope = sharedTransitionScope,
+                  animatedVisibilityScope = animatedVisibilityScope,
+                  parallaxOffset = parallaxOffset,
+                  modifier = Modifier.onSizeChanged { heroHeightPx = it.height },
+                )
+              }
 
-              animePosterCarouselSection(
-                sectionKey = "top_rated",
-                title = topRatedTitle,
-                items = uiState.topRatedItems,
-                maxItems = 14,
-                showEpisodeBadge = false,
-                parallaxOffset = parallaxOffset,
-                sharedTransitionScope = sharedTransitionScope,
-                animatedVisibilityScope = animatedVisibilityScope,
-                onSeeAllClick = { onNavigateToSearch(SearchPreset.TOP_RATED, "", "") },
-                onAnimeClick = onOpenAnimeDetails,
-              )
+              item(key = "genre_chips") {
+                HomeGenreChipsRow(
+                  genres = AnimeGenreOption.defaultGenres,
+                  selectedGenre = uiState.selectedGenre,
+                  onSelectGenre = { viewModel.selectGenre(it) },
+                )
+              }
 
-              animePosterCarouselSection(
-                sectionKey = "weekly_release",
-                title = weeklyReleaseTitle,
-                items = uiState.weeklyReleaseItems,
-                maxItems = 14,
-                showEpisodeBadge = true,
-                parallaxOffset = parallaxOffset,
-                sharedTransitionScope = sharedTransitionScope,
-                animatedVisibilityScope = animatedVisibilityScope,
-                onSeeAllClick = { onNavigateToSearch(SearchPreset.WEEKLY_RELEASE, "", "") },
-                onAnimeClick = onOpenAnimeDetails,
-              )
+              if (uiState.continueWatching.isNotEmpty()) {
+                item(key = "continue_watching") {
+                  ContinueWatchingSection(
+                    items = uiState.continueWatching,
+                    onContinueClick = onResumeWatching,
+                    onSeeAllClick = onNavigateToHistory,
+                    parallaxOffset = parallaxOffset,
+                  )
+                }
+              }
 
-              animePosterCarouselSection(
-                sectionKey = "airing",
-                title = airingTitle,
-                items = uiState.airingItems,
-                maxItems = 14,
-                showEpisodeBadge = true,
-                parallaxOffset = parallaxOffset,
-                sharedTransitionScope = sharedTransitionScope,
-                animatedVisibilityScope = animatedVisibilityScope,
-                onSeeAllClick = { onNavigateToSearch(SearchPreset.AIRING, "", "") },
-                onAnimeClick = onOpenAnimeDetails,
-              )
+              // 1.0.5: "next up" — the episode after the last watched one
+              // of each started anime. A separate row from "continue
+              // watching": an anime is in exactly one of the two rows
+              // (see buildNextUpItems). Tapping opens that anime's
+              // details, where the episode is one tap away.
+              if (uiState.nextUpItems.isNotEmpty()) {
+                item(key = "next_up") {
+                  NextUpSection(
+                    items = uiState.nextUpItems,
+                    onNextUpClick = { item ->
+                      onOpenAnimeDetails(item.toAnimeCardModel(), "next_up_poster_${item.animeId}")
+                    },
+                  )
+                }
+              }
 
-              animePosterCarouselSection(
-                sectionKey = "completed",
-                title = completedTitle,
-                items = uiState.completedItems,
-                maxItems = 14,
-                showEpisodeBadge = false,
-                parallaxOffset = parallaxOffset,
-                sharedTransitionScope = sharedTransitionScope,
-                animatedVisibilityScope = animatedVisibilityScope,
-                onSeeAllClick = { onNavigateToSearch(SearchPreset.COMPLETED, "", "") },
-                onAnimeClick = onOpenAnimeDetails,
-              )
+              if (uiState.selectedGenre.genreName != null) {
+                when {
+                  uiState.isGenreLoading -> {
+                    item(key = "genre_lottie") { MehrLottieLoadingBadge() }
+                    item(key = "genre_loading_shimmer") { PosterCarouselShimmerSkeleton() }
+                  }
+
+                  uiState.genreErrorMessage != null && genreFilteredItems.isEmpty() -> {
+                    item(key = "genre_error") {
+                      HomeErrorCard(
+                        message = uiState.genreErrorMessage.orEmpty(),
+                        onRetry = {
+                          viewModel.selectGenre(uiState.selectedGenre, forceRefresh = true)
+                        },
+                      )
+                    }
+                  }
+
+                  genreFilteredItems.isEmpty() -> {
+                    item(key = "genre_empty") {
+                      MehrLottieEmptyState(
+                        title = stringResource(R.string.home_empty_title),
+                        subtitle = stringResource(R.string.home_empty_message),
+                        ctaLabel = stringResource(R.string.genre_all),
+                        onCtaClick = { viewModel.selectGenre(AnimeGenreOption.defaultGenres.first()) },
+                      )
+                    }
+                  }
+
+                  else -> {
+                    animePosterCarouselSection(
+                      sectionKey = "genre_${uiState.selectedGenre.genreName}",
+                      title = "$genreResultsPrefix $selectedGenreLabel",
+                      items = genreFilteredItems,
+                      maxItems = 18,
+                      showEpisodeBadge = false,
+                      parallaxOffset = parallaxOffset,
+                      sharedTransitionScope = sharedTransitionScope,
+                      animatedVisibilityScope = animatedVisibilityScope,
+                      onSeeAllClick = {
+                        onNavigateToSearch(
+                          SearchPreset.GENRE,
+                          uiState.selectedGenre.genreName.orEmpty(),
+                          selectedGenreLabel,
+                        )
+                      },
+                      onAnimeClick = onOpenAnimeDetails,
+                    )
+                  }
+                }
+              } else {
+                animePosterCarouselSection(
+                  sectionKey = "trending",
+                  title = trendingTitle,
+                  items = trendingItems,
+                  maxItems = 14,
+                  showEpisodeBadge = false,
+                  parallaxOffset = parallaxOffset,
+                  sharedTransitionScope = sharedTransitionScope,
+                  animatedVisibilityScope = animatedVisibilityScope,
+                  onSeeAllClick = { onNavigateToSearch(SearchPreset.TRENDING, "", "") },
+                  onAnimeClick = onOpenAnimeDetails,
+                )
+
+                if ("trending" in uiState.failedSections && trendingItems.isEmpty()) {
+                  item(key = "trending_retry") {
+                    HomeSectionRetryRow(
+                      title = trendingTitle,
+                      onRetry = { viewModel.loadHomeFeeds(forceRefresh = true) },
+                    )
+                  }
+                }
+
+                animePosterCarouselSection(
+                  sectionKey = "latest",
+                  title = latestTitle,
+                  items = latestItems,
+                  maxItems = 14,
+                  showEpisodeBadge = true,
+                  parallaxOffset = parallaxOffset,
+                  sharedTransitionScope = sharedTransitionScope,
+                  animatedVisibilityScope = animatedVisibilityScope,
+                  onSeeAllClick = { onNavigateToSearch(SearchPreset.LATEST, "", "") },
+                  onAnimeClick = onOpenAnimeDetails,
+                )
+
+                if ("latest" in uiState.failedSections && latestItems.isEmpty()) {
+                  item(key = "latest_retry") {
+                    HomeSectionRetryRow(
+                      title = latestTitle,
+                      onRetry = { viewModel.loadHomeFeeds(forceRefresh = true) },
+                    )
+                  }
+                }
+
+                animePosterCarouselSection(
+                  sectionKey = "top_rated",
+                  title = topRatedTitle,
+                  items = topRatedItems,
+                  maxItems = 14,
+                  showEpisodeBadge = false,
+                  parallaxOffset = parallaxOffset,
+                  sharedTransitionScope = sharedTransitionScope,
+                  animatedVisibilityScope = animatedVisibilityScope,
+                  onSeeAllClick = { onNavigateToSearch(SearchPreset.TOP_RATED, "", "") },
+                  onAnimeClick = onOpenAnimeDetails,
+                )
+
+                if ("top_rated" in uiState.failedSections && topRatedItems.isEmpty()) {
+                  item(key = "top_rated_retry") {
+                    HomeSectionRetryRow(
+                      title = topRatedTitle,
+                      onRetry = { viewModel.loadHomeFeeds(forceRefresh = true) },
+                    )
+                  }
+                }
+
+                animePosterCarouselSection(
+                  sectionKey = "weekly_release",
+                  title = weeklyReleaseTitle,
+                  items = weeklyReleaseItems,
+                  maxItems = 14,
+                  showEpisodeBadge = true,
+                  parallaxOffset = parallaxOffset,
+                  sharedTransitionScope = sharedTransitionScope,
+                  animatedVisibilityScope = animatedVisibilityScope,
+                  onSeeAllClick = { onNavigateToSearch(SearchPreset.WEEKLY_RELEASE, "", "") },
+                  onAnimeClick = onOpenAnimeDetails,
+                )
+
+                if ("weekly_release" in uiState.failedSections && weeklyReleaseItems.isEmpty()) {
+                  item(key = "weekly_release_retry") {
+                    HomeSectionRetryRow(
+                      title = weeklyReleaseTitle,
+                      onRetry = { viewModel.loadHomeFeeds(forceRefresh = true) },
+                    )
+                  }
+                }
+
+                animePosterCarouselSection(
+                  sectionKey = "airing",
+                  title = airingTitle,
+                  items = airingItems,
+                  maxItems = 14,
+                  showEpisodeBadge = true,
+                  parallaxOffset = parallaxOffset,
+                  sharedTransitionScope = sharedTransitionScope,
+                  animatedVisibilityScope = animatedVisibilityScope,
+                  onSeeAllClick = { onNavigateToSearch(SearchPreset.AIRING, "", "") },
+                  onAnimeClick = onOpenAnimeDetails,
+                )
+
+                if ("airing" in uiState.failedSections && airingItems.isEmpty()) {
+                  item(key = "airing_retry") {
+                    HomeSectionRetryRow(
+                      title = airingTitle,
+                      onRetry = { viewModel.loadHomeFeeds(forceRefresh = true) },
+                    )
+                  }
+                }
+
+                animePosterCarouselSection(
+                  sectionKey = "completed",
+                  title = completedTitle,
+                  items = completedItems,
+                  maxItems = 14,
+                  showEpisodeBadge = false,
+                  parallaxOffset = parallaxOffset,
+                  sharedTransitionScope = sharedTransitionScope,
+                  animatedVisibilityScope = animatedVisibilityScope,
+                  onSeeAllClick = { onNavigateToSearch(SearchPreset.COMPLETED, "", "") },
+                  onAnimeClick = onOpenAnimeDetails,
+                )
+
+                if ("completed" in uiState.failedSections && completedItems.isEmpty()) {
+                  item(key = "completed_retry") {
+                    HomeSectionRetryRow(
+                      title = completedTitle,
+                      onRetry = { viewModel.loadHomeFeeds(forceRefresh = true) },
+                    )
+                  }
+                }
+              }
             }
           }
         }
+      }
+    }
+  }
+}
+
+/**
+ * 1.0.5: "next up" row — the episode after the last watched one of
+ * each started anime. Same card size as the continue-watching row so
+ * the two sit naturally together, but a different row with its own
+ * title: tapping a card opens the anime's details screen (the
+ * details route takes only an anime id — direct-to-playback would
+ * need a route change, so the episode itself is one tap away there).
+ * The row is hidden when empty.
+ */
+@Composable
+private fun NextUpSection(
+  items: List<NextUpItem>,
+  onNextUpClick: (NextUpItem) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  if (items.isEmpty()) return
+
+  Column(
+    modifier = modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    HomeSectionHeader(
+      title = stringResource(R.string.section_next_up),
+      showSeeAll = false,
+    )
+
+    LazyRow(
+      modifier = Modifier.fillMaxWidth().testTag("next_up_row"),
+      contentPadding = PaddingValues(horizontal = 16.dp),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      items(items = items, key = { it.animeId }) { item ->
+        NextUpCard(
+          item = item,
+          onClick = { onNextUpClick(item) },
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun NextUpCard(
+  item: NextUpItem,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val mehrColors = LocalMehrColors.current
+  val cardShape = RoundedCornerShape(18.dp)
+
+  Surface(
+    modifier =
+      modifier
+        .width(248.dp)
+        .height(104.dp)
+        .minimumInteractiveComponentSize()
+        .clip(cardShape)
+        .clickable(onClick = onClick)
+        .testTag("next_up_card_${item.animeId}"),
+    shape = cardShape,
+    color = mehrColors.glassSurface,
+    border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.45f)),
+    tonalElevation = 3.dp,
+  ) {
+    Row(
+      modifier = Modifier.fillMaxSize().padding(10.dp),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      // Poster thumbnail with circular play overlay
+      Box(
+        modifier =
+          Modifier.fillMaxHeight()
+            .aspectRatio(2f / 3f, matchHeightConstraintsFirst = true)
+            .clip(RoundedCornerShape(12.dp)),
+        contentAlignment = Alignment.Center,
+      ) {
+        val posterPlaceholder = rememberPosterPlaceholderPainter()
+        AsyncImage(
+          model = item.coverImageUrl,
+          contentDescription = item.animeTitle,
+          contentScale = ContentScale.Crop,
+          placeholder = posterPlaceholder,
+          error = posterPlaceholder,
+          fallback = posterPlaceholder,
+          modifier = Modifier.fillMaxSize(),
+        )
+        Surface(
+          modifier = Modifier.size(30.dp),
+          shape = CircleShape,
+          color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = Icons.Rounded.PlayArrow,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onPrimary,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+        }
+      }
+
+      Column(
+        modifier = Modifier.weight(1f).fillMaxHeight(),
+        verticalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(
+          text = item.animeTitle,
+          style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+          color = MaterialTheme.colorScheme.onSurface,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text =
+            if (item.totalEpisodes != null) {
+              stringResource(
+                R.string.next_up_episode_of_total,
+                toPersianNumber(item.nextEpisodeNumber),
+                toPersianNumber(item.totalEpisodes),
+              )
+            } else {
+              stringResource(
+                R.string.episode_fallback_title,
+                toPersianNumber(item.nextEpisodeNumber),
+              )
+            },
+          style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+          color = MaterialTheme.colorScheme.primary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+  }
+}
+
+// Minimal Anime for navigation only — the details screen reloads the
+// full anime by id, so the missing fields are never shown. Same
+// pattern as the library's WatchlistAnime.toAnimeCardModel.
+private fun NextUpItem.toAnimeCardModel(): Anime =
+  Anime(
+    id = animeId,
+    romajiTitle = animeTitle,
+    displayTitle = animeTitle,
+    coverImageUrl = coverImageUrl,
+  )
+
+/**
+ * Compact retry row for one home section whose feed failed while other
+ * sections loaded: the section stays visible instead of silently vanishing.
+ */
+@Composable
+private fun HomeSectionRetryRow(
+  title: String,
+  onRetry: () -> Unit,
+) {
+  val mehrColors = LocalMehrColors.current
+  Surface(
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    shape = RoundedCornerShape(20.dp),
+    color = mehrColors.glassSurface,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.weight(1f),
+      )
+      Button(
+        onClick = onRetry,
+        shape = RoundedCornerShape(100.dp),
+        modifier = Modifier.minimumInteractiveComponentSize().testTag("home_section_retry_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Refresh,
+          contentDescription = null,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.size(6.dp))
+        Text(text = stringResource(R.string.action_retry))
       }
     }
   }

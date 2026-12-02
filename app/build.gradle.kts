@@ -1,8 +1,46 @@
+import java.util.Base64
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
+}
+
+// The logo images are stored as base64 text (logo_header.webp.b64 and
+// logo_splash.webp.b64 in this module dir) because the push route cannot
+// store raw binary. Decode them into res/drawable at configuration time so
+// the Android resource merger finds them as R.drawable.logo_header and
+// R.drawable.logo_splash.
+listOf("logo_header", "logo_splash").forEach { name ->
+  val encoded = file("$name.webp.b64")
+  val decoded = file("src/main/res/drawable/$name.webp")
+  if (encoded.exists()) {
+    decoded.parentFile.mkdirs()
+    decoded.writeBytes(Base64.getDecoder().decode(encoded.readText().trim()))
+  }
+}
+
+// 1.0.3: the two Persian font files are stored as base64 text in parts
+// (vazirmatn.ttf.b64.part1/.part2, ibm_plex_sans_arabic.ttf.b64.part1/2/3
+// in this module dir) because the push route cannot store raw binary and
+// one CLI argument cannot carry more than 128 KB. The parts are split on
+// 4-character boundaries, so joining them restores the exact base64 text.
+// Decode them into res/font at configuration time so the resource merger
+// finds them as R.font.vazirmatn and R.font.ibm_plex_sans_arabic. The old
+// files were Latin-only subsets (no Persian glyphs), so picking another
+// font changed nothing — these are the full Persian builds.
+// 1.0.3 (Shabnam): the Yekan preset's font is the full Persian Shabnam
+// build (shabnam.ttf.b64.part1/.part2); Readex Pro has no Persian-capable
+// build, so R.font.shabnam replaces R.font.readex_pro.
+mapOf("vazirmatn" to 2, "ibm_plex_sans_arabic" to 3, "shabnam" to 2).forEach { (name, parts) ->
+  val partFiles = (1..parts).map { i -> file("$name.ttf.b64.part$i") }
+  if (partFiles.all { it.exists() }) {
+    val encodedText = partFiles.joinToString("") { it.readText().trim() }
+    val decoded = file("src/main/res/font/$name.ttf")
+    decoded.parentFile.mkdirs()
+    decoded.writeBytes(Base64.getDecoder().decode(encodedText))
+  }
 }
 
 android {
@@ -13,8 +51,8 @@ android {
     applicationId = "com.example"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 13
+    versionName = "1.0.12"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
