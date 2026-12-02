@@ -200,6 +200,18 @@ class StreamingFallbackResolver(
      * still lists all enabled sources, not the excluded ones.
      */
     excludedSources: Set<StreamingSource> = emptySet(),
+    /**
+     * 1.0.11: preferred audio language (BCP 47, e.g. "ja" / "en") for
+     * this episode. Links whose [StreamLink.audioLanguage] matches it
+     * are ordered first; links with an unknown language (null — today
+     * that is every link, because no source states a language) keep
+     * their relative order and are never dropped, so a language the
+     * episode does not offer simply falls back to the available audio.
+     * The real per-track choice happens in the player (ExoPlayer's
+     * audio-track selection on the file's own tracks); this ordering
+     * only matters once a client starts populating [StreamLink.audioLanguage].
+     */
+    preferredAudioLanguage: String? = null,
   ): NetworkResult<ResolvedStreamsResult> {
     // 1.0.2: dub removed — whatever the caller asked for, only Persian-sub
     // links are resolved (this also covers RAW, which used to accept any
@@ -261,9 +273,23 @@ class StreamingFallbackResolver(
       }
 
     if (winner != null) {
+      // 1.0.11: prefer links whose audio language matches the request;
+      // unknown-language links keep their order and are never dropped
+      // (graceful fallback when the episode offers no such language).
+      // sortedBy is stable, so equal keys keep the winner's own order.
+      val orderedLinks =
+        if (preferredAudioLanguage.isNullOrBlank()) {
+          winner.links
+        } else {
+          winner.links.sortedBy { link ->
+            if (link.audioLanguage.isNullOrBlank()) 1
+            else if (link.audioLanguage.equals(preferredAudioLanguage, ignoreCase = true)) 0
+            else 2
+          }
+        }
       return NetworkResult.Success(
         ResolvedStreamsResult(
-          links = winner.links,
+          links = orderedLinks,
           activeSource = winner.source,
           // All enabled sources count as attempted (in parallel), not
           // just the ones up to the winner as in the old sequential
