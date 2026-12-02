@@ -16,12 +16,11 @@ import okhttp3.OkHttpClient
 
 /**
  * Contract for Iranian anime streaming source extractors (Filmjoo, Bolbol Jan,
- * animex, Delfan).
+ * animex).
  *
  * Sources are probed in parallel, fastest wins; a tie breaks by priority:
  * Filmjoo's open JSON API first, Bolbol Jan's search index second, animex's
- * open app API third, Delfan last (blocked — no verified endpoint, never
- * probed).
+ * open app API third.
  *
  * 1.0.2: Persian dub is gone — every provider returns Persian-subtitled links
  * only. The [audioType] parameter is kept on this interface so existing
@@ -39,25 +38,6 @@ interface StreamingSourceProvider {
     audioType: StreamAudioType,
     seasonNumber: Int? = null,
   ): NetworkResult<List<StreamLink>>
-}
-
-class DelfanSourceProvider(
-  private val scraper: JsoupStreamingScraper,
-) : StreamingSourceProvider {
-  override val source: StreamingSource = StreamingSource.DELFAN
-
-  override suspend fun fetchEpisodeStreams(
-    titleCandidates: List<String>,
-    episodeNumber: Int,
-    audioType: StreamAudioType,
-    seasonNumber: Int?,
-  ): NetworkResult<List<StreamLink>> =
-    scraper.scrapeEpisodeStreams(
-      source = source,
-      titleCandidates = titleCandidates,
-      episodeNumber = episodeNumber,
-      audioType = audioType,
-    )
 }
 
 class BolbolJanSourceProvider(
@@ -177,34 +157,56 @@ class AnimexSourceProvider(
  * separately (timeout / DNS / HTTP code / not found) so the UI can show a
  * specific message. Sources are never named in user-visible text: they
  * are "منبع پخش ۱/۲/۳" in priority order.
+ *
+ * 1.0.10 — settings wiring (fixes review finding #1: the playback-source
+ * toggles previously persisted but changed nothing). Source ↔ settings
+ * mapping, defined ONCE here:
+ * - source 1 = [StreamingSource.FILMJOO] ↔ `playbackSource1Enabled`
+ * - source 2 = [StreamingSource.BOLBOL_JAN] ↔ `playbackSource2Enabled`
+ * - source 3 = [StreamingSource.ANIMEX] ↔ `playbackSource3Enabled`
+ * [enabledSources] supplies the currently enabled set (MainShell passes a
+ * lambda reading the settings repository); [probeProviders] probes only
+ * those. The default (no lambda passed) enables all three sources, so
+ * existing callers that construct the resolver directly keep the old
+ * behaviour.
  */
 class StreamingFallbackResolver(
   providers: List<StreamingSourceProvider> = defaultProviders(),
+  private val enabledSources: suspend () -> Set<StreamingSource> =
+    { StreamingSource.orderedByPriority.toSet() },
 ) {
   private val orderedProviders = providers.sortedBy { it.source.priority }
 
   /**
-   * The three live sources, in priority order. Delfan is excluded: it has
-   * no verified endpoint and must never be probed.
+   * The enabled live sources, in priority order. Sources disabled in
+   * settings are never probed (and never appear in the failure text
+   * either — the per-source reason lines only cover attempted sources).
    */
-  private fun probeProviders(): List<StreamingSourceProvider> =
-    orderedProviders.filter {
-      it.source == StreamingSource.FILMJOO ||
-        it.source == StreamingSource.BOLBOL_JAN ||
-        it.source == StreamingSource.ANIMEX
-    }
+  private suspend fun probeProviders(): List<StreamingSourceProvider> {
+    val enabled = enabledSources()
+    return orderedProviders.filter { it.source in enabled }
+  }
 
   suspend fun resolveWithFallback(
     titleCandidates: List<String>,
     episodeNumber: Int,
     audioType: StreamAudioType,
     seasonNumber: Int? = null,
+    /**
+     * 1.0.10: sources to skip for this resolve even when enabled — the
+     * player passes the source whose buffering watchdog already failed,
+     * so the re-resolve falls through to the remaining sources instead
+     * of retrying the dead one. [ResolvedStreamsResult.attemptedSources]
+     * still lists all enabled sources, not the excluded ones.
+     */
+    excludedSources: Set<StreamingSource> = emptySet(),
   ): NetworkResult<ResolvedStreamsResult> {
     // 1.0.2: dub removed — whatever the caller asked for, only Persian-sub
     // links are resolved (this also covers RAW, which used to accept any
     // audio type, and the deprecated PERSIAN_DUB value).
     val effectiveAudioType = StreamAudioType.PERSIAN_SUB
-    val probes = probeProviders()
+    val enabled = probeProviders()
+    val probes = enabled.filter { it.source !in excludedSources }
     if (probes.isEmpty()) {
       return NetworkResult.Error(
         NetworkFailure.SourceUnavailable(
@@ -263,9 +265,12 @@ class StreamingFallbackResolver(
         ResolvedStreamsResult(
           links = winner.links,
           activeSource = winner.source,
-          // All three sources were attempted (in parallel), not just the
-          // ones up to the winner as in the old sequential chain.
-          attemptedSources = probes.map { it.source },
+          // All enabled sources count as attempted (in parallel), not
+          // just the ones up to the winner as in the old sequential
+          // chain — and not just the non-excluded ones: the caller asked
+          // for this resolve with exclusions, but the result still
+          // reports the full enabled set.
+          attemptedSources = enabled.map { it.source },
         ),
         fromCache = winner.fromCache,
       )
@@ -378,50 +383,6 @@ class StreamingFallbackResolver(
     ) : ProbeOutcome
   }
 
-  /**
-   * Lightweight playability probe for "is this anime streamable at all?"
-   * (used by [com.example.domain.repository.AnimeRepository.isPlayableInSources]).
-   * 1.0.3: probes the two API sources only (Filmjoo, then animex) and stops
-   * at the first one that returns at least one (subtitled) link for
-   * [episodeNumber] — it does not build a full link list and never throws.
-   * The old probe ran the whole fallback chain, including Bolbol Jan's
-   * 28 MB index download and the Delfan scrape, for every card on the home
-   * screen. A title missing from both API sources is probed as unplayable;
-   * opening its details page still resolves on demand through every source.
-   * Episode 1 is probed by default:
-   * a title with no episode 1 anywhere is not streamable; a title whose
-   * episode 1 exists is treated as streamable (later episodes are resolved
-   * on demand and may still fail individually — see NOTES).
-   */
-  suspend fun hasPlayableStream(
-    titleCandidates: List<String>,
-    episodeNumber: Int = 1,
-    seasonNumber: Int? = null,
-  ): Boolean {
-    // 1.0.3: API sources only — see the KDoc above.
-    val probeProviders =
-      orderedProviders.filter {
-        it.source == StreamingSource.FILMJOO || it.source == StreamingSource.ANIMEX
-      }
-    for (provider in probeProviders) {
-      when (
-        val result =
-          provider.fetchEpisodeStreams(
-            titleCandidates = titleCandidates,
-            episodeNumber = episodeNumber,
-            audioType = StreamAudioType.PERSIAN_SUB,
-            seasonNumber = seasonNumber,
-          )
-      ) {
-        is NetworkResult.Success -> if (result.data.isNotEmpty()) return true
-        is NetworkResult.Error -> {
-          // Try the next source.
-        }
-      }
-    }
-    return false
-  }
-
   companion object {
     // 1.0.4: one probe timeout per source — the wall clock a single
     // source's probe may take. Enforced twice: by withTimeout around the
@@ -449,7 +410,6 @@ class StreamingFallbackResolver(
         StreamingSource.FILMJOO -> FILMJOO_PROBE_TIMEOUT_MS
         StreamingSource.BOLBOL_JAN -> BOLBOL_JAN_PROBE_TIMEOUT_MS
         StreamingSource.ANIMEX -> ANIMEX_PROBE_TIMEOUT_MS
-        StreamingSource.DELFAN -> ANIMEX_PROBE_TIMEOUT_MS
       }
 
     fun defaultProviders(
@@ -465,8 +425,17 @@ class StreamingFallbackResolver(
       // Directory for the Bolbol Jan search-index disk cache (28 MB, 7 days).
       // Null means memory-only: the index is re-downloaded every process.
       cacheDir: File? = null,
+      /**
+       * 1.0.10 (#6): a shared [BolbolJanClient] to use instead of creating
+       * one here. MainShell passes the SAME instance it gives to
+       * `AnimeRepositoryImpl`, so the 28 MB index is downloaded once and
+       * only one instance ever writes the disk cache file (see
+       * [BolbolJanClient] — the write is atomic too). When null (the
+       * default, e.g. direct resolver construction in PlayerActivity), a
+       * single client is created here exactly as before.
+       */
+      bolbolJanClient: BolbolJanClient? = null,
     ): List<StreamingSourceProvider> {
-      val scraper = JsoupStreamingScraper(okHttpClient)
       return listOf(
         // 1.0.4: each live source gets its own client with its probe timeout
         // as the OkHttp call timeout, so one hung HTTP request cannot stall
@@ -480,15 +449,15 @@ class StreamingFallbackResolver(
           FilmjooApiClient(okHttpClient.withCallTimeout(FILMJOO_PROBE_TIMEOUT_MS))
         ),
         BolbolJanSourceProvider(
-          BolbolJanClient(
-            okHttpClient.withCallTimeout(BOLBOL_JAN_PROBE_TIMEOUT_MS),
-            cacheDir,
-          )
+          bolbolJanClient
+            ?: BolbolJanClient(
+              okHttpClient.withCallTimeout(BOLBOL_JAN_PROBE_TIMEOUT_MS),
+              cacheDir,
+            )
         ),
         AnimexSourceProvider(
           AnimexApiClient(okHttpClient.withCallTimeout(ANIMEX_PROBE_TIMEOUT_MS))
         ),
-        DelfanSourceProvider(scraper),
       )
     }
 
