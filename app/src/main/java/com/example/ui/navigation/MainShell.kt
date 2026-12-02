@@ -50,13 +50,13 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.data.local.SettingsDataStoreRepository
 import com.example.data.local.db.MehrAnimeDatabase
-import com.example.data.remote.anilist.AniListRemoteDataSource
-import com.example.data.remote.anilist.NetworkModule
 import com.example.data.remote.common.ConnectivityProbe
+import com.example.data.remote.common.NetworkModule
 import com.example.data.remote.streaming.AnimexApiClient
 import com.example.data.remote.streaming.BolbolJanClient
 import com.example.data.remote.streaming.FilmjooApiClient
 import com.example.data.remote.streaming.StreamingFallbackResolver
+import com.example.data.remote.streaming.StreamingSource
 import com.example.data.repository.AnimeRepositoryImpl
 import com.example.data.repository.DownloadRepositoryImpl
 import com.example.data.repository.LibraryRepositoryImpl
@@ -82,6 +82,7 @@ import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.SettingsViewModel
 import com.example.ui.theme.LocalMehrColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 @Composable
 fun MainShell(
@@ -110,37 +111,53 @@ fun MainShell(
   val settingsRepository = remember(appContext) { SettingsDataStoreRepository(appContext) }
   val animeRepository =
     remember(appContext, database) {
-      val okHttp = NetworkModule.provideOkHttpClient(appContext)
-      // 1.0.3: streaming resolve uses its own client (no AniList
-      // rate-limit interceptor, 60s call timeout) — see NetworkModule.
+      // 1.0.10: AniList is gone — the repository is built from the
+      // streaming sources only (DESIGN.md §2/§5). One shared streaming
+      // client; no AniList client, service or offline cache any more.
       val streamingOkHttp = NetworkModule.provideStreamingOkHttpClient()
-      val moshi = NetworkModule.provideMoshi()
-      val apiService = NetworkModule.provideAniListApiService(okHttp, moshi)
-      val offlineCacheDir = java.io.File(appContext.cacheDir, "anilist_offline_cache")
+      val streamingCacheDir = java.io.File(appContext.cacheDir, "streaming")
+      // 1.0.10 (#6): a SINGLE BolbolJanClient instance, shared by the
+      // repository (search/details) and the resolver (episode resolve)
+      // — two instances used to race writing the same 28 MB index file.
+      val bolbolJanClient = BolbolJanClient(streamingOkHttp, streamingCacheDir)
       AnimeRepositoryImpl(
-        remoteDataSource =
-          AniListRemoteDataSource(
-            apiService = apiService,
-            offlineCacheDir = offlineCacheDir,
-            moshi = moshi,
-          ),
         titleMappingDao = database.titleMappingDao(),
+        watchlistDao = database.watchlistDao(),
+        continueWatchingDao = database.continueWatchingDao(),
         streamingFallbackResolver =
           StreamingFallbackResolver(
             StreamingFallbackResolver.defaultProviders(
               streamingOkHttp,
-              java.io.File(appContext.cacheDir, "streaming"),
-            )
+              streamingCacheDir,
+              bolbolJanClient = bolbolJanClient,
+            ),
+            // 1.0.10 (#1): the playback-source toggles really work now —
+            // source 1 = FILMJOO, source 2 = BOLBOL_JAN, source 3 =
+            // ANIMEX (the mapping is defined once, in the resolver).
+            // Read live from DataStore on every probe, so a toggle flip
+            // applies to the next resolve without restarting the app.
+            // NOTE: DESIGN.md §5 names this `observeSettings()` — no
+            // such API exists; the repository exposes `settingsFlow`
+            // (see SettingsRepository), so the lambda reads its first
+            // value.
+            enabledSources = {
+              val s = settingsRepository.settingsFlow.first()
+              buildSet {
+                if (s.playbackSource1Enabled) add(StreamingSource.FILMJOO)
+                if (s.playbackSource2Enabled) add(StreamingSource.BOLBOL_JAN)
+                if (s.playbackSource3Enabled) add(StreamingSource.ANIMEX)
+              }
+            },
           ),
         brokenLinkReportDao = database.brokenLinkReportDao(),
         // 1.0.3: Persian search fallback — Filmjoo knows Persian titles.
         filmjooApiClient = FilmjooApiClient(streamingOkHttp),
         // 1.0.5 (group F): multi-source search — Animex + Bolbol Jan join
-        // Filmjoo. Same streaming client, same cache dir as the resolver's
-        // own Bolbol client (the 28 MB index is shared, not downloaded twice).
+        // Filmjoo. Same streaming client, same cache dir as the
+        // resolver's Bolbol client (the 28 MB index is shared, not
+        // downloaded twice) — it is the SAME instance now (see above).
         animexApiClient = AnimexApiClient(streamingOkHttp),
-        bolbolJanClient =
-          BolbolJanClient(streamingOkHttp, java.io.File(appContext.cacheDir, "streaming")),
+        bolbolJanClient = bolbolJanClient,
       )
     }
   val libraryRepository =
@@ -159,6 +176,13 @@ fun MainShell(
         downloadDao = database.downloadDao(),
       )
     }
+
+  // 1.0.10: the Browse genre chips need the live Animex genre list —
+  // a shared client on the streaming client (same family as the
+  // repository's clients). Without it Browse keeps the static list.
+  val browseAnimexApiClient = remember(appContext) {
+    AnimexApiClient(NetworkModule.provideStreamingOkHttpClient())
+  }
 
   val navController = rememberNavController()
   val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -275,7 +299,13 @@ fun MainShell(
           }
           composable(MehrRoutes.ANIME) {
             val browseViewModel: BrowseViewModel =
-              viewModel(factory = BrowseViewModel.Factory(animeRepository))
+              viewModel(
+                factory =
+                  BrowseViewModel.Factory(
+                    animeRepository,
+                    animexApiClient = browseAnimexApiClient,
+                  )
+              )
             BrowseScreen(
               viewModel = browseViewModel,
               onNavigateToSearch = {
