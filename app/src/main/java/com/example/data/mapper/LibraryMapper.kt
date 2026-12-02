@@ -125,6 +125,7 @@ object LibraryMapper {
       englishTitle = englishTitle,
       romajiTitle = romajiTitle,
       preferredSourceQuery = preferredSourceQuery,
+      filmjooSlug = filmjooSlug,
       updatedAtEpochMs = updatedAtEpochMs,
     )
 
@@ -136,6 +137,7 @@ object LibraryMapper {
       englishTitle = englishTitle,
       romajiTitle = romajiTitle,
       preferredSourceQuery = preferredSourceQuery,
+      filmjooSlug = filmjooSlug,
       updatedAtEpochMs = updatedAtEpochMs,
     )
 }
