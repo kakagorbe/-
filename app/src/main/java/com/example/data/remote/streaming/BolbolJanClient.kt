@@ -5,10 +5,12 @@ import android.util.JsonToken
 import com.example.data.remote.common.HttpStatusException
 import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
+import com.example.data.remote.common.SourceHostRegistry
 import com.example.data.remote.common.executeCancellable
 import com.example.data.remote.common.fetchTextCancellable
 import com.example.data.remote.common.safeNetworkCall
 import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStreamReader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -307,58 +309,33 @@ class BolbolJanClient(
         currentCoroutineContext().ensureActive()
         parseIndex(diskFile.inputStream().buffered()).also { indexEntries = it }
       } else {
-        val request =
-          Request.Builder()
-            .url("$BOLBOL_BASE/wp-content/uploads/search-data.json")
-            .header("User-Agent", JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT)
-            .header("Accept", "application/json, */*;q=0.8")
-            .build()
+        // 1.0.14: the index download rotates hosts and RESUMES a partial
+        // tmp file with HTTP Range instead of restarting the 28 MB
+        // download from zero when it dies mid-way. A fully downloaded
+        // but unparseable file is corrupt, not partial, so only the
+        // parse step deletes the tmp file — a failed download keeps it
+        // for the next attempt.
         try {
-          okHttpClient.executeCancellable(request).use { response ->
-            if (!response.isSuccessful) {
-              // 1.0.10: a typed HTTP error (mapped to HttpError by
-              // safeNetworkCall) instead of a plain IllegalStateException
-              // that would surface as "unknown error".
-              throw HttpStatusException(response.code)
+          if (diskFile != null) {
+            diskFile.parentFile?.mkdirs()
+            val tmpFile = File(diskFile.parentFile, INDEX_CACHE_TMP_FILE)
+            downloadIndexResumable(tmpFile)
+            // 1.0.6: cancelled mid-copy (or right after) must not parse.
+            currentCoroutineContext().ensureActive()
+            try {
+              val parsed =
+                parseIndex(tmpFile.inputStream().buffered()).also { indexEntries = it }
+              // Publish atomically; the temp file is gone either way.
+              if (!tmpFile.renameTo(diskFile)) tmpFile.delete()
+              parsed
+            } catch (e: Exception) {
+              runCatching { tmpFile.delete() }
+              throw e
             }
-            val body = response.body ?: throw IllegalStateException("Empty response body")
-            if (diskFile != null) {
-              diskFile.parentFile?.mkdirs()
-              val tmpFile = File(diskFile.parentFile, INDEX_CACHE_TMP_FILE)
-              try {
-                // 1.0.6: chunked copy with a cancellation check between
-                // chunks — the old blocking copyTo of the 28 MB index had
-                // no suspension point, so a timed-out resolve kept copying
-                // (and then parsing) for nobody.
-                body.byteStream().buffered().use { input ->
-                  tmpFile.outputStream().use { out ->
-                    val buffer = ByteArray(INDEX_COPY_BUFFER_SIZE)
-                    while (true) {
-                      currentCoroutineContext().ensureActive()
-                      val read = input.read(buffer)
-                      if (read == -1) break
-                      out.write(buffer, 0, read)
-                    }
-                    out.flush()
-                  }
-                }
-                // 1.0.6: cancelled mid-copy (or right after) must not parse.
-                currentCoroutineContext().ensureActive()
-                val parsed =
-                  parseIndex(tmpFile.inputStream().buffered()).also { indexEntries = it }
-                // Publish atomically; the temp file is gone either way.
-                if (!tmpFile.renameTo(diskFile)) tmpFile.delete()
-                parsed
-              } catch (e: Exception) {
-                // A half-written temp file must never be left behind to be
-                // mistaken for a cache file later (and never be parsed).
-                runCatching { tmpFile.delete() }
-                throw e
-              }
-            } else {
-              currentCoroutineContext().ensureActive()
-              parseIndex(body.byteStream().buffered()).also { indexEntries = it }
-            }
+          } else {
+            // Memory-only (no cache dir): rotate hosts and parse
+            // straight from the stream — nothing to resume onto.
+            downloadIndexToParser()
           }
         } catch (e: CancellationException) {
           // 1.0.4: never swallow cancellation as a "failed refresh" — the
@@ -378,6 +355,71 @@ class BolbolJanClient(
       }
     }
   }
+
+  /**
+   * 1.0.14: downloads the 28 MB index into [tmpFile], rotating hosts on
+   * retryable failures and resuming a partial file with HTTP Range. A
+   * 200 answer to a Range request means the server ignored the range:
+   * the partial file is stale for this download and it restarts from
+   * zero. Cancellation propagates and the partial file is kept for the
+   * next attempt. The index is the same file on every host, so resuming
+   * across hosts is valid.
+   */
+  private suspend fun downloadIndexResumable(tmpFile: File) {
+    SourceHostRegistry.bolbol.attemptBases { base ->
+      val existing = if (tmpFile.exists()) tmpFile.length() else 0L
+      val requestBuilder =
+        Request.Builder()
+          .url("$base/wp-content/uploads/search-data.json")
+          .header("User-Agent", JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT)
+          .header("Accept", "application/json, */*;q=0.8")
+      if (existing > 0) requestBuilder.header("Range", "bytes=$existing-")
+      okHttpClient.executeCancellable(requestBuilder.build()).use { response ->
+        if (!response.isSuccessful) {
+          // 1.0.10: a typed HTTP error (mapped to HttpError by
+          // safeNetworkCall) instead of a plain IllegalStateException
+          // that would surface as "unknown error".
+          throw HttpStatusException(response.code)
+        }
+        val body = response.body ?: throw IllegalStateException("Empty response body")
+        val append = response.code == 206 && existing > 0
+        if (!append && existing > 0) tmpFile.delete()
+        // 1.0.6: chunked copy with a cancellation check between chunks —
+        // the old blocking copyTo of the 28 MB index had no suspension
+        // point, so a timed-out resolve kept copying (and then parsing)
+        // for nobody.
+        body.byteStream().buffered().use { input ->
+          FileOutputStream(tmpFile, append).use { out ->
+            val buffer = ByteArray(INDEX_COPY_BUFFER_SIZE)
+            while (true) {
+              currentCoroutineContext().ensureActive()
+              val read = input.read(buffer)
+              if (read == -1) break
+              out.write(buffer, 0, read)
+            }
+            out.flush()
+          }
+        }
+      }
+    }
+  }
+
+  /** 1.0.14: memory-only index download (no cache dir) — rotates hosts, no resume. */
+  private suspend fun downloadIndexToParser(): List<BolbolIndexEntry> =
+    SourceHostRegistry.bolbol.attemptBases { base ->
+      val request =
+        Request.Builder()
+          .url("$base/wp-content/uploads/search-data.json")
+          .header("User-Agent", JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT)
+          .header("Accept", "application/json, */*;q=0.8")
+          .build()
+      okHttpClient.executeCancellable(request).use { response ->
+        if (!response.isSuccessful) throw HttpStatusException(response.code)
+        val body = response.body ?: throw IllegalStateException("Empty response body")
+        currentCoroutineContext().ensureActive()
+        parseIndex(body.byteStream().buffered()).also { indexEntries = it }
+      }
+    }
 
   /**
    * Streaming parse of the index array. Only the fields the app needs are
@@ -707,16 +749,22 @@ class BolbolJanClient(
     return key.drop(1).toIntOrNull()
   }
 
-  private suspend fun fetchText(url: String): String {
-    val request =
-      Request.Builder()
-        .url(url)
-        .header("User-Agent", JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT)
-        .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-        .header("Accept-Language", "fa-IR,fa;q=0.9,en-US;q=0.8,en;q=0.7")
-        .build()
-    return okHttpClient.fetchTextCancellable(request)
-  }
+  /**
+   * 1.0.14: post-page fetches go through host rotation — the URL's host
+   * is swapped for the next candidate on a retryable failure. Call
+   * sites keep passing full URLs built on [BOLBOL_BASE].
+   */
+  private suspend fun fetchText(url: String): String =
+    SourceHostRegistry.bolbol.fetchText { base ->
+      val request =
+        Request.Builder()
+          .url(url.replacePrefix(BOLBOL_BASE, base))
+          .header("User-Agent", JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT)
+          .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+          .header("Accept-Language", "fa-IR,fa;q=0.9,en-US;q=0.8,en;q=0.7")
+          .build()
+      okHttpClient.fetchTextCancellable(request)
+    }
 
   companion object {
     const val BOLBOL_BASE = "https://uuploadi.ir"
