@@ -10,6 +10,15 @@ import coil.size.Precision
 import com.example.R
 import java.util.concurrent.atomic.AtomicBoolean
 
+/**
+ * 1.0.10: KEPT at this path on purpose — this is generic Coil image
+ * configuration (placeholder / caches / Data Saver downscale), not
+ * AniList code, and `MainActivity` imports it from here. The AniList
+ * client, service and DTOs around it are deleted; only this file stays
+ * in the `anilist` package. (Moving it to `data.remote.common` would
+ * mean a one-line import fix in `MainActivity` — the coordinator may
+ * still do that later; the file itself needs no change either way.)
+ */
 object CoilImageConfig {
   @Volatile var isDataSaverEnabled: Boolean = false
 
@@ -43,7 +52,7 @@ object CoilImageConfig {
             Interceptor { chain ->
               val request = chain.request
               // m-D12: the Data Saver 360x540 downscale applies ONLY to cover
-              // thumbnails (AniList cover URLs contain "/cover/"). Banners and
+              // thumbnails (AniList cover URLs contained "/cover/"). Banners and
               // every other image keep full resolution — the old code resized
               // all of them, including hero banners.
               val shouldDownscale =
@@ -68,10 +77,16 @@ object CoilImageConfig {
   }
 
   /**
-   * Cover/poster thumbnails are the only images Data Saver may shrink. AniList
-   * serves covers under ".../cover/..." and banners under ".../banner/...";
-   * anything else (episode thumbnails from streaming sites, unknown hosts) is
-   * left untouched rather than guessed at.
+   * Cover/poster thumbnails are the only images Data Saver may shrink.
+   * 1.0.10: the "/cover/" check is the old AniList-URL heuristic —
+   * AniList served covers under ".../cover/..." and banners under
+   * ".../banner/...". Source posters (Filmjoo / Animex / Bolbol Jan)
+   * do not use that path, so the downscale currently almost never
+   * triggers; anything else (episode thumbnails from streaming sites,
+   * unknown hosts) is left untouched rather than guessed at. If Data
+   * Saver downscaling is wanted for source posters, it needs a signal
+   * from the image request itself (e.g. its requested size), not a URL
+   * substring — see REPORT.md.
    */
   private fun isCoverThumbnail(data: Any?): Boolean {
     val url = data as? String ?: return false
