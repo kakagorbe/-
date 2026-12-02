@@ -86,7 +86,6 @@ class SearchViewModel(
 
   private data class FilterCriteria(
     val chip: SearchFilterChip = SearchFilterChip.ALL,
-    val format: SearchFormatFilter = SearchFormatFilter.ALL,
     val status: SearchStatusFilter = SearchStatusFilter.ALL,
     val year: Int? = null,
   )
@@ -249,12 +248,10 @@ class SearchViewModel(
     criteriaFlow.update { it.copy(chip = filter) }
   }
 
-  fun selectFormat(format: SearchFormatFilter) {
-    if (_uiState.value.selectedFormat == format) return
-    nextPageJob?.cancel()
-    _uiState.update { it.copy(selectedFormat = format) }
-    criteriaFlow.update { it.copy(format = format) }
-  }
+  // 1.0.10: the format filter is gone (no source equivalent — see
+  // SearchModels.kt), so there is no selectFormat any more. Status +
+  // year are the only advanced filters, and both are honoured by the
+  // source calls below.
 
   fun selectStatus(status: SearchStatusFilter) {
     if (_uiState.value.selectedStatus == status) return
@@ -278,14 +275,12 @@ class SearchViewModel(
     nextPageJob?.cancel()
     _uiState.update {
       it.copy(
-        selectedFormat = SearchFormatFilter.ALL,
         selectedStatus = SearchStatusFilter.ALL,
         selectedYear = null,
       )
     }
     criteriaFlow.update {
       it.copy(
-        format = SearchFormatFilter.ALL,
         status = SearchStatusFilter.ALL,
         year = null,
       )
@@ -318,7 +313,6 @@ class SearchViewModel(
     val capturedCriteria =
       FilterCriteria(
         chip = state.selectedFilter,
-        format = state.selectedFormat,
         status = state.selectedStatus,
         year = state.selectedYear,
       )
@@ -338,7 +332,6 @@ class SearchViewModel(
         val stillCurrent =
           current.query == capturedQuery &&
             current.selectedFilter == capturedCriteria.chip &&
-            current.selectedFormat == capturedCriteria.format &&
             current.selectedStatus == capturedCriteria.status &&
             current.selectedYear == capturedCriteria.year
         if (!stillCurrent) {
@@ -376,12 +369,63 @@ class SearchViewModel(
         items.filter { it.status == AnimeStatus.FINISHED }
     }
 
+  // 1.0.10: the source home feeds, cached across pages of one preset
+  // load. The repo itself caches successful feeds for 5 minutes, so
+  // this is only about not re-slicing the same lists twice in a row.
+  private var cachedHomeFeeds: AnimeRepository.SourceHomeFeeds? = null
+
+  /**
+   * 1.0.10: one page of a preset (discover) list, sliced from the
+   * source home feeds. The feeds carry the whole list — there is no
+   * server paging for presets — so page 1 returns the list and any
+   * later page is empty with hasNextPage = false.
+   */
+  private suspend fun fetchPresetPage(
+    preset: SearchPreset,
+    page: Int,
+  ): NetworkResult<com.example.domain.model.PagedAnimeResult> {
+    val feeds =
+      cachedHomeFeeds
+        ?: when (val result = animeRepository.getSourceHomeFeeds()) {
+          is NetworkResult.Success -> {
+            cachedHomeFeeds = result.data
+            result.data
+          }
+          is NetworkResult.Error -> return NetworkResult.Error(result.failure)
+        }
+    val items =
+      if (page <= 1) {
+        when (preset) {
+          SearchPreset.TRENDING -> feeds.trending
+          SearchPreset.LATEST -> feeds.latest
+          SearchPreset.TOP_RATED -> feeds.topRated
+          SearchPreset.WEEKLY_RELEASE -> feeds.weekly
+          SearchPreset.AIRING -> feeds.airing
+          SearchPreset.COMPLETED -> feeds.completed
+          // GENRE never reaches here (it goes through browseAnime below).
+          SearchPreset.GENRE -> emptyList()
+        }
+      } else {
+        emptyList()
+      }
+    return NetworkResult.Success(
+      com.example.domain.model.PagedAnimeResult(
+        items = items,
+        currentPage = page,
+        lastPage = 1,
+        hasNextPage = false,
+      )
+    )
+  }
+
   private suspend fun fetchPageForState(
     query: String,
     criteria: FilterCriteria,
     page: Int,
   ): NetworkResult<com.example.domain.model.PagedAnimeResult> {
     val genreFilter = initialGenre.takeIf { initialPreset == SearchPreset.GENRE && it.isNotBlank() }
+    // 1.0.10: CURRENT_SEASON is a status now — the sources have no
+    // season concept, so it means "currently airing" (RELEASING).
     val chipStatus =
       when (criteria.chip) {
         SearchFilterChip.CURRENT_SEASON,
@@ -389,59 +433,46 @@ class SearchViewModel(
         SearchFilterChip.COMPLETED -> "FINISHED"
         else -> null
       }
-    val effectiveStatus = criteria.status.aniListStatus ?: chipStatus
-    val effectiveFormat = criteria.format.aniListFormat
+    val effectiveStatus = criteria.status.statusKey ?: chipStatus
     val effectiveYear = criteria.year
-    val hasServerFilters =
-      effectiveStatus != null || effectiveFormat != null || effectiveYear != null
+    val hasServerFilters = effectiveStatus != null || effectiveYear != null
 
     return when {
       query.isNotBlank() ->
+        // 1.0.10: source search (Filmjoo + Animex + Bolbol, merged by
+        // the repo). Format is not passed: no source can filter on it.
         animeRepository.searchAnime(
           query = query,
           genre = genreFilter,
-          format = effectiveFormat,
           status = effectiveStatus,
           seasonYear = effectiveYear,
           page = page,
         )
+      initialPreset == SearchPreset.GENRE && initialGenre.isNotBlank() ->
+        // 1.0.10: a genre preset is a source browse filtered by that
+        // (Persian) genre name, plus any status/year the user picked.
+        animeRepository.browseAnime(
+          status = effectiveStatus,
+          seasonYear = effectiveYear,
+          genre = genreFilter,
+          page = page,
+        )
       hasServerFilters -> {
         val sort =
-          when {
-            criteria.chip == SearchFilterChip.CURRENT_SEASON -> listOf("UPDATED_AT_DESC")
-            initialPreset == SearchPreset.TOP_RATED -> listOf("SCORE_DESC", "POPULARITY_DESC")
-            initialPreset == SearchPreset.LATEST -> listOf("UPDATED_AT_DESC")
+          when (initialPreset) {
+            SearchPreset.TOP_RATED -> listOf("SCORE_DESC")
+            SearchPreset.LATEST -> listOf("START_DATE_DESC")
             else -> listOf("POPULARITY_DESC")
           }
-        // "Current season" is a real season, not a status: pass the season
-        // and year computed from the device date. AIRING stays status-only.
-        val (currentSeason, currentYear) =
-          if (criteria.chip == SearchFilterChip.CURRENT_SEASON) currentSeasonAndYear()
-          else null to null
         animeRepository.browseAnime(
           sort = sort,
           status = effectiveStatus,
-          format = effectiveFormat,
-          season = currentSeason,
-          seasonYear = currentYear ?: effectiveYear,
+          seasonYear = effectiveYear,
           genre = genreFilter,
           page = page,
         )
       }
-      initialPreset == SearchPreset.GENRE && initialGenre.isNotBlank() ->
-        animeRepository.getAnimeByGenre(genre = initialGenre, page = page)
-      initialPreset == SearchPreset.LATEST ->
-        animeRepository.getLatestUpdatingAnime(page = page)
-      initialPreset == SearchPreset.TOP_RATED ->
-        animeRepository.getTopRatedAnime(page = page)
-      initialPreset == SearchPreset.WEEKLY_RELEASE ->
-        animeRepository.getWeeklyReleaseAnime(page = page)
-      initialPreset == SearchPreset.AIRING ->
-        animeRepository.getAiringAnime(page = page)
-      initialPreset == SearchPreset.COMPLETED ->
-        animeRepository.getCompletedAnime(page = page)
-      else ->
-        animeRepository.getTrendingAnime(page = page)
+      else -> fetchPresetPage(initialPreset, page)
     }
   }
 
