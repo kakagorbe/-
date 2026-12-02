@@ -2,6 +2,7 @@ package com.example.data.remote.common
 
 import android.os.SystemClock
 import com.example.data.remote.anilist.AniListApiService
+import com.example.data.remote.common.executeCancellable
 import com.example.data.remote.streaming.AnimexApiClient
 import com.example.data.remote.streaming.BolbolJanClient
 import com.example.data.remote.streaming.FilmjooApiClient
@@ -167,7 +168,14 @@ object ConnectivityProbe {
       )
     }
 
-  private fun runHttp(target: ProbeTarget): HttpAttempt {
+  /**
+   * 1.0.6: cancellable execution — leaving Settings mid-probe cancels
+   * the in-flight call at once instead of waiting out the 10 s timeout.
+   * Only the status code is read; the body is never consumed. The 10 s
+   * timeouts on [probeClient] stay as the bound for a call that is not
+   * cancelled. DNS stays best-effort (see the class KDoc).
+   */
+  private suspend fun runHttp(target: ProbeTarget): HttpAttempt {
     return try {
       val requestBuilder =
         Request.Builder()
@@ -179,7 +187,7 @@ object ConnectivityProbe {
             .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
         } ?: requestBuilder.get().build()
-      probeClient.newCall(request).execute().use { response ->
+      probeClient.executeCancellable(request).use { response ->
         val code = response.code
         HttpAttempt(
           code = code,
