@@ -3,6 +3,7 @@ package com.example.data.remote.streaming
 import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.common.SourceHostRegistry
 import com.example.data.remote.common.fetchTextCancellable
+import com.example.data.remote.common.replacePrefix
 import com.example.data.remote.common.safeNetworkCall
 import com.example.domain.model.Anime
 import com.example.domain.model.AnimeCharacter
