@@ -1,5 +1,8 @@
 package com.example.data.remote.common
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.SystemClock
 import com.example.data.remote.anilist.AniListApiService
 import com.example.data.remote.common.executeCancellable
@@ -128,6 +131,25 @@ object ConnectivityProbe {
       .callTimeout(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
       .build()
   }
+
+  /**
+   * 1.0.9: true when the device has an active network with internet
+   * capability. Answers a different question than [runAll]: the probe
+   * says whether a server answers, this says whether the device is
+   * online at all. Home uses it to tell "the device is offline" apart
+   * from "the info server is unreachable": only the first may show the
+   * "no internet" message. Needs ACCESS_NETWORK_STATE (already
+   * declared). Never throws.
+   */
+  fun isDeviceOnline(context: Context): Boolean =
+    runCatching {
+      val manager =
+        context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+          ?: return@runCatching false
+      val network = manager.activeNetwork ?: return@runCatching false
+      val capabilities = manager.getNetworkCapabilities(network) ?: return@runCatching false
+      capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(false)
 
   /** Probes all four endpoints in parallel; results keep target order. */
   suspend fun runAll(): List<ConnectivityProbeResult> =
