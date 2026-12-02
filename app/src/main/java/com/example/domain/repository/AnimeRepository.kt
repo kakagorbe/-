@@ -104,18 +104,16 @@ interface AnimeRepository {
 
   /**
    * 1.0.2: whether this anime is playable in at least one streaming source.
-   * Used to keep home/browse/search lists exactly to what the sources carry,
-   * so the user never opens an anime that cannot play.
    *
-   * How it works: the anime's cached title mappings (if any) plus its
-   * AniList titles are probed against the sources in priority order, asking
-   * for episode 1; the first source that returns a link wins. The answer is
-   * cached in memory for [PLAYABILITY_CACHE_TTL_HOURS] hours per anime id —
-   * a probe is up to 4 network calls, so lists must NOT call this eagerly
-   * for every item (e.g. while scrolling); call it lazily for visible items
-   * only, and reuse the result while the list is on screen. A `true` means
-   * "episode 1 exists somewhere"; later episodes are resolved on demand and
-   * may still fail individually.
+   * 1.0.6 — HONEST STUB, no network: the 1.0.4 home-probe removal left
+   * this method with no callers, and the implementation
+   * ([AnimeRepositoryImpl.isPlayableInSources]) always returns `true`
+   * without touching the network. Playability is decided only by
+   * resolving at tap time now; lists show metadata as-is. The KDoc
+   * below used to describe a real probe (episode 1 against the sources
+   * in priority order, cached per anime id) — that behaviour is gone,
+   * so do not rely on this method to filter anything. Delete it together
+   * with the interface method when the interface is next touched.
    */
   suspend fun isPlayableInSources(anime: Anime): Boolean
 
@@ -138,7 +136,12 @@ interface AnimeRepository {
   )
 
   companion object {
-    /** In-memory TTL for [isPlayableInSources] results, in hours. */
+    /**
+     * 1.0.6: kept only for history — no implementation caches anything
+     * any more (see [isPlayableInSources]: the probe is gone and the
+     * implementation always answers `true` without network). Do not use
+     * this as a real TTL; delete it together with the method.
+     */
     const val PLAYABILITY_CACHE_TTL_HOURS = 6L
   }
 }
