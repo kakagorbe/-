@@ -192,6 +192,10 @@
     <string name="settings_theme_emerald">زمردی</string>
     <string name="settings_theme_crimson">زرشکی سینمایی</string>
     <string name="settings_theme_blend">ترکیبی</string>
+    <string name="settings_theme_gold">طلایی گرم</string>
+    <string name="settings_theme_emerald_cinema">زمردی سینمایی</string>
+    <string name="settings_theme_violet">بنفش شبانه</string>
+    <string name="settings_theme_ocean">اقیانوس آرام</string>
 
     <string name="settings_label_font">فونت رابط کاربری</string>
     <string name="settings_label_language">زبان</string>
@@ -291,7 +295,6 @@
 
     <string name="unit_mb">مگابایت</string>
     <string name="unit_kb">کیلوبایت</string>
-    <string name="continue_watched_percent">%1$s٪ تماشاشده</string>
     <string name="player_error_default">خطا در بارگذاری جریان ویدئو</string>
     <string name="player_buffering_timeout">پخش گیر کرده است؛ اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.</string>
     <string name="player_buffering_timeout_fallback">بارگذاری ویدئو طول کشید؛ در حال تلاش با کیفیت دیگر…</string>
@@ -437,11 +440,17 @@
     <string name="cd_unlock">باز کردن قفل</string>
     <string name="player_lock">قفل</string>
 
-    <string name="details_continue_playback">ادامه پخش</string>
-    <string name="details_episode_watched">دیده شده</string>
-    <string name="details_last_watched_episode">آخرین قسمت دیده‌شده</string>
-    <string name="details_highest_watched">تا قسمت %1$s دیده شده</string>
-    <string name="details_highest_watched_season">تا %1$s، قسمت %2$s دیده شده</string>
+    <string name="details_last_watched_episode_short">آخرین قسمت: %1$s</string>
+    <string name="details_episode_not_watched">دیده نشده</string>
+    <string name="details_episode_watched_state">✓ دیده شده</string>
+    <string name="details_episode_watching_state">در حال تماشا — %1$s٪</string>
+    <string name="details_episode_size_mb">حجم %1$s مگ</string>
+    <string name="details_episode_size_gb">حجم %1$s گیگ</string>
+    <string name="details_episode_size_kb">حجم %1$s کیلوبایت</string>
+    <string name="details_episode_size_b">حجم %1$s بایت</string>
+    <string name="details_continue_banner_title">ادامه تماشا — قسمت %1$s</string>
+    <string name="details_continue_banner_subtitle">%1$s٪ دیده شده · %2$s دقیقه مونده</string>
+    <string name="details_continue_banner_subtitle_percent">%1$s٪ دیده شده</string>
     <string name="details_report_broken_link">گزارش لینک خراب</string>
     <string name="details_report_broken_link_done">گزارشت ثبت شد، ممنون</string>
     <string name="details_report_broken_link_failed">ثبت گزارش ناموفق بود؛ دوباره تلاش کنید.</string>
@@ -485,8 +494,6 @@
     <string name="details_countdown_hours_only">%1$s ساعت</string>
     <string name="details_countdown_minutes_only">%1$s دقیقه</string>
     <string name="details_countdown_soon">به‌زودی</string>
-    <string name="details_trailer_title">تریلر</string>
-    <string name="details_trailer_watch">تماشای تریلر</string>
     <string name="details_characters_title">شخصیت‌ها</string>
     <string name="details_character_main">اصلی</string>
     <string name="details_character_supporting">فرعی</string>
