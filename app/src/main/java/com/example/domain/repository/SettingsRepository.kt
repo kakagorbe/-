@@ -1,5 +1,6 @@
 package com.example.domain.repository
 
+import com.example.domain.model.AppAudioLanguage
 import com.example.domain.model.AppFontStyle
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
@@ -20,6 +21,9 @@ interface SettingsRepository {
   suspend fun updateNumberFormatMode(mode: NumberFormatMode)
 
   suspend fun updateDefaultQuality(quality: DefaultStreamQuality)
+
+  // 1.0.11: preferred anime audio language (Japanese original by default).
+  suspend fun updateAudioLanguage(language: AppAudioLanguage)
 
   suspend fun updateAutoPlayNextEpisode(enabled: Boolean)
 
