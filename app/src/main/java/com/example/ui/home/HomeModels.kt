@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import com.example.R
 import com.example.domain.model.Anime
 import com.example.domain.model.ContinueWatchingProgress
+import com.example.domain.repository.EpisodeProgress
 
 data class AnimeGenreOption(
   val aniListGenre: String?,
@@ -39,6 +40,58 @@ data class AnimeGenreOption(
   }
 }
 
+/**
+ * 1.0.5: one "next up" entry — the episode after the last watched one
+ * of a started anime. Derived from continue-watching + episode count
+ * (see [buildNextUpItems]); it carries no progress of its own, only
+ * the next episode number. Tapping it opens the anime's details
+ * screen, where that episode is one tap away.
+ */
+data class NextUpItem(
+  val animeId: Int,
+  val animeTitle: String,
+  val coverImageUrl: String?,
+  val nextEpisodeNumber: Int,
+  /** Total episode count when known (watchlist / feeds), null when unknown. */
+  val totalEpisodes: Int?,
+)
+
+/**
+ * 1.0.5: builds the "next up" row from continue-watching + episode
+ * count — pure, so the rule is testable without a ViewModel.
+ *
+ * An anime appears here only when its current continue-watching
+ * episode counts as watched (>= [EpisodeProgress.WATCHED_THRESHOLD_PERCENT]%,
+ * read-time only): then the next episode is `episodeNumber + 1`. An
+ * anime whose current episode is only part-watched stays in
+ * "continue watching" only — the two rows never duplicate each other.
+ * When the total count is known and the next episode would be past
+ * it, the anime is done and is left out (fully-watched series do not
+ * get a phantom next episode). When the total is unknown the entry
+ * is kept — the details screen shows the truth.
+ */
+fun buildNextUpItems(
+  continueWatching: List<ContinueWatchingProgress>,
+  episodesCountByAnimeId: Map<Int, Int?>,
+): List<NextUpItem> =
+  continueWatching
+    .filter { it.progressFraction * 100f >= EpisodeProgress.WATCHED_THRESHOLD_PERCENT }
+    .mapNotNull { progress ->
+      val nextEpisode = progress.episodeNumber + 1
+      val total = episodesCountByAnimeId[progress.animeId]
+      if (total != null && nextEpisode > total) return@mapNotNull null
+      NextUpItem(
+        animeId = progress.animeId,
+        animeTitle = progress.animeTitle,
+        coverImageUrl = progress.coverImageUrl,
+        nextEpisodeNumber = nextEpisode,
+        totalEpisodes = total,
+      )
+    }
+    .sortedByDescending { item ->
+      continueWatching.firstOrNull { it.animeId == item.animeId }?.updatedAtEpochMs ?: 0L
+    }
+
 data class HomeUiState(
   val isInitialLoading: Boolean = true,
   val isGenreLoading: Boolean = false,
@@ -53,6 +106,10 @@ data class HomeUiState(
   val genreFilteredItems: List<Anime> = emptyList(),
   val selectedGenre: AnimeGenreOption = AnimeGenreOption.defaultGenres.first(),
   val continueWatching: List<ContinueWatchingProgress> = emptyList(),
+  // 1.0.5: "next up" row — episodes after the last watched one of
+  // started anime (see buildNextUpItems). Separate from continue
+  // watching: an anime is in exactly one of the two rows.
+  val nextUpItems: List<NextUpItem> = emptyList(),
   val watchlistIds: Set<Int> = emptySet(),
   // Feed-level error (shown only when there is nothing to show at all).
   val feedErrorMessage: String? = null,
