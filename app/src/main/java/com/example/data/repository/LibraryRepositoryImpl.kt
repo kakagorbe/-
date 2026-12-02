@@ -11,6 +11,7 @@ import com.example.domain.model.Anime
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.model.TitleMapping
 import com.example.domain.model.WatchlistAnime
+import com.example.domain.model.WatchlistStatus
 import com.example.domain.repository.EpisodeProgress
 import com.example.domain.repository.LibraryRepository
 import kotlinx.coroutines.flow.Flow
@@ -44,6 +45,16 @@ class LibraryRepositoryImpl(
 
   override suspend fun removeFromWatchlist(animeId: Int) {
     watchlistDao.deleteByAnimeId(animeId)
+  }
+
+  // 1.0.5: library status. observe maps the stored raw name back to the
+  // enum (unknown values fall back to PLANNING in fromRaw); the flow
+  // emits null when the anime has no watchlist row at all.
+  override fun observeWatchlistStatus(animeId: Int): Flow<WatchlistStatus?> =
+    watchlistDao.observeLibraryStatus(animeId).map { it?.let(WatchlistStatus::fromRaw) }
+
+  override suspend fun setWatchlistStatus(animeId: Int, status: WatchlistStatus) {
+    watchlistDao.updateLibraryStatus(animeId, status.raw)
   }
 
   override suspend fun setEpisodeNotifications(animeId: Int, enabled: Boolean) {
