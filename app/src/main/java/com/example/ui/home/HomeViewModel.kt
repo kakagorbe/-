@@ -29,6 +29,11 @@ class HomeViewModel(
   // 1.0.3: when the home feeds were last loaded (see refreshOnReturn).
   private var lastFeedsLoadedAtMs = 0L
   private var genreJob: Job? = null
+  // 1.0.5: total episode counts by anime id, merged from the watchlist
+  // (which stores them) and the feed items. Drives the "next up" row:
+  // a next episode past the total means the series is fully watched.
+  // Unknown totals stay absent (null) — never guessed.
+  private var episodesCountByAnimeId: Map<Int, Int?> = emptyMap()
 
   init {
     observeLibraryData()
@@ -41,13 +46,22 @@ class HomeViewModel(
           libraryRepository.observeContinueWatching(limit = 12),
           libraryRepository.observeWatchlist(),
         ) { continueList, watchlist ->
-          continueList to watchlist.map { it.animeId }.toSet()
+          continueList to watchlist
         }
-        .collect { (continueList, watchlistIds) ->
+        .collect { (continueList, watchlist) ->
+          // 1.0.5: watchlist rows carry the stored episode counts.
+          // Only known counts are merged — a null count must never
+          // erase a count learned from the feeds.
+          episodesCountByAnimeId =
+            episodesCountByAnimeId +
+              watchlist
+                .filter { it.episodesCount != null }
+                .associate { it.animeId to it.episodesCount }
           _uiState.update {
             it.copy(
               continueWatching = continueList,
-              watchlistIds = watchlistIds,
+              watchlistIds = watchlist.map { item -> item.animeId }.toSet(),
+              nextUpItems = buildNextUpItems(continueList, episodesCountByAnimeId),
             )
           }
         }
@@ -137,6 +151,14 @@ class HomeViewModel(
                 completed.isNotEmpty()
 
             val newHeroItems = trending.take(6)
+            // 1.0.5: feed items carry episode counts too — merge them
+            // into the "next up" source of truth, then rebuild the row
+            // (the continue list itself did not change here).
+            val feedCounts =
+              (trending + latest + topRated + weekly + airing + completed)
+                .filter { it.episodesCount != null }
+                .associate { it.id to it.episodesCount }
+            episodesCountByAnimeId = episodesCountByAnimeId + feedCounts
             state.copy(
               isInitialLoading = false,
               heroItems = newHeroItems,
@@ -153,6 +175,7 @@ class HomeViewModel(
               completedItems = completed,
               failedSections = failedSections,
               feedErrorMessage = if (!hasAnyContent) firstError else null,
+              nextUpItems = buildNextUpItems(state.continueWatching, episodesCountByAnimeId),
             )
           }
           // 1.0.3: mark the load time (see refreshOnReturn).
