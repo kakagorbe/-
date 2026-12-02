@@ -3,66 +3,49 @@ package com.example.domain.repository
 import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.streaming.ResolvedStreamsResult
 import com.example.data.remote.streaming.StreamAudioType
+import com.example.data.remote.streaming.StreamingSource
 import com.example.domain.model.Anime
 import com.example.domain.model.PagedAnimeResult
 
 interface AnimeRepository {
 
   /**
-   * 1.0.9: home lists built from the streaming sources, used ONLY when
-   * AniList fails (see [getSourceHomeFeeds]). The three sections map to
-   * the Home feed's trending / latest / top-rated rows; the other rows
-   * (weekly, airing, completed) have no source equivalent and stay
-   * failed with their per-section retry.
+   * 1.0.10: the six home sections — the PRIMARY home call, built entirely
+   * from the streaming sources (Animex; see DESIGN.md §2). Mapping, all
+   * Animex:
+   * - trending = home.popular_week; latest = home.latest_episodes;
+   * - topRated = items?sort=rating, page 1;
+   * - weekly = schedule flattened (day order as returned, deduped by id);
+   * - airing = items?airing=airing, page 1;
+   * - completed = items?airing=ended, page 1.
+   *
+   * [featured] is not a section: it carries the home `featured` list so
+   * the Home hero can use its first item (the six lists above do not
+   * include it). A section that fails comes back as an empty list — the
+   * whole call fails only when ALL sections fail.
    */
   data class SourceHomeFeeds(
     val trending: List<Anime>,
     val latest: List<Anime>,
     val topRated: List<Anime>,
+    val weekly: List<Anime>,
+    val airing: List<Anime>,
+    val completed: List<Anime>,
+    val featured: List<Anime> = emptyList(),
   )
 
-  suspend fun getTrendingAnime(
-    page: Int = 1,
-    forceRefresh: Boolean = false,
-  ): NetworkResult<PagedAnimeResult>
-
-  suspend fun getLatestUpdatingAnime(
-    page: Int = 1,
-    forceRefresh: Boolean = false,
-  ): NetworkResult<PagedAnimeResult>
-
-  suspend fun getTopRatedAnime(
-    page: Int = 1,
-    forceRefresh: Boolean = false,
-  ): NetworkResult<PagedAnimeResult>
-
-  suspend fun getAnimeByGenre(
-    genre: String,
-    page: Int = 1,
-    forceRefresh: Boolean = false,
-  ): NetworkResult<PagedAnimeResult>
-
-  suspend fun getWeeklyReleaseAnime(
-    page: Int = 1,
-    forceRefresh: Boolean = false,
-  ): NetworkResult<PagedAnimeResult>
-
-  suspend fun getAiringAnime(
-    page: Int = 1,
-    forceRefresh: Boolean = false,
-  ): NetworkResult<PagedAnimeResult>
-
-  suspend fun getCompletedAnime(
-    page: Int = 1,
-    forceRefresh: Boolean = false,
-  ): NetworkResult<PagedAnimeResult>
-
   /**
-   * 1.0.2: [genres] is the server-side multi-genre filter — AniList
-   * `genre_in` applies a real AND across the whole result set, so an anime
-   * must carry ALL listed genres. [genre] is kept only so existing
-   * single-genre callers keep compiling; when both are given, [genres]
-   * wins. Pass null (or an empty list) for "no genre filter".
+   * 1.0.10: browse on Animex `/items` (AniList is gone). [sort] mapping:
+   * SCORE_DESC / POPULARITY_DESC -> `sort=rating` (Animex has no
+   * popularity sort — rating is the closest server sort);
+   * START_DATE_DESC / TRENDING_DESC -> `sort=latest` (Animex has no
+   * trending sort — latest is the closest server sort). [status]
+   * RELEASING -> `airing=airing`, FINISHED -> `airing=ended`. [genre]
+   * (first of [genres]/[genre], Persian) -> `genre=`; [seasonYear] ->
+   * `year=`. [format], [season] and [genreNotIn] have NO source
+   * equivalent — they are ignored server-side (and the Browse UI hides
+   * the format + season filter chips rather than faking them). Pagination
+   * comes from the server's `meta.total_pages`.
    */
   suspend fun browseAnime(
     sort: List<String> = listOf("POPULARITY_DESC"),
@@ -72,13 +55,24 @@ interface AnimeRepository {
     season: String? = null,
     genre: String? = null,
     genres: List<String>? = null,
-    // 1.0.5 (coordinator glue, group F's server-side exclusion): genres
-    // to exclude, server-side via FEED_QUERY $genreNotIn.
     genreNotIn: List<String>? = null,
     page: Int = 1,
     forceRefresh: Boolean = false,
   ): NetworkResult<PagedAnimeResult>
 
+  /**
+   * 1.0.10: parallel Filmjoo + Animex + Bolbol Jan search, merged into ONE
+   * list (dedupe by normalized title, canonical entry priority Filmjoo >
+   * Animex > Bolbol, losers' titles join synonyms). Every hit is a real
+   * [Anime] with its source id (see
+   * [com.example.data.remote.streaming.SourceIds]) — no AniList resolve.
+   * Persian queries go straight to the sources (they carry Persian titles
+   * natively). Page > 1 repeats the same merge (dedupe within the page
+   * only). [genre]/[format]/[status]/[seasonYear]/[sort] are applied
+   * client-side only where the hit carries the field (year on Animex
+   * hits); the rest are ignored — search hits carry no genres and no
+   * airing status, so those two filters cannot apply here.
+   */
   suspend fun searchAnime(
     query: String,
     genre: String? = null,
@@ -90,23 +84,40 @@ interface AnimeRepository {
     forceRefresh: Boolean = false,
   ): NetworkResult<PagedAnimeResult>
 
+  /**
+   * 1.0.10: details dispatched on the id's source (see
+   * [com.example.data.remote.streaming.SourceIds.kindOf]):
+   * - FILMJOO: metadata from a fresh Filmjoo search hit + real episodes
+   *   from the episodes API (seasons probed 1..N, cap 10).
+   * - ANIMEX: `fetchItemDetails` + real episodes from `download_groups`
+   *   (1..aired when the groups are absent); trailer/characters from
+   *   `/extras` when present (best-effort).
+   * - BOLBOL_JAN: `fetchPostDetails` (title/thumb/year/imdb/genres +
+   *   episode list parsed from post-page links).
+   * - LEGACY_ANILIST (id > 0, e.g. an old watchlist row): the title is
+   *   looked up from the watchlist row / title mappings and source-
+   *   searched; the matched source Anime (its negative id) is returned.
+   *   No title found -> Error NotFound. Nothing is invented.
+   * - Unknown negative id -> Error NotFound.
+   *
+   * [forceRefresh] is accepted for signature compatibility; details are
+   * fetched fresh on every call (no per-item cache in the repository).
+   */
   suspend fun getAnimeDetails(
     animeId: Int,
     forceRefresh: Boolean = false,
   ): NetworkResult<Anime>
 
   /**
-   * 1.0.9: Home fallback — the home lists rebuilt from the streaming
-   * sources (today: the Animex home feed) for when AniList is
-   * unreachable from the user's network. The AniList path stays primary;
-   * callers try this only when every AniList home feed failed, so a
-   * phone that is online never shows "no internet" for an unreachable
-   * info server. The returned items carry negative ids (see
-   * `AnimexHomeItem.toDomainAnime`); tapping one rebuilds its details
-   * from the same source via [getAnimeDetails]. Never throws: any
-   * failure is a [NetworkResult.Error].
+   * 1.0.10: the primary home call (see [SourceHomeFeeds]). The last
+   * successful result is cached in memory for 5 minutes; [forceRefresh]
+   * bypasses the cache. Any section failing comes back as an empty list
+   * (per-section retry in the UI); the whole call fails only if ALL
+   * sections fail. Never throws: any failure is a [NetworkResult.Error].
    */
-  suspend fun getSourceHomeFeeds(): NetworkResult<SourceHomeFeeds>
+  suspend fun getSourceHomeFeeds(
+    forceRefresh: Boolean = false,
+  ): NetworkResult<SourceHomeFeeds>
 
   /**
    * Resolves playable (Persian-subtitled) links for one episode.
@@ -117,31 +128,23 @@ interface AnimeRepository {
    * parameter (and the dub/sub choice dialog) and call this with no audio
    * argument; until then callers may pass anything, including the
    * deprecated PERSIAN_DUB, and still get sub links back.
+   *
+   * 1.0.10: [excludedSources] skips those sources during the probe
+   * (player source-level fallback: after the buffering watchdog exhausts
+   * a source's quality fallbacks, the same episode is re-resolved with
+   * that source excluded). `attemptedSources` in the result still lists
+   * all enabled sources, not the excluded ones.
    */
   suspend fun resolveEpisodeStreams(
     anime: Anime,
     episodeNumber: Int,
     audioType: StreamAudioType,
-    // 1-based position of this anime among its season chain (AniList
+    // 1-based position of this anime among its season chain (source
     // relations), when the caller knows it — sources with per-season
     // catalogues (Bolbol Jan) filter on it. Null means "unknown".
     seasonNumber: Int? = null,
+    excludedSources: Set<StreamingSource> = emptySet(),
   ): NetworkResult<ResolvedStreamsResult>
-
-  /**
-   * 1.0.2: whether this anime is playable in at least one streaming source.
-   *
-   * 1.0.6 — HONEST STUB, no network: the 1.0.4 home-probe removal left
-   * this method with no callers, and the implementation
-   * ([AnimeRepositoryImpl.isPlayableInSources]) always returns `true`
-   * without touching the network. Playability is decided only by
-   * resolving at tap time now; lists show metadata as-is. The KDoc
-   * below used to describe a real probe (episode 1 against the sources
-   * in priority order, cached per anime id) — that behaviour is gone,
-   * so do not rely on this method to filter anything. Delete it together
-   * with the interface method when the interface is next touched.
-   */
-  suspend fun isPlayableInSources(anime: Anime): Boolean
 
   /**
    * 1.0.2: stores a "broken link" report for an episode that would not play.
@@ -160,14 +163,4 @@ interface AnimeRepository {
     sourceName: String?,
     streamUrl: String?,
   )
-
-  companion object {
-    /**
-     * 1.0.6: kept only for history — no implementation caches anything
-     * any more (see [isPlayableInSources]: the probe is gone and the
-     * implementation always answers `true` without network). Do not use
-     * this as a real TTL; delete it together with the method.
-     */
-    const val PLAYABILITY_CACHE_TTL_HOURS = 6L
-  }
 }
