@@ -143,10 +143,8 @@ fun SearchScreen(
 
     SearchAdvancedFiltersPanel(
       visible = uiState.isAdvancedFiltersExpanded,
-      selectedFormat = uiState.selectedFormat,
       selectedStatus = uiState.selectedStatus,
       selectedYear = uiState.selectedYear,
-      onSelectFormat = viewModel::selectFormat,
       onSelectStatus = viewModel::selectStatus,
       onSelectYear = viewModel::selectYear,
       onResetFilters = viewModel::resetAdvancedFilters,
@@ -211,7 +209,6 @@ fun SearchScreen(
       // Scroll back to the top when the user commits a filter/preset change.
       LaunchedEffect(
         uiState.selectedFilter,
-        uiState.selectedFormat,
         uiState.selectedStatus,
         uiState.selectedYear,
         uiState.activePreset,
