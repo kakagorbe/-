@@ -58,6 +58,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -88,7 +92,10 @@ import com.example.ui.home.components.rememberNeonPulseAlpha
 import com.example.ui.home.components.tilt3DCard
 import com.example.ui.home.components.toPersianNumber
 import com.example.ui.home.components.toPersianDigitsString
+import com.example.ui.theme.EpisodeCardStyle
 import com.example.ui.theme.LocalMehrColors
+import com.example.ui.theme.LocalMehrThemeStyle
+import com.example.ui.theme.themeTexture
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -404,7 +411,24 @@ fun DetailsEpisodeCard(
   modifier: Modifier = Modifier,
 ) {
   val mehrColors = LocalMehrColors.current
-  val cardShape = RoundedCornerShape(18.dp)
+  // 1.0.13 (Phase 3): the episode card is per-theme now — ticket
+  // (Royal / Emerald Cinema), clipped + glow (Crimson / Neon),
+  // glass (Violet / Glass), sticker (Manga). Only the card's
+  // framing changes; the play/download/report behaviour is the same.
+  val themeStyle = LocalMehrThemeStyle.current
+  val cardShape = themeStyle.episodeCardShape
+  val cardBorder =
+    when (themeStyle.episodeCardStyle) {
+      EpisodeCardStyle.TICKET -> BorderStroke(1.dp, mehrColors.goldAccent.copy(alpha = 0.6f))
+      EpisodeCardStyle.CLIPPED ->
+        BorderStroke(
+          1.dp,
+          (themeStyle.glowColor ?: MaterialTheme.colorScheme.primary).copy(alpha = 0.8f),
+        )
+      EpisodeCardStyle.GLASS -> BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
+      EpisodeCardStyle.STICKER -> BorderStroke(1.6.dp, Color.White)
+      EpisodeCardStyle.STANDARD -> BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.36f))
+    }
   // 1.0.2: "ادامه پخش + X٪" / "دیده شده" for this episode. Completed
   // = >= 85% (EpisodeProgress.WATCHED_THRESHOLD_PERCENT, 1.0.5 —
   // read-time only, the stored position is never rewritten).
@@ -417,6 +441,20 @@ fun DetailsEpisodeCard(
         .fillMaxWidth()
         .padding(horizontal = 16.dp)
         .minimumInteractiveComponentSize()
+        .themeTexture(themeStyle)
+        // Manga sticker: red-tinted shadow under the card.
+        .then(
+          if (themeStyle.episodeCardStyle == EpisodeCardStyle.STICKER) {
+            Modifier.shadow(
+              elevation = 6.dp,
+              shape = cardShape,
+              spotColor = Color(0xFFE62E2E),
+              ambientColor = Color(0xFFE62E2E),
+            )
+          } else {
+            Modifier
+          }
+        )
         .clip(cardShape)
         // M-P4: un-aired episodes are not tappable at all. Row tap =
         // play (no per-row play button any more, 1.0.12).
@@ -424,20 +462,65 @@ fun DetailsEpisodeCard(
         .testTag("episode_card_${episode.episodeNumber}"),
     shape = cardShape,
     color = mehrColors.glassSurface,
-    border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.36f)),
+    border = cardBorder,
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
       horizontalArrangement = Arrangement.spacedBy(12.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
+      // 1.0.13: ticket stub — the big episode number on its own
+      // stub, separated by a perforated divider with punched notches
+      // at the card's top/bottom edges (Royal / Emerald Cinema).
+      // The divider's circles are drawn 12dp outside the 60dp row
+      // content, exactly on the card's edges (the row padding).
+      if (themeStyle.episodeCardStyle == EpisodeCardStyle.TICKET) {
+        Box(
+          modifier = Modifier.width(56.dp).height(60.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = toPersianNumber(episode.episodeNumber),
+            style = MaterialTheme.typography.titleLarge,
+            color = mehrColors.goldAccent,
+            maxLines = 1,
+          )
+        }
+        Box(
+          modifier =
+            Modifier.width(1.dp)
+              .height(60.dp)
+              .drawBehind {
+                drawLine(
+                  color = mehrColors.goldAccent.copy(alpha = 0.55f),
+                  start = Offset(size.width / 2f, 0f),
+                  end = Offset(size.width / 2f, size.height),
+                  strokeWidth = 1.5f,
+                  pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f),
+                )
+                // Punched notches on the card's edges (row padding = 12dp).
+                val notchR = 6.dp.toPx()
+                drawCircle(
+                  color = MaterialTheme.colorScheme.background,
+                  radius = notchR,
+                  center = Offset(size.width / 2f, -12.dp.toPx()),
+                )
+                drawCircle(
+                  color = MaterialTheme.colorScheme.background,
+                  radius = notchR,
+                  center = Offset(size.width / 2f, size.height + 12.dp.toPx()),
+                )
+              }
+        )
+      }
+
       // 1.0.12: visual list — a 104x60 thumbnail (the anime poster, no
       // per-episode stills exist) with the duration badge overlaid and
       // a 4px gold progress strip on an episode with progress.
       Box(
         modifier =
           Modifier.size(width = 104.dp, height = 60.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(themeStyle.posterShape)
             .background(MaterialTheme.colorScheme.surfaceContainerLow),
         contentAlignment = Alignment.Center,
       ) {
