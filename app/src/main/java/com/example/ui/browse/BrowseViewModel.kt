@@ -85,11 +85,10 @@ class BrowseViewModel(
 
   // 1.0.5 (group F): full browse filters. Every change reloads page 1,
   // like the genre toggles above. Format / season / year go to the server
-  // (AniList feed query); excluded genres are applied client-side after
-  // the fetch — the feed query has no $genreNotIn variable yet (that needs
-  // AniListQueries.kt + the repository interface, both outside group F),
-  // so the exclusion runs in applyClientFilter, next to the status chip's
-  // own client-side filter.
+  // (AniList feed query); excluded genres are applied BOTH server-side
+  // (FEED_QUERY $genreNotIn — see fetchPage) AND client-side in
+  // applyClientFilter, as a safety net next to the status chip's own
+  // client-side filter.
   fun selectFormat(format: SearchFormatFilter) {
     if (_uiState.value.selectedFormat == format) return
     _uiState.update { it.copy(selectedFormat = format) }
@@ -133,10 +132,20 @@ class BrowseViewModel(
     _uiState.update { it.copy(isFiltersExpanded = !it.isFiltersExpanded) }
   }
 
+  /**
+   * 1.0.6: a real reset — every browse filter goes back to its default in
+   * one state update, then a single page-1 load. Genres, the status chip
+   * and the sort used to survive a "reset" (only format / season / year /
+   * exclusions were cleared), so the button's label ("بازنشانی فیلترها")
+   * promised more than it did.
+   */
   fun resetBrowseFilters() {
     nextPageJob?.cancel()
     _uiState.update {
       it.copy(
+        selectedGenres = emptySet(),
+        selectedFilter = SearchFilterChip.ALL,
+        selectedSort = BrowseSortOption.POPULARITY_DESC,
         selectedFormat = SearchFormatFilter.ALL,
         selectedSeason = BrowseSeasonOption.ALL,
         selectedYear = null,
@@ -312,9 +321,9 @@ class BrowseViewModel(
     // real AND across the whole result set, so no client-side intersection
     // is needed any more. 0 genres = no genre filter (genres = null),
     // 1 genre = the same single-genre call as before.
-    // 1.0.5: `excludedGenres` is NOT sent here — the feed query has no
-    // $genreNotIn variable, so the exclusion runs client-side in
-    // applyClientFilter (same file, below).
+    // 1.0.5: `excludedGenres` go to the server too (FEED_QUERY
+    // $genreNotIn); the client-side filter in applyClientFilter stays
+    // as a safety net for anything the server still returns.
     return animeRepository.browseAnime(
       sort = sortList,
       status = status,
