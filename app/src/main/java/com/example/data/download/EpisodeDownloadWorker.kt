@@ -17,7 +17,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.example.R
 import com.example.data.local.db.MehrAnimeDatabase
-import com.example.data.remote.anilist.NetworkModule
+import com.example.data.remote.common.NetworkModule
 import com.example.data.remote.common.executeCancellable
 import com.example.data.remote.common.fetchTextCancellable
 import com.example.data.remote.streaming.JsoupStreamingScraper
