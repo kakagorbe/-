@@ -354,6 +354,7 @@ class StreamingFallbackResolver(
       is NetworkFailure.NoInternet ->
         if (failure.cause is UnknownHostException) REASON_DNS
         else REASON_UNREACHABLE
+      is NetworkFailure.InfoServerUnreachable -> REASON_UNREACHABLE
       is NetworkFailure.NotFound -> REASON_NOT_FOUND
       is NetworkFailure.HttpError -> "خطای سرور (کد ${failure.code})"
       is NetworkFailure.RateLimited -> REASON_RATE_LIMITED
