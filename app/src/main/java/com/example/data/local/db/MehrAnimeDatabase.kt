@@ -161,12 +161,13 @@ abstract class MehrAnimeDatabase : RoomDatabase() {
 
     /**
      * 1.0.5: adds the `libraryStatus` column to `watchlist_items` only.
-     * Same safe shape as MIGRATION_2_3 / MIGRATION_3_4: one additive
-     * ALTER TABLE, no table is rebuilt and no row is deleted — users
-     * upgrading from v4 keep their whole watchlist, and every existing
-     * row reads as 'PLANNING' (the NOT NULL DEFAULT). No destructive
-     * fallback is used anywhere: losing the library on upgrade would
-     * be worse than a default status.
+     * The FIRST ALTER on an existing table: MIGRATION_2_3 / MIGRATION_3_4
+     * only CREATE TABLE new tables and never ALTER one. Same incremental
+     * pattern otherwise — one additive ALTER TABLE, no table is rebuilt
+     * and no row is deleted — users upgrading from v4 keep their whole
+     * watchlist, and every existing row reads as 'PLANNING' (the NOT
+     * NULL DEFAULT). No destructive fallback is used anywhere: losing
+     * the library on upgrade would be worse than a default status.
      */
     val MIGRATION_4_5 =
       object : Migration(4, 5) {
