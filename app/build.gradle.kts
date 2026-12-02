@@ -22,18 +22,33 @@ listOf("logo_header", "logo_splash").forEach { name ->
 }
 
 // Release: the launcher icon is the Robin portrait (ic_launcher_robin.webp.b64,
-// 432px WebP) because the push route cannot store raw binary. Decode it into
-// res/drawable at configuration time as ic_launcher_foreground.png and delete
-// the old vector foreground (ic_launcher_foreground.xml) so the resource
-// merger sees exactly one ic_launcher_foreground. The adaptive-icon
-// background is the dark vector ic_launcher_background.xml (repo file).
+// 192px WebP) because the push route cannot store raw binary. It is installed
+// as a LEGACY mipmap icon (mipmap-xxxhdpi/ic_launcher.png +
+// ic_launcher_round.png) so the whole portrait fills the launcher shape
+// instead of being shrunk into a small circle by the adaptive-icon layers.
+// The adaptive-icon XMLs (mipmap-anydpi-v26) and the old template legacy
+// webp files are deleted at configuration time so the resource merger sees
+// exactly one ic_launcher / ic_launcher_round.
 val robinIconEncoded = file("ic_launcher_robin.webp.b64")
 if (robinIconEncoded.exists()) {
-  val oldForeground = file("src/main/res/drawable/ic_launcher_foreground.xml")
-  if (oldForeground.exists()) oldForeground.delete()
-  val decodedIcon = file("src/main/res/drawable/ic_launcher_foreground.png")
-  decodedIcon.parentFile.mkdirs()
-  decodedIcon.writeBytes(Base64.getDecoder().decode(robinIconEncoded.readText().trim()))
+  val iconBytes = Base64.getDecoder().decode(robinIconEncoded.readText().trim())
+  val xxxhdpi = file("src/main/res/mipmap-xxxhdpi")
+  xxxhdpi.mkdirs()
+  File(xxxhdpi, "ic_launcher.png").writeBytes(iconBytes)
+  File(xxxhdpi, "ic_launcher_round.png").writeBytes(iconBytes)
+  // Remove the adaptive-icon XMLs: with them present the launcher renders
+  // the foreground shrunk inside the background.
+  file("src/main/res/mipmap-anydpi-v26/ic_launcher.xml").delete()
+  file("src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml").delete()
+  // Remove the old template legacy webp files so no density keeps the
+  // placeholder icon (the xxxhdpi PNG scales down for lower densities).
+  listOf("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi").forEach { d ->
+    file("src/main/res/mipmap-$d/ic_launcher.webp").delete()
+    file("src/main/res/mipmap-$d/ic_launcher_round.webp").delete()
+  }
+  // The adaptive foreground drawables are no longer used.
+  file("src/main/res/drawable/ic_launcher_foreground.png").delete()
+  file("src/main/res/drawable/ic_launcher_foreground.xml").delete()
 }
 
 // 1.0.3: the two Persian font files are stored as base64 text in parts
