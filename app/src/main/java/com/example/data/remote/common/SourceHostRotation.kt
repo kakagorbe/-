@@ -356,3 +356,12 @@ object SourceHostRegistry {
       SOURCE_ANIMEX to animex.snapshot(),
     )
 }
+
+/**
+ * 1.0.14 fix: the three clients call this helper, but it was never
+ * defined — that broke the build with 6 UNRESOLVED_REFERENCE errors.
+ * Rewrites a full URL built on [oldBase] to the same path on [newBase];
+ * a URL that does not start with [oldBase] is returned unchanged.
+ */
+fun String.replacePrefix(oldBase: String, newBase: String): String =
+  if (startsWith(oldBase)) newBase + removePrefix(oldBase) else this
