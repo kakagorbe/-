@@ -381,6 +381,7 @@
     <string name="anime_untitled">بدون عنوان</string>
 
     <string name="err_no_internet">اتصال اینترنت برقرار نیست. لطفاً شبکه خود را بررسی کنید.</string>
+    <string name="err_info_server_unavailable">سرور اطلاعات از این اینترنت در دسترس نیست. با فیلترشکن دوباره تلاش کنید.</string>
     <string name="err_timeout">زمان پاسخ‌گویی سرور به پایان رسید. دوباره تلاش کنید.</string>
     <string name="err_rate_limited_seconds">تعداد درخواست‌ها بیش از حد مجاز است. لطفاً %1$d ثانیه صبر کنید.</string>
     <string name="err_rate_limited">تعداد درخواست‌ها بیش از حد مجاز است. کمی بعد دوباره تلاش کنید.</string>
