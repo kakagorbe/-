@@ -10,6 +10,7 @@ import com.example.R
 import com.example.data.remote.common.ConnectivityProbe
 import com.example.data.remote.common.ConnectivityProbeResult
 import com.example.data.remote.common.NetworkResult
+import com.example.domain.model.AppAudioLanguage
 import com.example.domain.model.AppFontStyle
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
@@ -102,6 +103,11 @@ class SettingsViewModel(
 
   fun setDefaultQuality(quality: DefaultStreamQuality) {
     viewModelScope.launch { settingsRepository.updateDefaultQuality(quality) }
+  }
+
+  // 1.0.11: preferred anime audio language (Japanese original by default).
+  fun setAudioLanguage(language: AppAudioLanguage) {
+    viewModelScope.launch { settingsRepository.updateAudioLanguage(language) }
   }
 
   fun setAutoPlayNextEpisode(enabled: Boolean) {
