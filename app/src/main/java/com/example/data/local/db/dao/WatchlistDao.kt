@@ -28,6 +28,15 @@ interface WatchlistDao {
   @Query("UPDATE watchlist_items SET notifyNewEpisodes = :enabled WHERE animeId = :animeId")
   suspend fun updateNotifyEnabled(animeId: Int, enabled: Boolean)
 
+  // 1.0.5: library status of one row. The value is the WatchlistStatus
+  // raw name; the repository maps it back, with an unknown value falling
+  // back to PLANNING.
+  @Query("UPDATE watchlist_items SET libraryStatus = :status WHERE animeId = :animeId")
+  suspend fun updateLibraryStatus(animeId: Int, status: String)
+
+  @Query("SELECT libraryStatus FROM watchlist_items WHERE animeId = :animeId LIMIT 1")
+  fun observeLibraryStatus(animeId: Int): Flow<String?>
+
   @Query("UPDATE watchlist_items SET lastKnownAiredEpisode = :episode WHERE animeId = :animeId")
   suspend fun updateLastKnownEpisode(animeId: Int, episode: Int)
 }
