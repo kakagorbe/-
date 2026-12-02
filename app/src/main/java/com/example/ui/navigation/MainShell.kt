@@ -52,6 +52,7 @@ import com.example.data.local.SettingsDataStoreRepository
 import com.example.data.local.db.MehrAnimeDatabase
 import com.example.data.remote.common.ConnectivityProbe
 import com.example.data.remote.common.NetworkModule
+import com.example.data.remote.common.SourceHostRegistry
 import com.example.data.remote.streaming.AnimexApiClient
 import com.example.data.remote.streaming.BolbolJanClient
 import com.example.data.remote.streaming.FilmjooApiClient
@@ -111,6 +112,10 @@ fun MainShell(
   val settingsRepository = remember(appContext) { SettingsDataStoreRepository(appContext) }
   val animeRepository =
     remember(appContext, database) {
+      // 1.0.14: host rotation needs the application context once so the
+      // last-good host per source survives restarts (12 h TTL). Until
+      // this runs, the rotators work memory-only.
+      SourceHostRegistry.init(appContext)
       // 1.0.10: AniList is gone — the repository is built from the
       // streaming sources only (DESIGN.md §2/§5). One shared streaming
       // client; no AniList client, service or offline cache any more.
