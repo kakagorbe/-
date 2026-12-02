@@ -31,7 +31,7 @@ import com.example.data.local.db.entity.WatchlistItemEntity
       // 1.0.2: "broken link" reports (new table, local only).
       BrokenLinkReportEntity::class,
     ],
-  version = 5,
+  version = 6,
   exportSchema = false,
 )
 abstract class MehrAnimeDatabase : RoomDatabase() {
@@ -179,6 +179,24 @@ abstract class MehrAnimeDatabase : RoomDatabase() {
         }
       }
 
+    /**
+     * 1.0.11: adds the `filmjooSlug` column to `title_mappings` only.
+     * Same incremental pattern as MIGRATION_4_5 — one additive ALTER
+     * TABLE, no table is rebuilt and no row is deleted — users
+     * upgrading from v5 keep their whole library, and every existing
+     * row reads as null (no slug saved yet; the next search saves one).
+     * No destructive fallback is used anywhere: losing the library on
+     * upgrade would be worse than a null column.
+     */
+    val MIGRATION_5_6 =
+      object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            "ALTER TABLE `title_mappings` ADD COLUMN `filmjooSlug` TEXT"
+          )
+        }
+      }
+
     @Volatile private var instance: MehrAnimeDatabase? = null
 
     fun getInstance(context: Context): MehrAnimeDatabase {
@@ -190,7 +208,7 @@ abstract class MehrAnimeDatabase : RoomDatabase() {
                 MehrAnimeDatabase::class.java,
                 DATABASE_NAME,
               )
-              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
               .build()
               .also { instance = it }
         }
