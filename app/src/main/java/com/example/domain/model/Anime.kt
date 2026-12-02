@@ -62,12 +62,12 @@ data class Episode(
   val externalSiteUrl: String? = null,
   /**
    * 1.0.2: season this episode belongs to (1-based), when the caller knows
-   * it. AniList itself carries no per-episode season, so the mapper leaves
-   * this null; the season comes from the streaming source at resolve time
-   * ([com.example.data.remote.streaming.StreamLink.seasonNumber]) or from
-   * the season-tab position in the details screen. Null means "unknown",
-   * never "season 1". Episode display names stay "قسمت N" — no source
-   * provides real Persian episode titles.
+   * it. 1.0.10: the streaming sources carry a real per-episode season
+   * ([com.example.data.remote.streaming.StreamLink.seasonNumber] at
+   * resolve time, or the download-group derivation in the Animex client
+   * at details time) — when neither knows it, this stays null. Null
+   * means "unknown", never "season 1". Episode display names stay
+   * "قسمت N" — no source provides real Persian episode titles.
    */
   val seasonNumber: Int? = null,
 )
@@ -84,12 +84,11 @@ data class RelatedAnime(
 )
 
 /**
- * 1.0.5: trailer of an anime, from AniList `Media.trailer`
- * (fetched by the separate extras query — see
- * [com.example.data.remote.anilist.AniListExtrasQueries]; the details
- * query does not carry it). [videoId] is the site's own id
- * (e.g. the YouTube video id); [watchUrl] is null for sites the app
- * does not know how to open — the trailer card is hidden then.
+ * 1.0.5: trailer of an anime, from the Animex `/extras` endpoint (1.0.10;
+ * it used to come from AniList `Media.trailer`). [videoId] is the
+ * site's own id (e.g. the YouTube video id); [watchUrl] is null for
+ * sites the app does not know how to open — the trailer card is hidden
+ * then.
  */
 data class AnimeTrailer(
   val site: String,
@@ -106,11 +105,11 @@ data class AnimeTrailer(
 }
 
 /**
- * 1.0.5: one character of an anime, from AniList
- * `Media.characters` (same separate extras query as the trailer).
- * [role] is the AniList edge role ("MAIN", "SUPPORTING",
- * "BACKGROUND"); [voiceActorName] is the Japanese voice actor when
- * AniList knows one, otherwise null.
+ * 1.0.5: one character of an anime, from the Animex `/extras` endpoint
+ * (1.0.10; it used to come from AniList `Media.characters`). [role] is
+ * the source's role label when it sends one ("MAIN", "SUPPORTING",
+ * "BACKGROUND"); [voiceActorName] is the voice actor when the source
+ * sends one, otherwise null.
  */
 data class AnimeCharacter(
   val id: Int,
@@ -146,9 +145,9 @@ data class Anime(
   val studioName: String? = null,
   val episodes: List<Episode> = emptyList(),
   val relations: List<RelatedAnime> = emptyList(),
-  // 1.0.5: trailer + characters — null / empty until the extras query
-  // fills them in (see AniListExtrasQueries). The details UI hides
-  // both sections while they are absent, so an anime without them
+  // 1.0.5: trailer + characters — null / empty until the extras fetch
+  // fills them in (see AnimeTrailer / AnimeCharacter). The details UI
+  // hides both sections while they are absent, so an anime without them
   // still renders exactly as before.
   val trailer: AnimeTrailer? = null,
   val characters: List<AnimeCharacter> = emptyList(),
