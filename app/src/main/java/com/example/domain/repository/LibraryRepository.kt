@@ -4,6 +4,7 @@ import com.example.domain.model.Anime
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.model.TitleMapping
 import com.example.domain.model.WatchlistAnime
+import com.example.domain.model.WatchlistStatus
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -33,12 +34,27 @@ data class EpisodeProgress(
       else (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
 
   /**
-   * "Watched" means at least 90% viewed — the same cut-off the UI uses to
-   * decide whether an episode counts as finished. Kept here (not in the
-   * DAO) so the threshold can change without a migration.
+   * "Watched" means at least [WATCHED_THRESHOLD_PERCENT]% viewed — the
+   * same cut-off the UI uses to decide whether an episode counts as
+   * finished (episode tick in details, "next episode" row on home).
+   * Read-time only: the stored position is never rewritten, so the
+   * threshold can change without a migration. Kept here (not in the
+   * DAO) for exactly that reason.
    */
   val isCompleted: Boolean
-    get() = durationMs > 0L && positionMs >= (durationMs * 0.9).toLong()
+    get() =
+      durationMs > 0L &&
+        positionMs >= (durationMs * WATCHED_THRESHOLD_PERCENT / 100).toLong()
+
+  companion object {
+    /**
+     * 1.0.5: an episode counts as "watched" once this much of it was
+     * viewed, in percent. Every read-time mapping (details tick,
+     * library history tick, home "next episode") must use this constant,
+     * never its own literal — the player save path does not know it.
+     */
+    const val WATCHED_THRESHOLD_PERCENT = 85
+  }
 }
 
 interface LibraryRepository {
@@ -51,6 +67,16 @@ interface LibraryRepository {
   suspend fun toggleWatchlist(anime: Anime): Boolean
 
   suspend fun removeFromWatchlist(animeId: Int)
+
+  /**
+   * 1.0.5: the library status of one watchlist row (watching /
+   * completed / paused / planning / rewatching). Null when the anime
+   * is not in the watchlist at all.
+   */
+  fun observeWatchlistStatus(animeId: Int): Flow<WatchlistStatus?>
+
+  /** 1.0.5: changes the library status of one watchlist row. No-op when the row does not exist. */
+  suspend fun setWatchlistStatus(animeId: Int, status: WatchlistStatus)
 
   suspend fun setEpisodeNotifications(animeId: Int, enabled: Boolean)
 
