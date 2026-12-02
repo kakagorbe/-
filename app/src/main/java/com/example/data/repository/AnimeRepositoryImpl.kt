@@ -19,6 +19,7 @@ import com.example.data.remote.streaming.StreamAudioType
 import com.example.data.remote.streaming.StreamingFallbackResolver
 import com.example.data.remote.streaming.TitleMatcher
 import com.example.data.remote.streaming.TitleNormalizer
+import com.example.data.remote.streaming.toDomainAnime
 import com.example.domain.model.Anime
 import com.example.domain.model.PagedAnimeResult
 import com.example.domain.repository.AnimeRepository
@@ -122,6 +123,32 @@ class AnimeRepositoryImpl(
     remoteDataSource
       .fetchCompletedAnime(page = page, forceRefresh = forceRefresh)
       .map(AniListMapper::toPagedDomain)
+
+  override suspend fun getSourceHomeFeeds(): NetworkResult<SourceHomeFeeds> {
+    // 1.0.9: Home fallback when AniList is unreachable. The Animex home
+    // feed is one small JSON (no auth) from a server inside Iran, so it
+    // answers on Iranian internet where AniList does not. The other two
+    // sources cannot build a home list: Filmjoo's search with an empty
+    // query returns mixed movies/series (not anime-only) and Bolbol
+    // Jan's index is mostly movies and a 28 MB download. Only the three
+    // sections the feed really has are filled; the rest keep their
+    // per-section retry (see HomeViewModel).
+    val client = animexApiClient
+      ?: return NetworkResult.Error(
+        NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
+      )
+    return when (val result = client.fetchHome()) {
+      is NetworkResult.Success ->
+        NetworkResult.Success(
+          SourceHomeFeeds(
+            trending = result.data.featured.map { it.toDomainAnime() },
+            latest = result.data.latestEpisodes.map { it.toDomainAnime() },
+            topRated = result.data.popularWeek.map { it.toDomainAnime() },
+          )
+        )
+      is NetworkResult.Error -> result
+    }
+  }
 
   override suspend fun browseAnime(
     sort: List<String>,
@@ -470,6 +497,13 @@ class AnimeRepositoryImpl(
     animeId: Int,
     forceRefresh: Boolean,
   ): NetworkResult<Anime> {
+    // 1.0.9: fallback home items carry negative ids (Animex ids, negated
+    // so they can never collide with AniList ids). AniList has no such
+    // anime, so asking it would only burn a slow timeout on a network
+    // where it is unreachable anyway — rebuild the details from the
+    // source item instead. No trailer/characters: the details UI hides
+    // those sections while they are absent.
+    if (animeId < 0) return animexDetails(-animeId)
     val result =
       remoteDataSource
         .fetchAnimeDetails(animeId = animeId, forceRefresh = forceRefresh)
@@ -502,6 +536,23 @@ class AnimeRepositoryImpl(
       }
     }
     return result
+  }
+
+  /**
+   * 1.0.9: details for a fallback home item, from the Animex item
+   * endpoint. [animexId] is the positive Animex id (the stored id is
+   * its negation). Never throws: any failure is a [NetworkResult.Error]
+   * and the details screen shows it.
+   */
+  private suspend fun animexDetails(animexId: Int): NetworkResult<Anime> {
+    val client = animexApiClient
+      ?: return NetworkResult.Error(
+        NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
+      )
+    return when (val result = client.fetchItemDetails(animexId)) {
+      is NetworkResult.Success -> NetworkResult.Success(result.data.toDomainAnime())
+      is NetworkResult.Error -> result
+    }
   }
 
   /**
