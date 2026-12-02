@@ -180,3 +180,58 @@ class PlayerSubtitleStyleStore(private val context: Context) {
     }
   }
 }
+
+/**
+ * 1.0.11: one audio track of the file being played (see
+ * PlayerActivity.refreshAudioTracks). [groupIndex] is the index into
+ * the player's current track groups and [trackIndex] the index inside
+ * that group — together they are what [TrackSelectionOverride] needs
+ * to select the track. [language] is the raw code from the file
+ * (mkv reports 3-letter codes like "jpn"/"eng"); [label] is the
+ * file's own track label when it has one.
+ */
+data class PlayerAudioTrack(
+  val groupIndex: Int,
+  val trackIndex: Int,
+  val language: String?,
+  val label: String?,
+) {
+  /** The track's language as a 2-letter BCP 47 code ("ja"/"en"/"fa"), or null when unknown. */
+  val languageCode: String?
+    get() = normalizeAudioLanguageCode(language)
+
+  /** True when this track's language matches the given BCP 47 code. */
+  fun matchesLanguage(code: String): Boolean =
+    languageCode?.equals(code, ignoreCase = true) == true
+}
+
+/**
+ * 1.0.11: normalizes an audio-track language code to a 2-letter BCP
+ * 47 code. Container formats (mkv) report ISO 639-2 3-letter codes
+ * ("jpn", "eng", "per"); ExoPlayer's own preference matching
+ * normalizes the same way. Unknown / undefined ("und", blank, or an
+ * unmapped code) is null — the UI shows "نامشخص" for it, never a
+ * guessed language.
+ */
+fun normalizeAudioLanguageCode(language: String?): String? {
+  val raw = language?.trim()?.lowercase().orEmpty()
+  if (raw.isBlank() || raw == "und") return null
+  if (raw.length == 2) return raw
+  return when (raw) {
+    "jpn" -> "ja"
+    "eng" -> "en"
+    "per", "fas" -> "fa"
+    "kor" -> "ko"
+    "chi", "zho" -> "zh"
+    "fre", "fra" -> "fr"
+    "ger", "deu" -> "de"
+    "spa" -> "es"
+    "ara" -> "ar"
+    "rus" -> "ru"
+    "ita" -> "it"
+    "por" -> "pt"
+    "tur" -> "tr"
+    "hin" -> "hi"
+    else -> null
+  }
+}
