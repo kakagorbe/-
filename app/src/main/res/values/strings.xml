@@ -214,8 +214,6 @@
     <string name="settings_enable_subtitles_desc">نمایش خودکار زیرنویس در هنگام شروع پخش ویدئو</string>
     <string name="settings_data_saver">صرفه‌جویی در مصرف داده</string>
     <string name="settings_data_saver_desc">کاهش مصرف اینترنت در تصاویر و ویدئوها</string>
-    <string name="settings_notifications">اعلان‌ها</string>
-    <string name="settings_notifications_desc">نمایش اعلان تکمیل دانلودها</string>
 
     <string name="settings_clear_image_cache">پاک‌کردن کش تصاویر</string>
     <string name="settings_clear_image_cache_desc">حذف فایل‌های موقت پوسترها و بنرها (%1$s)</string>
@@ -320,7 +318,7 @@
     <string name="details_season_third">فصل سوم</string>
     <string name="details_share">اشتراک‌گذاری</string>
     <string name="cd_share_anime">اشتراک‌گذاری انیمه</string>
-    <string name="details_share_text">تماشای انیمه «%1$s» در مهر انیمه:\n%2$s</string>
+    <string name="details_share_text">تماشای انیمه «%1$s» در مهر انیمه</string>
     <string name="details_related_anime_title">انیمه‌های مرتبط</string>
     <string name="cd_episode_downloaded">دانلود تکمیل شده</string>
     <string name="cd_episode_downloading">در حال دانلود</string>
@@ -375,9 +373,6 @@
 
     <string name="audio_raw">نسخه اصلی</string>
     <string name="player_audio_label">صدا</string>
-    <!-- 1.0.2: source_delfan / source_bolbol_jan / source_filmjoo / source_animex
-         حذف شدند — تنها ارجاعش‌ها StreamingSource.labelRes بود که آن هم حذف
-         شد؛ اسم منبع‌ها فقط در کد داخلی (نام کلاس/لاگ) می‌ماند. -->
     <string name="anime_untitled">بدون عنوان</string>
 
     <string name="err_no_internet">اتصال اینترنت برقرار نیست. لطفاً شبکه خود را بررسی کنید.</string>
