@@ -1106,7 +1106,7 @@ fun DetailsTrailerCard(
 }
 
 /**
- * 1.0.5: studio row — the animation studio AniList reports for this
+ * 1.0.5: studio row — the animation studio the source reports for this
  * anime ([Anime.studioName], already mapped from the details query).
  * Hidden when unknown.
  */
@@ -1147,7 +1147,7 @@ fun DetailsStudioRow(
 /**
  * 1.0.5: characters row — main roles first (the query sorts by role),
  * at most 10. Each card shows the portrait, the name, the role pill
- * and the Japanese voice actor when AniList knows one. Hidden when
+ * and the Japanese voice actor when the source knows one. Hidden when
  * the list is empty.
  */
 @Composable
