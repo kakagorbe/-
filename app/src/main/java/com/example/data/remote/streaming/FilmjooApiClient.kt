@@ -4,6 +4,7 @@ import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.common.fetchTextCancellable
 import com.example.data.remote.common.safeNetworkCall
 import java.net.URLEncoder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -117,7 +118,16 @@ class FilmjooApiClient(
         for (result in rankedResults) {
           val mediaId = fetchMediaId(result.slug) ?: continue
           val entries = fetchEpisodeAcrossSeasons(mediaId, episodeNumber, seasonNumber)
-          val matching = entries.filter { it.episodeNumber == episodeNumber }
+          // 1.0.10: a season was asked for, so only entries of that season
+          // count — without this, an episode number that exists in season 1
+          // could be returned for a season-2 request when the API clamped
+          // an out-of-range season probe back to season 1 (see
+          // fetchEpisodeAcrossSeasons).
+          val matching =
+            entries.filter {
+              it.episodeNumber == episodeNumber &&
+                (seasonNumber == null || it.seasonNumber == seasonNumber)
+            }
           if (matching.isNotEmpty()) {
             val match =
               FilmjooEpisodeMatch(
@@ -240,10 +250,81 @@ class FilmjooApiClient(
       }
     }
 
+  /**
+   * 1.0.10: resolves a search-result slug to its numeric media id by
+   * parsing `const mediaId = N;` from the media page. Never throws:
+   * any failure (network, non-2xx, empty body, no match) returns null —
+   * the repository drops hits without a media id, since details cannot
+   * open without one. Cancellation still propagates.
+   */
   suspend fun fetchMediaId(slug: String): Int? =
     withContext(Dispatchers.IO) {
-      val html = fetchText("$FILMJOO_BASE/media/$slug")
-      MEDIA_ID_REGEX.find(html)?.groupValues?.getOrNull(1)?.toIntOrNull()
+      try {
+        val html = fetchText("$FILMJOO_BASE/media/$slug")
+        MEDIA_ID_REGEX.find(html)?.groupValues?.getOrNull(1)?.toIntOrNull()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        null
+      }
+    }
+
+  /**
+   * 1.0.10: ALL episode entries of ONE season of one media
+   * (`GET /api/media/{mediaId}/episodes?season=&page=&per_page=20`),
+   * every page, best first by quality order as returned. The repository
+   * drives the season loop (seasons 1..N until a season returns zero
+   * entries, cap 10) and maps the entries to domain episodes — this
+   * method only ever returns a single season.
+   *
+   * Out-of-range-season guard: the API clamps an out-of-range season to
+   * season 1, so a probe of a missing season must come back empty rather
+   * than re-returning season 1. Two guards enforce that: the response's
+   * top-level `season` field (when present) must equal the requested
+   * season, and entries whose own `season_number` differs are dropped.
+   * Never throws for a missing/empty season — that is an empty success,
+   * not an error. Network failures are [NetworkResult.Error].
+   */
+  suspend fun fetchEpisodes(
+    mediaId: Int,
+    season: Int,
+  ): NetworkResult<List<FilmjooEpisodeEntry>> =
+    withContext(Dispatchers.IO) {
+      safeNetworkCall {
+        val all = LinkedHashMap<Triple<Int, Int, String>, FilmjooEpisodeEntry>()
+        var page = 1
+        // total_pages is read from the first response; the loop also stops
+        // on an empty page, so a missing total_pages cannot loop forever.
+        var totalPages = 1
+        while (page <= totalPages && page <= MAX_EPISODE_PAGES) {
+          val body =
+            fetchText(
+              "$FILMJOO_BASE/api/media/$mediaId/episodes" +
+                "?season=$season&page=$page&per_page=$EPISODES_PER_PAGE"
+            )
+          val root = JSONObject(body)
+          if (page == 1) {
+            totalPages =
+              root.optInt("total_pages", 1).takeIf { it > 0 } ?: 1
+          }
+          // Clamp guard (see KDoc): a clamped response is season 1's list
+          // under a season-2 request — treat it as "no such season".
+          val responseSeason =
+            if (root.has("season")) root.optInt("season", -1) else -1
+          if (responseSeason != -1 && responseSeason != season) break
+          val episodes = root.optJSONArray("episodes") ?: JSONArray()
+          if (episodes.length() == 0) break
+          val entries = parseEpisodeEntries(episodes, season)
+          val thisSeason = entries.filter { it.seasonNumber == season }
+          if (thisSeason.isEmpty()) break
+          thisSeason.forEach { entry ->
+            all[Triple(entry.seasonNumber, entry.episodeNumber, entry.quality)] = entry
+          }
+          if (episodes.length() < EPISODES_PER_PAGE) break
+          page++
+        }
+        all.values.toList()
+      }
     }
 
   /**
@@ -262,11 +343,7 @@ class FilmjooApiClient(
     val seasonOrder =
       buildList {
         if (preferredSeason != null && preferredSeason > 0) add(preferredSeason)
-        add(1)
-        add(2)
-        add(3)
-        add(4)
-        add(5)
+        addAll(1..MAX_SEASONS_TO_PROBE)
       }.distinct()
 
     for (season in seasonOrder) {
@@ -277,8 +354,15 @@ class FilmjooApiClient(
         // The API clamped to another season: these entries are already known
         // (or belong to a different season); do not probe further seasons
         // from this media — later seasons would clamp the same way.
-        firstPage.forEach { entry ->
-          all[Triple(entry.seasonNumber, entry.episodeNumber, entry.quality)] = entry
+        // 1.0.10: only keep them when no season was asked for — when the
+        // caller asked for a specific season, clamped entries of another
+        // season must never satisfy the request (findEpisodeEntries
+        // filters by season too, but the wrong-season entries do not
+        // belong in the pool at all).
+        if (preferredSeason == null) {
+          firstPage.forEach { entry ->
+            all[Triple(entry.seasonNumber, entry.episodeNumber, entry.quality)] = entry
+          }
         }
         break
       }
@@ -318,6 +402,20 @@ class FilmjooApiClient(
       )
     val root = JSONObject(body)
     val episodes = root.optJSONArray("episodes") ?: JSONArray()
+    return parseEpisodeEntries(episodes, season)
+  }
+
+  /**
+   * Parses one `episodes` array into entries. Dubbed entries are dropped
+   * here, at parse time, so they can never be returned as (or mistaken
+   * for) sub (1.0.2); entries with neither a stream nor a direct URL are
+   * dropped too. `subtitle_url` is kept on the entry — the mapper turns
+   * it into [StreamLink.subtitleUrl] for the external player.
+   */
+  private fun parseEpisodeEntries(
+    episodes: JSONArray,
+    season: Int,
+  ): List<FilmjooEpisodeEntry> {
     return buildList {
       for (i in 0 until episodes.length()) {
         val obj = episodes.optJSONObject(i) ?: continue
@@ -369,6 +467,9 @@ class FilmjooApiClient(
     private const val MIN_TOKEN_SIMILARITY = 0.5
     private const val EPISODE_CACHE_TTL_MS = 5 * 60 * 1000L
     private const val MAX_CACHE_ENTRIES = 32
+    // 1.0.10: resolve probing now covers seasons 1..10 (was 1..5) — the
+    // same cap the repository uses when probing seasons for details.
+    private const val MAX_SEASONS_TO_PROBE = 10
 
     private val MEDIA_ID_REGEX = Regex("""const\s+mediaId\s*=\s*(\d+)""")
   }
@@ -405,6 +506,9 @@ fun List<FilmjooEpisodeEntry>.toStreamLinks(
         downloadUrl = entry.directDownloadUrl,
         displayName = entry.displayName.takeIf { it.isNotBlank() },
         seasonNumber = entry.seasonNumber,
+        // 1.0.10: the API's per-episode subtitle file, for the external
+        // player (see StreamLink.subtitleUrl).
+        subtitleUrl = entry.subtitleUrl,
       )
     }
     .sortedWith(
