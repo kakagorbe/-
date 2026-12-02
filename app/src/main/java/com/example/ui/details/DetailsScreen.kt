@@ -75,6 +75,7 @@ import com.example.ui.components.MehrToastHost
 import com.example.ui.components.rememberMehrToastState
 import com.example.ui.details.components.DetailsActionSection
 import com.example.ui.details.components.DetailsCharactersRow
+import com.example.ui.details.components.DetailsContinueBanner
 import com.example.ui.details.components.DetailsCountdownCard
 import com.example.ui.details.components.DetailsEpisodeCard
 import com.example.ui.details.components.DetailsHeroHeader
@@ -83,7 +84,6 @@ import com.example.ui.details.components.DetailsRelatedAnimeRow
 import com.example.ui.details.components.DetailsSeasonTabsRow
 import com.example.ui.details.components.DetailsStudioRow
 import com.example.ui.details.components.DetailsSynopsisCard
-import com.example.ui.details.components.DetailsTrailerCard
 import com.example.ui.details.components.DetailsWatchlistStatusRow
 import com.example.ui.home.components.HomeSectionHeader
 import com.example.ui.home.components.toPersianNumber
@@ -355,6 +355,9 @@ fun DetailsScreen(
           item(key = "details_hero") {
             DetailsHeroHeader(
               anime = anime,
+              // 1.0.12: the "last watched episode" badge sits above the
+              // title (Solution 2 from Amin's choice) — see the hero.
+              highestWatchedEpisodeNumber = state.highestWatchedEpisode?.episodeNumber,
               sharedKey = sharedKey,
               sharedTransitionScope = sharedTransitionScope,
               animatedVisibilityScope = animatedVisibilityScope,
@@ -447,56 +450,14 @@ fun DetailsScreen(
           }
 
           // 1.0.5: animation studio (already in the details query +
-          // mapper) and trailer (separate extras query — the card is
-          // hidden until the extras land, so the screen never waits
-          // on them).
+          // mapper). 1.0.12: the trailer is gone entirely (Amin asked
+          // to remove it) — no trailer section any more.
           anime.studioName?.takeIf { it.isNotBlank() }?.let { studioName ->
             item(key = "details_studio") {
               DetailsStudioRow(studioName = studioName)
             }
           }
 
-          anime.trailer?.takeIf { it.watchUrl != null }?.let { trailer ->
-            item(key = "details_trailer") {
-              DetailsTrailerCard(
-                trailer = trailer,
-                onWatchTrailer = { url ->
-                  // 1.0.11: the trailer plays INSIDE the app (the
-                  // existing in-app WebView player) instead of
-                  // opening YouTube externally. External YouTube is
-                  // only the fallback when the in-app player cannot
-                  // start; the error toast is the last resort. The
-                  // card itself is already hidden when there is no
-                  // trailer URL, so no dead button is ever shown.
-                  // 1.0.6 (#20): a failed trailer intent must not fail
-                  // silently — the generic error string already exists
-                  // (err_unknown, fa + en), so no new string is needed.
-                  val inAppStarted =
-                    runCatching {
-                      context.startActivity(
-                        WebViewPlayerActivity.createIntent(
-                          context = context,
-                          url = url,
-                          title = anime.displayTitle,
-                          sourceName = "",
-                          referer = "",
-                        )
-                      )
-                      true
-                    }.getOrDefault(false)
-                  if (!inAppStarted) {
-                    runCatching {
-                      context.startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                      )
-                    }.onFailure {
-                      toastState.show(context.getString(R.string.err_unknown), isError = true)
-                    }
-                  }
-                },
-              )
-            }
-          }
 
           item(key = "details_seasons") {
             DetailsSeasonTabsRow(
@@ -513,16 +474,31 @@ fun DetailsScreen(
             )
           }
 
-          // 1.0.2: up to which episode was last watched, inside this anime's
-          // own screen (the home "continue watching" row is untouched).
-          val highestWatched = state.highestWatchedEpisode
-          if (highestWatched != null) {
-            item(key = "details_highest_watched") {
-              Text(
-                text = highestWatchedText(highestWatched),
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+          // 1.0.12: the continue banner below is driven by
+          // state.continueProgress; the highest-watched episode is
+          // shown as the badge above the title (hero) instead of a
+          // standalone line here.
+          val resumeProgress = state.continueProgress
+          if (resumeProgress != null &&
+            resumeProgress.progressFraction > 0f &&
+            resumeProgress.progressFraction < 1f
+          ) {
+            item(key = "details_continue_banner") {
+              DetailsContinueBanner(
+                continueProgress = resumeProgress,
+                durationMinutes = anime.durationMinutes,
+                onContinueClick = {
+                  val targetEp =
+                    anime.episodes.firstOrNull { it.episodeNumber == resumeProgress.episodeNumber }
+                      ?: Episode(
+                        animeId = anime.id,
+                        episodeNumber = resumeProgress.episodeNumber,
+                        title =
+                          "${context.getString(R.string.episode_prefix)} " +
+                            toPersianNumber(resumeProgress.episodeNumber),
+                      )
+                  viewModel.playEpisode(targetEp)
+                },
               )
             }
           }
@@ -550,22 +526,16 @@ fun DetailsScreen(
                     episode,
                     state.currentSeasonNumber,
                   )
-                // 1.0.2: the chip marks the row whose progress (as shown by
-                // progressFor, including its season-0 fallback) IS the
-                // highest-watched row — so chip and progress bar can never
-                // disagree on a season-0 row.
-                val isHighestWatched =
-                  progress != null && highestWatched != null &&
-                    progress.seasonNumber == highestWatched.seasonNumber &&
-                    progress.episodeNumber == highestWatched.episodeNumber
                 DetailsEpisodeCard(
                   episode = episode,
                   rowSeasonNumber = seasonNumber,
                   durationMinutes = anime.durationMinutes,
+                  // 1.0.12: episode rows use the anime poster as their
+                  // thumbnail (no source sends per-episode stills).
+                  coverImageUrl = anime.coverImageUrl,
                   downloadItem = state.episodeDownloads[episode.episodeNumber],
                   progress = progress,
                   isResolving = resolvingEpisodeNumber == episode.episodeNumber,
-                  isHighestWatched = isHighestWatched,
                   isReportDisabled =
                     episodeProgressKey(episode, state.currentSeasonNumber) in
                       state.reportedBrokenLinks,
@@ -715,28 +685,6 @@ private fun seasonLabelText(seasonNumber: Int): String =
     else -> stringResource(R.string.details_season_nth, toPersianNumber(seasonNumber))
   }
 
-/**
- * "Up to which episode was last watched" line. The season is shown only
- * when it is past season 1; both forms are single format strings
- * (details_highest_watched / details_highest_watched_season).
- */
-@Composable
-private fun highestWatchedText(
-  highest: com.example.domain.repository.EpisodeProgress,
-): String {
-  return if (highest.seasonNumber > 1) {
-    stringResource(
-      R.string.details_highest_watched_season,
-      seasonLabelText(highest.seasonNumber),
-      toPersianNumber(highest.episodeNumber),
-    )
-  } else {
-    stringResource(
-      R.string.details_highest_watched,
-      toPersianNumber(highest.episodeNumber),
-    )
-  }
-}
 
 @Composable
 private fun WatchlistStatusDialog(
