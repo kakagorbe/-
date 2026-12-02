@@ -21,6 +21,21 @@ listOf("logo_header", "logo_splash").forEach { name ->
   }
 }
 
+// Release: the launcher icon is the Robin portrait (ic_launcher_robin.webp.b64,
+// 432px WebP) because the push route cannot store raw binary. Decode it into
+// res/drawable at configuration time as ic_launcher_foreground.png and delete
+// the old vector foreground (ic_launcher_foreground.xml) so the resource
+// merger sees exactly one ic_launcher_foreground. The adaptive-icon
+// background is the dark vector ic_launcher_background.xml (repo file).
+val robinIconEncoded = file("ic_launcher_robin.webp.b64")
+if (robinIconEncoded.exists()) {
+  val oldForeground = file("src/main/res/drawable/ic_launcher_foreground.xml")
+  if (oldForeground.exists()) oldForeground.delete()
+  val decodedIcon = file("src/main/res/drawable/ic_launcher_foreground.png")
+  decodedIcon.parentFile.mkdirs()
+  decodedIcon.writeBytes(Base64.getDecoder().decode(robinIconEncoded.readText().trim()))
+}
+
 // 1.0.3: the two Persian font files are stored as base64 text in parts
 // (vazirmatn.ttf.b64.part1/.part2, ibm_plex_sans_arabic.ttf.b64.part1/2/3
 // in this module dir) because the push route cannot store raw binary and
