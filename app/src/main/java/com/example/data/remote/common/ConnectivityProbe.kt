@@ -5,9 +5,6 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.SystemClock
 import com.example.data.remote.common.executeCancellable
-import com.example.data.remote.streaming.AnimexApiClient
-import com.example.data.remote.streaming.BolbolJanClient
-import com.example.data.remote.streaming.FilmjooApiClient
 import com.example.data.remote.streaming.JsoupStreamingScraper
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -40,9 +37,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
  * whether the problem is in the app.
  *
  * Design notes:
- * - Base URLs come from the existing clients' constants
- *   ([AnimexApiClient.ANIMEX_BASE], [FilmjooApiClient.FILMJOO_BASE],
- *   [BolbolJanClient.BOLBOL_BASE]); the info target is the Animex home
+ * - 1.0.14: targets resolve through the host rotators
+ *   ([SourceHostRegistry]) — the probe tests the host the app actually
+ *   uses (the rotator's active host), and the result reports it plus
+ *   whether a failover is in effect. The info target is the Animex home
  *   endpoint (`/wp-json/app/v1/home`). No URL is hardcoded here.
  *   User-visible labels are generic ("info server",
  *   "playback server 1/2/3") and live in SettingsScreen — no source brand
@@ -80,6 +78,10 @@ data class ConnectivityProbeResult(
   val httpCode: Int?,
   val durationMs: Long,
   val errorKind: ProbeErrorKind?,
+  /** 1.0.14: the host the app actually uses for this target (see the rotator). */
+  val activeHost: String? = null,
+  /** 1.0.14: true when the active host is not the primary — a failover happened. */
+  val failoverActive: Boolean = false,
 ) {
   /** Reachable: an HTTP answer came back with a non-error status. */
   val isOk: Boolean
@@ -98,7 +100,9 @@ object ConnectivityProbe {
 
   private data class ProbeTarget(
     val id: String,
-    val url: String,
+    /** Path after the rotator's active base URL ("" for a bare-base probe). */
+    val path: String,
+    val rotator: HostRotator,
     val postBody: String? = null,
   )
 
@@ -113,11 +117,12 @@ object ConnectivityProbe {
         id = TARGET_INFO,
         // 1.0.10: the info server is the Animex home endpoint now
         // (AniList is gone) — a plain GET, like the playback targets.
-        url = "${AnimexApiClient.ANIMEX_BASE}/wp-json/app/v1/home",
+        path = "/wp-json/app/v1/home",
+        rotator = SourceHostRegistry.animex,
       ),
-      ProbeTarget(id = TARGET_STREAM_1, url = FilmjooApiClient.FILMJOO_BASE),
-      ProbeTarget(id = TARGET_STREAM_2, url = BolbolJanClient.BOLBOL_BASE),
-      ProbeTarget(id = TARGET_STREAM_3, url = AnimexApiClient.ANIMEX_BASE),
+      ProbeTarget(id = TARGET_STREAM_1, path = "", rotator = SourceHostRegistry.filmjoo),
+      ProbeTarget(id = TARGET_STREAM_2, path = "", rotator = SourceHostRegistry.bolbol),
+      ProbeTarget(id = TARGET_STREAM_3, path = "", rotator = SourceHostRegistry.animex),
     )
 
   private val probeClient: OkHttpClient by lazy {
@@ -157,13 +162,18 @@ object ConnectivityProbe {
   private suspend fun probeOne(target: ProbeTarget): ConnectivityProbeResult =
     coroutineScope {
       val startedAtMs = SystemClock.elapsedRealtime()
-      val host = runCatching { android.net.Uri.parse(target.url).host }.getOrNull()
+      // 1.0.14: probe the host the app actually uses (the rotator's
+      // active host) and report it, so the screen shows which host is
+      // in use and whether a failover happened.
+      val activeBase = target.rotator.currentBase()
+      val url = activeBase + target.path
+      val host = runCatching { android.net.Uri.parse(url).host }.getOrNull()
       val dnsDeferred =
         async(Dispatchers.IO) {
           if (host.isNullOrBlank()) null
           else runCatching { InetAddress.getByName(host).hostAddress }.getOrNull()
         }
-      val httpDeferred = async(Dispatchers.IO) { runHttp(target) }
+      val httpDeferred = async(Dispatchers.IO) { runHttp(url, target.postBody) }
       val http =
         try {
           httpDeferred.await()
@@ -184,6 +194,8 @@ object ConnectivityProbe {
         httpCode = http.code,
         durationMs = SystemClock.elapsedRealtime() - startedAtMs,
         errorKind = http.errorKind,
+        activeHost = host ?: activeBase,
+        failoverActive = activeBase != target.rotator.primary,
       )
     }
 
@@ -194,14 +206,14 @@ object ConnectivityProbe {
    * timeouts on [probeClient] stay as the bound for a call that is not
    * cancelled. DNS stays best-effort (see the class KDoc).
    */
-  private suspend fun runHttp(target: ProbeTarget): HttpAttempt {
+  private suspend fun runHttp(url: String, postBody: String?): HttpAttempt {
     return try {
       val requestBuilder =
         Request.Builder()
-          .url(target.url)
+          .url(url)
           .header("User-Agent", JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT)
       val request =
-        target.postBody?.let { body ->
+        postBody?.let { body ->
           requestBuilder
             .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
