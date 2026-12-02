@@ -194,6 +194,10 @@
     <string name="settings_theme_emerald">Emerald</string>
     <string name="settings_theme_crimson">Cinematic Ruby</string>
     <string name="settings_theme_blend">Blend</string>
+    <string name="settings_theme_gold">Warm Gold</string>
+    <string name="settings_theme_emerald_cinema">Cinematic Emerald</string>
+    <string name="settings_theme_violet">Night Violet</string>
+    <string name="settings_theme_ocean">Calm Ocean</string>
 
     <string name="settings_label_font">Interface font</string>
     <string name="settings_label_language">Language</string>
@@ -290,7 +294,6 @@
 
     <string name="unit_mb">MB</string>
     <string name="unit_kb">KB</string>
-    <string name="continue_watched_percent">%1$s%% watched</string>
     <string name="player_error_default">Error loading the video stream</string>
     <string name="player_buffering_timeout">Playback is stuck. Check your internet connection and try again.</string>
     <string name="player_buffering_timeout_fallback">Loading is taking too long; trying another quality…</string>
@@ -436,11 +439,17 @@
     <string name="cd_unlock">Unlock</string>
     <string name="player_lock">Lock</string>
 
-    <string name="details_continue_playback">Continue playback</string>
-    <string name="details_episode_watched">Watched</string>
-    <string name="details_last_watched_episode">Last watched episode</string>
-    <string name="details_highest_watched">Watched up to episode %1$s</string>
-    <string name="details_highest_watched_season">Watched up to %1$s, episode %2$s</string>
+    <string name="details_last_watched_episode_short">Last episode: %1$s</string>
+    <string name="details_episode_not_watched">Not watched</string>
+    <string name="details_episode_watched_state">✓ Watched</string>
+    <string name="details_episode_watching_state">Watching — %1$s%</string>
+    <string name="details_episode_size_mb">Size: %1$s MB</string>
+    <string name="details_episode_size_gb">Size: %1$s GB</string>
+    <string name="details_episode_size_kb">Size: %1$s KB</string>
+    <string name="details_episode_size_b">Size: %1$s B</string>
+    <string name="details_continue_banner_title">Continue watching — Episode %1$s</string>
+    <string name="details_continue_banner_subtitle">%1$s% watched · %2$s min left</string>
+    <string name="details_continue_banner_subtitle_percent">%1$s% watched</string>
     <string name="details_report_broken_link">Report broken link</string>
     <string name="details_report_broken_link_done">Report saved.</string>
     <string name="details_report_broken_link_failed">Could not save the report; please try again.</string>
@@ -484,8 +493,6 @@
     <string name="details_countdown_hours_only">%1$s hours</string>
     <string name="details_countdown_minutes_only">%1$s minutes</string>
     <string name="details_countdown_soon">Very soon</string>
-    <string name="details_trailer_title">Trailer</string>
-    <string name="details_trailer_watch">Watch trailer</string>
     <string name="details_characters_title">Characters</string>
     <string name="details_character_main">Main</string>
     <string name="details_character_supporting">Supporting</string>
