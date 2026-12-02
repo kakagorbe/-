@@ -8,21 +8,30 @@ package com.example.ui.home
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -40,16 +49,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.domain.model.Anime
 import com.example.domain.model.ContinueWatchingProgress
@@ -61,10 +75,13 @@ import com.example.ui.home.components.GenreChipsShimmerSkeleton
 import com.example.ui.home.components.GyroscopeParallaxHero
 import com.example.ui.home.components.HeroShimmerSkeleton
 import com.example.ui.home.components.HomeGenreChipsRow
+import com.example.ui.home.components.HomeSectionHeader
 import com.example.ui.home.components.PosterCarouselShimmerSkeleton
 import com.example.ui.home.components.animePosterCarouselSection
 import com.example.ui.home.components.rememberGyroscopeParallaxOffset
 import com.example.ui.home.components.rememberPosterDominantColor
+import com.example.ui.home.components.rememberPosterPlaceholderPainter
+import com.example.ui.home.components.toPersianNumber
 import com.example.ui.navigation.SearchPreset
 import com.example.ui.theme.LocalMehrColors
 
@@ -191,6 +208,18 @@ fun HomeScreen(
                   )
                 }
               }
+              // 1.0.5: "next up" stays visible offline too — it is
+              // derived from local continue-watching, not the feeds.
+              if (uiState.nextUpItems.isNotEmpty()) {
+                item(key = "next_up_offline") {
+                  NextUpSection(
+                    items = uiState.nextUpItems,
+                    onNextUpClick = { item ->
+                      onOpenAnimeDetails(item.toAnimeCardModel(), "next_up_poster_${item.animeId}")
+                    },
+                  )
+                }
+              }
               item(key = "home_error_state") {
                 HomeErrorCard(
                   message = uiState.feedErrorMessage.orEmpty(),
@@ -230,6 +259,22 @@ fun HomeScreen(
                     onContinueClick = onResumeWatching,
                     onSeeAllClick = onNavigateToHistory,
                     parallaxOffset = parallaxOffset,
+                  )
+                }
+              }
+
+              // 1.0.5: "next up" — the episode after the last watched one
+              // of each started anime. A separate row from "continue
+              // watching": an anime is in exactly one of the two rows
+              // (see buildNextUpItems). Tapping opens that anime's
+              // details, where the episode is one tap away.
+              if (uiState.nextUpItems.isNotEmpty()) {
+                item(key = "next_up") {
+                  NextUpSection(
+                    items = uiState.nextUpItems,
+                    onNextUpClick = { item ->
+                      onOpenAnimeDetails(item.toAnimeCardModel(), "next_up_poster_${item.animeId}")
+                    },
                   )
                 }
               }
@@ -424,6 +469,155 @@ fun HomeScreen(
     }
   }
 }
+
+/**
+ * 1.0.5: "next up" row — the episode after the last watched one of
+ * each started anime. Same card size as the continue-watching row so
+ * the two sit naturally together, but a different row with its own
+ * title: tapping a card opens the anime's details screen (the
+ * details route takes only an anime id — direct-to-playback would
+ * need a route change, so the episode itself is one tap away there).
+ * The row is hidden when empty.
+ */
+@Composable
+private fun NextUpSection(
+  items: List<NextUpItem>,
+  onNextUpClick: (NextUpItem) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  if (items.isEmpty()) return
+
+  Column(
+    modifier = modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    HomeSectionHeader(
+      title = stringResource(R.string.section_next_up),
+      showSeeAll = false,
+    )
+
+    LazyRow(
+      modifier = Modifier.fillMaxWidth().testTag("next_up_row"),
+      contentPadding = PaddingValues(horizontal = 16.dp),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      items(items = items, key = { it.animeId }) { item ->
+        NextUpCard(
+          item = item,
+          onClick = { onNextUpClick(item) },
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun NextUpCard(
+  item: NextUpItem,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val mehrColors = LocalMehrColors.current
+  val cardShape = RoundedCornerShape(18.dp)
+
+  Surface(
+    modifier =
+      modifier
+        .width(248.dp)
+        .height(104.dp)
+        .minimumInteractiveComponentSize()
+        .clip(cardShape)
+        .clickable(onClick = onClick)
+        .testTag("next_up_card_${item.animeId}"),
+    shape = cardShape,
+    color = mehrColors.glassSurface,
+    border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.45f)),
+    tonalElevation = 3.dp,
+  ) {
+    Row(
+      modifier = Modifier.fillMaxSize().padding(10.dp),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      // Poster thumbnail with circular play overlay
+      Box(
+        modifier =
+          Modifier.fillMaxHeight()
+            .aspectRatio(2f / 3f, matchHeightConstraintsFirst = true)
+            .clip(RoundedCornerShape(12.dp)),
+        contentAlignment = Alignment.Center,
+      ) {
+        val posterPlaceholder = rememberPosterPlaceholderPainter()
+        AsyncImage(
+          model = item.coverImageUrl,
+          contentDescription = item.animeTitle,
+          contentScale = ContentScale.Crop,
+          placeholder = posterPlaceholder,
+          error = posterPlaceholder,
+          fallback = posterPlaceholder,
+          modifier = Modifier.fillMaxSize(),
+        )
+        Surface(
+          modifier = Modifier.size(30.dp),
+          shape = CircleShape,
+          color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = Icons.Rounded.PlayArrow,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onPrimary,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+        }
+      }
+
+      Column(
+        modifier = Modifier.weight(1f).fillMaxHeight(),
+        verticalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(
+          text = item.animeTitle,
+          style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+          color = MaterialTheme.colorScheme.onSurface,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+          text =
+            if (item.totalEpisodes != null) {
+              stringResource(
+                R.string.next_up_episode_of_total,
+                toPersianNumber(item.nextEpisodeNumber),
+                toPersianNumber(item.totalEpisodes),
+              )
+            } else {
+              stringResource(
+                R.string.episode_fallback_title,
+                toPersianNumber(item.nextEpisodeNumber),
+              )
+            },
+          style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+          color = MaterialTheme.colorScheme.primary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+  }
+}
+
+// Minimal Anime for navigation only — the details screen reloads the
+// full anime by id, so the missing fields are never shown. Same
+// pattern as the library's WatchlistAnime.toAnimeCardModel.
+private fun NextUpItem.toAnimeCardModel(): Anime =
+  Anime(
+    id = animeId,
+    romajiTitle = animeTitle,
+    displayTitle = animeTitle,
+    coverImageUrl = coverImageUrl,
+  )
 
 /**
  * Compact retry row for one home section whose feed failed while other
