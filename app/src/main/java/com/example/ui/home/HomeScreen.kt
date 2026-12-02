@@ -106,7 +106,9 @@ fun HomeScreen(
   val airingTitle = stringResource(R.string.section_airing)
   val completedTitle = stringResource(R.string.section_completed)
   val genreResultsPrefix = stringResource(R.string.genre_results_prefix)
-  val selectedGenreLabel = stringResource(uiState.selectedGenre.labelRes)
+  val selectedGenreLabel =
+    uiState.selectedGenre.customLabel
+      ?: uiState.selectedGenre.labelRes?.let { stringResource(it) }.orEmpty()
 
   // 1.0.2 — freshness: the ViewModel only loads in init / pull-to-refresh,
   // so returning to home (e.g. back from details) would otherwise keep a
@@ -279,7 +281,7 @@ fun HomeScreen(
                 }
               }
 
-              if (uiState.selectedGenre.aniListGenre != null) {
+              if (uiState.selectedGenre.genreName != null) {
                 when {
                   uiState.isGenreLoading -> {
                     item(key = "genre_lottie") { MehrLottieLoadingBadge() }
@@ -310,7 +312,7 @@ fun HomeScreen(
 
                   else -> {
                     animePosterCarouselSection(
-                      sectionKey = "genre_${uiState.selectedGenre.aniListGenre}",
+                      sectionKey = "genre_${uiState.selectedGenre.genreName}",
                       title = "$genreResultsPrefix $selectedGenreLabel",
                       items = genreFilteredItems,
                       maxItems = 18,
@@ -321,7 +323,7 @@ fun HomeScreen(
                       onSeeAllClick = {
                         onNavigateToSearch(
                           SearchPreset.GENRE,
-                          uiState.selectedGenre.aniListGenre.orEmpty(),
+                          uiState.selectedGenre.genreName.orEmpty(),
                           selectedGenreLabel,
                         )
                       },
