@@ -125,6 +125,12 @@ fun LibraryScreen(
           // "All" count is the unfiltered total, not the filtered list size.
           totalCount = statusCounts.values.sum(),
           counts = statusCounts,
+          // 1.0.6: statusCounts starts as emptyMap, so before the first
+          // database emission the chips would read "همه (۰)" while the
+          // list below still shows its shimmer. The watchlist flow is
+          // null until that first emission, so it is the loading signal:
+          // hide the (false) zeros until the real counts arrive.
+          showCounts = watchlist != null,
           onSelectStatus = viewModel::setStatusFilter,
         )
       }
@@ -491,6 +497,11 @@ private fun LibraryStatusFilterRow(
   counts: Map<WatchlistStatus, Int>,
   onSelectStatus: (WatchlistStatus?) -> Unit,
   modifier: Modifier = Modifier,
+  // 1.0.6: false while the counts have not loaded yet (first database
+  // emission still pending) — the chips then show the bare label with
+  // no count, instead of a false "(۰)". A genuinely empty watchlist
+  // still shows real zeros once loaded (showCounts = true then).
+  showCounts: Boolean = true,
 ) {
   val options: List<Pair<WatchlistStatus?, Int>> =
     listOf(null to totalCount) +
@@ -533,7 +544,7 @@ private fun LibraryStatusFilterRow(
           contentAlignment = Alignment.Center,
         ) {
           Text(
-            text = "$label (${toPersianNumber(count)})",
+            text = if (showCounts) "$label (${toPersianNumber(count)})" else label,
             style =
               MaterialTheme.typography.labelMedium.copy(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
