@@ -159,6 +159,183 @@ val BlendDarkColorScheme: ColorScheme =
     onError = Color(0xFFFFFFFF),
   )
 
+// 1.0.12: four new themes (Amin picked all four from the samples).
+// Each follows the same token roles as the sample page:
+// cards = surface + line border; primary actions/progress/active tab =
+// accent (+ ink text); subtitle/audio chips = chip / chip-text;
+// secondary text = muted. The rating badge stays hard-coded dark +
+// #FFD34D and on-video subtitles stay white on black (untouched).
+
+// Gold Warm — طلایی گرم: warm amber-black, closest to the app Amin liked.
+private val GoldWarmBackground = Color(0xFF17120D)
+private val GoldWarmSurface = Color(0xFF241B12)
+private val GoldWarmSurfaceLowest = Color(0xFF0F0B07)
+private val GoldWarmSurfaceLow = Color(0xFF1C150E)
+private val GoldWarmSurfaceHigh = Color(0xFF2F2417)
+private val GoldWarmSurfaceHighest = Color(0xFF3D2F1E)
+
+val GoldWarmDarkColorScheme: ColorScheme =
+  darkColorScheme(
+    primary = Color(0xFFFFC531),
+    onPrimary = Color(0xFF241A04),
+    primaryContainer = Color(0xFF3D2F0D),
+    onPrimaryContainer = Color(0xFFFFE9A8),
+    secondary = Color(0xFF7ED3C6),
+    onSecondary = Color(0xFF062A26),
+    secondaryContainer = Color(0xFF173F3B),
+    onSecondaryContainer = Color(0xFF8FE3D4),
+    tertiary = Color(0xFF7ED3C6),
+    onTertiary = Color(0xFF062A26),
+    tertiaryContainer = Color(0xFF173F3B),
+    onTertiaryContainer = Color(0xFF8FE3D4),
+    background = GoldWarmBackground,
+    onBackground = Color(0xFFF7EDD8),
+    surface = GoldWarmSurface,
+    onSurface = Color(0xFFF7EDD8),
+    surfaceVariant = GoldWarmSurfaceHigh,
+    onSurfaceVariant = Color(0xFFBFAE92),
+    surfaceContainerLowest = GoldWarmSurfaceLowest,
+    surfaceContainerLow = GoldWarmSurfaceLow,
+    surfaceContainer = GoldWarmSurface,
+    surfaceContainerHigh = GoldWarmSurfaceHigh,
+    surfaceContainerHighest = GoldWarmSurfaceHighest,
+    outline = Color(0x2EFFC531),
+    outlineVariant = Color(0x1AFFC531),
+    error = Color(0xFFFF6B6B),
+    onError = Color(0xFF370003),
+  )
+
+// Emerald Cinema — زمردی سینمایی: a stronger emerald; gold (#E8B84B)
+// is only the gold line / emphasis, never the primary accent; crimson
+// is only for the subtitle chip.
+private val EmeraldCinemaBackground = Color(0xFF0B1410)
+private val EmeraldCinemaSurface = Color(0xFF14231B)
+private val EmeraldCinemaSurfaceLowest = Color(0xFF060D08)
+private val EmeraldCinemaSurfaceLow = Color(0xFF0D1A12)
+private val EmeraldCinemaSurfaceHigh = Color(0xFF1B2F24)
+private val EmeraldCinemaSurfaceHighest = Color(0xFF243B2C)
+
+val EmeraldCinemaDarkColorScheme: ColorScheme =
+  darkColorScheme(
+    primary = Color(0xFF34D399),
+    onPrimary = Color(0xFF06231A),
+    primaryContainer = Color(0xFF0E3D2C),
+    onPrimaryContainer = Color(0xFFA7F3D0),
+    secondary = Color(0xFFE8B84B),
+    onSecondary = Color(0xFF241A04),
+    secondaryContainer = Color(0xFF3A2C10),
+    onSecondaryContainer = Color(0xFFF3DFA0),
+    tertiary = Color(0xFFE8B84B),
+    onTertiary = Color(0xFF241A04),
+    tertiaryContainer = Color(0xFF3A2C10),
+    onTertiaryContainer = Color(0xFFF3DFA0),
+    background = EmeraldCinemaBackground,
+    onBackground = Color(0xFFEAF6EE),
+    surface = EmeraldCinemaSurface,
+    onSurface = Color(0xFFEAF6EE),
+    surfaceVariant = EmeraldCinemaSurfaceHigh,
+    onSurfaceVariant = Color(0xFF9DB8A8),
+    surfaceContainerLowest = EmeraldCinemaSurfaceLowest,
+    surfaceContainerLow = EmeraldCinemaSurfaceLow,
+    surfaceContainer = EmeraldCinemaSurface,
+    surfaceContainerHigh = EmeraldCinemaSurfaceHigh,
+    surfaceContainerHighest = EmeraldCinemaSurfaceHighest,
+    outline = Color(0x38E8B84B),
+    outlineVariant = Color(0x1FE8B84B),
+    error = Color(0xFFFF6B6B),
+    onError = Color(0xFF370003),
+  )
+
+// Violet Night — بنفش شبانه: violet-tinted line, NO gold line.
+private val VioletNightBackground = Color(0xFF131022)
+private val VioletNightSurface = Color(0xFF1E1836)
+private val VioletNightSurfaceLowest = Color(0xFF0B0817)
+private val VioletNightSurfaceLow = Color(0xFF171226)
+private val VioletNightSurfaceHigh = Color(0xFF282046)
+private val VioletNightSurfaceHighest = Color(0xFF322A56)
+
+val VioletNightDarkColorScheme: ColorScheme =
+  darkColorScheme(
+    primary = Color(0xFFA78BFA),
+    onPrimary = Color(0xFF1D1440),
+    primaryContainer = Color(0xFF33255E),
+    onPrimaryContainer = Color(0xFFCDBFFB),
+    secondary = Color(0xFFF0A6C0),
+    onSecondary = Color(0xFF3D0A24),
+    secondaryContainer = Color(0xFF4A2A44),
+    onSecondaryContainer = Color(0xFFF8C8DC),
+    tertiary = Color(0xFFF0A6C0),
+    onTertiary = Color(0xFF3D0A24),
+    tertiaryContainer = Color(0xFF4A2A44),
+    onTertiaryContainer = Color(0xFFF8C8DC),
+    background = VioletNightBackground,
+    onBackground = Color(0xFFF0EBFC),
+    surface = VioletNightSurface,
+    onSurface = Color(0xFFF0EBFC),
+    surfaceVariant = VioletNightSurfaceHigh,
+    onSurfaceVariant = Color(0xFFADA3C8),
+    surfaceContainerLowest = VioletNightSurfaceLowest,
+    surfaceContainerLow = VioletNightSurfaceLow,
+    surfaceContainer = VioletNightSurface,
+    surfaceContainerHigh = VioletNightSurfaceHigh,
+    surfaceContainerHighest = VioletNightSurfaceHighest,
+    outline = Color(0x38A78BFA),
+    outlineVariant = Color(0x1FA78BFA),
+    error = Color(0xFFFF7D7D),
+    onError = Color(0xFF3B0004),
+  )
+
+// Ocean Calm — اقیانوس آرام: turquoise-tinted line, NO gold line.
+private val OceanCalmBackground = Color(0xFF08131D)
+private val OceanCalmSurface = Color(0xFF0F2133)
+private val OceanCalmSurfaceLowest = Color(0xFF050D14)
+private val OceanCalmSurfaceLow = Color(0xFF0A1826)
+private val OceanCalmSurfaceHigh = Color(0xFF16304A)
+private val OceanCalmSurfaceHighest = Color(0xFF1E4066)
+
+val OceanCalmDarkColorScheme: ColorScheme =
+  darkColorScheme(
+    primary = Color(0xFF2EC4D8),
+    onPrimary = Color(0xFF04222B),
+    primaryContainer = Color(0xFF123B4A),
+    onPrimaryContainer = Color(0xFF8FE3F2),
+    secondary = Color(0xFF7DD3A8),
+    onSecondary = Color(0xFF06231A),
+    secondaryContainer = Color(0xFF123B2A),
+    onSecondaryContainer = Color(0xFFB5F7C8),
+    tertiary = Color(0xFF7DD3A8),
+    onTertiary = Color(0xFF06231A),
+    tertiaryContainer = Color(0xFF123B2A),
+    onTertiaryContainer = Color(0xFFB5F7C8),
+    background = OceanCalmBackground,
+    onBackground = Color(0xFFE8F3F9),
+    surface = OceanCalmSurface,
+    onSurface = Color(0xFFE8F3F9),
+    surfaceVariant = OceanCalmSurfaceHigh,
+    onSurfaceVariant = Color(0xFF93AEC2),
+    surfaceContainerLowest = OceanCalmSurfaceLowest,
+    surfaceContainerLow = OceanCalmSurfaceLow,
+    surfaceContainer = OceanCalmSurface,
+    surfaceContainerHigh = OceanCalmSurfaceHigh,
+    surfaceContainerHighest = OceanCalmSurfaceHighest,
+    outline = Color(0x332EC4D8),
+    outlineVariant = Color(0x1A2EC4D8),
+    error = Color(0xFFFF6B6B),
+    onError = Color(0xFF370003),
+  )
+
+/** Preview dot colour of each theme in the Settings picker. */
+fun themePreviewAccent(themeMode: AppThemeMode): Color =
+  when (themeMode) {
+    AppThemeMode.EMERALD -> EmeraldGreen
+    AppThemeMode.CRIMSON -> CrimsonRed
+    AppThemeMode.BLEND -> GoldBright
+    AppThemeMode.GOLD -> Color(0xFFFFC531)
+    AppThemeMode.EMERALD_CINEMA -> Color(0xFF34D399)
+    AppThemeMode.VIOLET_NIGHT -> Color(0xFFA78BFA)
+    AppThemeMode.OCEAN_CALM -> Color(0xFF2EC4D8)
+  }
+
 @Immutable
 data class MehrExtendedColors(
   val emeraldAccent: Color,
@@ -250,5 +427,76 @@ fun extendedColorsFor(themeMode: AppThemeMode): MehrExtendedColors =
         dubBadgeContent = Color(0xFF7DE8A0),
         subBadgeContainer = Color(0xFF47101E),
         subBadgeContent = Color(0xFFFF96AA),
+      )
+
+    // 1.0.12: the four new themes. Glass follows each theme's own
+    // surface + line colour; subtitle/audio chips use the theme's
+    // chip / chip-text (dub is removed, so both badge pairs use them).
+    AppThemeMode.GOLD ->
+      MehrExtendedColors(
+        emeraldAccent = EmeraldGreen,
+        crimsonAccent = CrimsonRed,
+        goldAccent = Color(0xFFFFC531),
+        glassSurface = Color(0xCC241B12),
+        glassBorder = Color(0x66FFC531),
+        shimmerBase = Color(0xFF1C150E),
+        shimmerHighlight = Color(0xFF332917),
+        heroAmbientPrimary = Color(0x40FFC531),
+        heroAmbientSecondary = Color(0x207ED3C6),
+        dubBadgeContainer = Color(0xFF173F3B),
+        dubBadgeContent = Color(0xFF8FE3D4),
+        subBadgeContainer = Color(0xFF173F3B),
+        subBadgeContent = Color(0xFF8FE3D4),
+      )
+
+    AppThemeMode.EMERALD_CINEMA ->
+      MehrExtendedColors(
+        emeraldAccent = Color(0xFF34D399),
+        crimsonAccent = CrimsonRed,
+        goldAccent = Color(0xFFE8B84B),
+        glassSurface = Color(0xCC14231B),
+        glassBorder = Color(0x66E8B84B),
+        shimmerBase = Color(0xFF0D1A12),
+        shimmerHighlight = Color(0xFF223528),
+        heroAmbientPrimary = Color(0x4034D399),
+        heroAmbientSecondary = Color(0x40E8B84B),
+        dubBadgeContainer = Color(0xFF3A1622),
+        dubBadgeContent = Color(0xFFF093B4),
+        subBadgeContainer = Color(0xFF3A1622),
+        subBadgeContent = Color(0xFFF093B4),
+      )
+
+    AppThemeMode.VIOLET_NIGHT ->
+      MehrExtendedColors(
+        emeraldAccent = EmeraldGreen,
+        crimsonAccent = CrimsonRed,
+        goldAccent = Color(0xFFFFC65C),
+        glassSurface = Color(0xCC1E1836),
+        glassBorder = Color(0x66A78BFA),
+        shimmerBase = Color(0xFF171226),
+        shimmerHighlight = Color(0xFF2B2450),
+        heroAmbientPrimary = Color(0x40A78BFA),
+        heroAmbientSecondary = Color(0x24F0A6C0),
+        dubBadgeContainer = Color(0xFF33255E),
+        dubBadgeContent = Color(0xFFCDBFFB),
+        subBadgeContainer = Color(0xFF33255E),
+        subBadgeContent = Color(0xFFCDBFFB),
+      )
+
+    AppThemeMode.OCEAN_CALM ->
+      MehrExtendedColors(
+        emeraldAccent = EmeraldGreen,
+        crimsonAccent = CrimsonRed,
+        goldAccent = Color(0xFFFFC65C),
+        glassSurface = Color(0xCC0F2133),
+        glassBorder = Color(0x662EC4D8),
+        shimmerBase = Color(0xFF0A1826),
+        shimmerHighlight = Color(0xFF1B3A52),
+        heroAmbientPrimary = Color(0x402EC4D8),
+        heroAmbientSecondary = Color(0x247DD3A8),
+        dubBadgeContainer = Color(0xFF123B4A),
+        dubBadgeContent = Color(0xFF8FE3F2),
+        subBadgeContainer = Color(0xFF123B4A),
+        subBadgeContent = Color(0xFF8FE3F2),
       )
   }
