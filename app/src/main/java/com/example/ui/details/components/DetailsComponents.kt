@@ -524,6 +524,24 @@ fun DetailsEpisodeCard(
             }
           }
 
+          // 1.0.11: audio language of this episode's streams — every
+          // resolved link is original audio + Persian subtitle (dub was
+          // removed in 1.0.2 and is never offered), so the honest
+          // pre-playback label is "زبان اصلی". The actual language
+          // (ژاپنی / انگلیسی / …) is shown in the player once the file's
+          // own audio tracks are known.
+          Surface(
+            shape = RoundedCornerShape(100.dp),
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+          ) {
+            Text(
+              text = stringResource(R.string.audio_language_original),
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            )
+          }
+
           if (!episode.isAired) {
             Surface(
               shape = RoundedCornerShape(100.dp),
