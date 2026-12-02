@@ -52,6 +52,7 @@ import com.example.data.local.SettingsDataStoreRepository
 import com.example.data.local.db.MehrAnimeDatabase
 import com.example.data.remote.anilist.AniListRemoteDataSource
 import com.example.data.remote.anilist.NetworkModule
+import com.example.data.remote.common.ConnectivityProbe
 import com.example.data.remote.streaming.AnimexApiClient
 import com.example.data.remote.streaming.BolbolJanClient
 import com.example.data.remote.streaming.FilmjooApiClient
@@ -241,7 +242,17 @@ fun MainShell(
         ) {
           composable(MehrRoutes.HOME) {
             val homeViewModel: HomeViewModel =
-              viewModel(factory = HomeViewModel.Factory(animeRepository, libraryRepository))
+              viewModel(
+                factory =
+                  HomeViewModel.Factory(
+                    animeRepository,
+                    libraryRepository,
+                    // 1.0.9: the real device-online check, so the empty-home
+                    // error never claims "no internet" when the device is
+                    // online and only the info server is unreachable.
+                    isDeviceOnline = { ConnectivityProbe.isDeviceOnline(appContext) },
+                  )
+              )
             HomeScreen(
               viewModel = homeViewModel,
               onNavigateToSearch = { preset, genre, genreLabel ->
