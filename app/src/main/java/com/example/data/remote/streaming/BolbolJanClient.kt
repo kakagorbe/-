@@ -8,6 +8,7 @@ import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.common.SourceHostRegistry
 import com.example.data.remote.common.executeCancellable
 import com.example.data.remote.common.fetchTextCancellable
+import com.example.data.remote.common.replacePrefix
 import com.example.data.remote.common.safeNetworkCall
 import java.io.File
 import java.io.FileOutputStream
