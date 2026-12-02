@@ -189,6 +189,9 @@ class AniListRemoteDataSource(
     seasonYear: Int? = null,
     season: String? = null,
     genres: List<String>? = null,
+    // 1.0.5 (coordinator glue): genres to exclude, server-side via
+    // FEED_QUERY $genreNotIn. Normalised exactly like `genres` below.
+    excludedGenres: List<String>? = null,
     page: Int = 1,
     perPage: Int = DEFAULT_PAGE_SIZE,
     forceRefresh: Boolean = false,
@@ -202,6 +205,10 @@ class AniListRemoteDataSource(
     // across the whole result set — no page-by-page intersection is needed.
     val normalisedGenres =
       genres?.mapNotNull { normaliseGenre(it) }?.distinct()?.takeIf { it.isNotEmpty() }
+    // 1.0.5: same normalisation for the exclusion list; the server
+    // applies `genre_not_in` the same way.
+    val normalisedExcludedGenres =
+      excludedGenres?.mapNotNull { normaliseGenre(it) }?.distinct()?.takeIf { it.isNotEmpty() }
     val variables = buildMap<String, Any?> {
       put("page", page)
       put("perPage", perPage)
@@ -211,9 +218,10 @@ class AniListRemoteDataSource(
       if (seasonYear != null) put("seasonYear", seasonYear)
       if (normalisedSeason != null) put("season", normalisedSeason)
       if (normalisedGenres != null) put("genreIn", normalisedGenres)
+      if (normalisedExcludedGenres != null) put("genreNotIn", normalisedExcludedGenres)
     }
     val key =
-      "browse:${sort.joinToString(",")}:${status.orEmpty()}:${format.orEmpty()}:${seasonYear ?: ""}:${normalisedSeason.orEmpty()}:${normalisedGenres?.joinToString(",").orEmpty()}:$page:$perPage"
+      "browse:${sort.joinToString(",")}:${status.orEmpty()}:${format.orEmpty()}:${seasonYear ?: ""}:${normalisedSeason.orEmpty()}:${normalisedGenres?.joinToString(",").orEmpty()}:${normalisedExcludedGenres?.joinToString(",").orEmpty()}:$page:$perPage"
     return executePageQuery(
       cacheKey = key,
       query = AniListQueries.FEED_QUERY,
@@ -326,6 +334,46 @@ class AniListRemoteDataSource(
         }
       }
     }
+  }
+
+  /**
+   * 1.0.5 (group G, wired by coordinator): details extras — trailer +
+   * characters — for one anime. Best-effort only: any failure (no
+   * network, timeout, GraphQL error, parse failure, empty result)
+   * returns null, never an error, so the details screen never fails
+   * because of an extra. The two queries run separately and their
+   * results are merged (trailer from one, characters from the other);
+   * either side may be absent on its own. No caching is prescribed —
+   * extras are small and the details screen hides their sections
+   * until they arrive.
+   */
+  suspend fun fetchAnimeExtras(animeId: Int): AniListExtrasMedia? {
+    val trailerMedia = queryExtrasMedia(animeId, AniListExtrasQueries.ANIME_TRAILER_QUERY)
+    val charactersMedia = queryExtrasMedia(animeId, AniListExtrasQueries.ANIME_CHARACTERS_QUERY)
+    if (trailerMedia == null && charactersMedia == null) return null
+    return AniListExtrasMedia(
+      id = animeId,
+      trailer = trailerMedia?.trailer,
+      characters = charactersMedia?.characters,
+    )
+  }
+
+  /** One extras query; null on any failure (see [fetchAnimeExtras]). */
+  private suspend fun queryExtrasMedia(animeId: Int, query: String): AniListExtrasMedia? {
+    val result =
+      runCatching {
+        safeNetworkCall {
+          apiService.queryMediaExtras(
+            AniListGraphQLRequest(
+              query = query,
+              variables = mapOf("id" to animeId),
+            ),
+          )
+        }
+      }.getOrNull() ?: return null
+    val body = (result as? NetworkResult.Success)?.data ?: return null
+    // GraphQL errors with partial data: the media may still be present.
+    return body.data?.media
   }
 
   /** Age-checked offline fallback for details: in-memory entry, then disk (max 24h). */
