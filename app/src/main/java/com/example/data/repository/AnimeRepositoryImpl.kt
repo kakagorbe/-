@@ -5,18 +5,25 @@ import com.example.data.local.db.dao.TitleMappingDao
 import com.example.data.local.db.entity.BrokenLinkReportEntity
 import com.example.data.mapper.AniListMapper
 import com.example.data.remote.anilist.AniListRemoteDataSource
+import com.example.data.remote.anilist.toDomain
+import com.example.data.remote.anilist.toDomainCharacters
 import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.common.map
+import com.example.data.remote.streaming.AnimexApiClient
+import com.example.data.remote.streaming.BolbolJanClient
 import com.example.data.remote.streaming.FilmjooApiClient
 import com.example.data.remote.streaming.FilmjooSearchResult
 import com.example.data.remote.streaming.ResolvedStreamsResult
 import com.example.data.remote.streaming.StreamAudioType
 import com.example.data.remote.streaming.StreamingFallbackResolver
 import com.example.data.remote.streaming.TitleMatcher
+import com.example.data.remote.streaming.TitleNormalizer
 import com.example.domain.model.Anime
 import com.example.domain.model.PagedAnimeResult
 import com.example.domain.repository.AnimeRepository
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 
 class AnimeRepositoryImpl(
@@ -30,6 +37,14 @@ class AnimeRepositoryImpl(
   // does not. Null when the caller does not provide one (PlayerActivity
   // never searches); search then behaves exactly as before.
   private val filmjooApiClient: FilmjooApiClient? = null,
+  // 1.0.5 (group F): multi-source search. Same nullable-optional pattern
+  // as filmjooApiClient above: MainShell passes the real clients and
+  // search merges them; without them search is AniList-only, exactly as
+  // before. The resolver's own clients are NOT reused here — the
+  // StreamingFallbackResolver owns providers for episode resolve, and
+  // this repository must not reach into it for search.
+  private val animexApiClient: AnimexApiClient? = null,
+  private val bolbolJanClient: BolbolJanClient? = null,
 ) : AnimeRepository {
 
   // 1.0.4: ids whose details were served from the Filmjoo fallback (see
@@ -127,6 +142,8 @@ class AnimeRepositoryImpl(
     season: String?,
     genre: String?,
     genres: List<String>?,
+    // 1.0.5 (coordinator glue): excluded genres, server-side.
+    genreNotIn: List<String>?,
     page: Int,
     forceRefresh: Boolean,
   ): NetworkResult<PagedAnimeResult> =
@@ -140,6 +157,7 @@ class AnimeRepositoryImpl(
         seasonYear = seasonYear,
         season = season,
         genres = genres ?: genre?.let { listOf(it) },
+        excludedGenres = genreNotIn,
         page = page,
         forceRefresh = forceRefresh,
       )
@@ -178,26 +196,181 @@ class AnimeRepositoryImpl(
     // the Persian titles from the user's own title mappings. A query with
     // no text (filter-only browsing) skips this entirely.
     if (trimmedQuery.isEmpty()) return result.map(AniListMapper::toPagedDomain)
-    return result.map { pageData ->
-      val paged = AniListMapper.toPagedDomain(pageData)
-      val persianTitlesByAnime =
-        runCatching { titleMappingDao.observeAll().first() }
-          .getOrNull()
-          .orEmpty()
-          .groupBy({ it.animeId }, { it.persianTitle })
-      val filtered =
-        paged.items.filter { anime ->
-          val persianTitles = persianTitlesByAnime[anime.id].orEmpty()
-          matchesAnyTitle(anime, trimmedQuery, persianTitles) ||
-            (serverQuery != trimmedQuery &&
-              matchesAnyTitle(anime, serverQuery, persianTitles))
-        }
-      // Never turn a server hit into an empty page because of our own
-      // matcher (e.g. AniList fuzzy-matched a title our normalisation
-      // cannot reproduce): if everything was filtered out, keep the
-      // server's page as-is.
-      if (filtered.isEmpty()) paged else paged.copy(items = filtered)
+    val filteredResult =
+      result.map { pageData ->
+        val paged = AniListMapper.toPagedDomain(pageData)
+        val persianTitlesByAnime =
+          runCatching { titleMappingDao.observeAll().first() }
+            .getOrNull()
+            .orEmpty()
+            .groupBy({ it.animeId }, { it.persianTitle })
+        val filtered =
+          paged.items.filter { anime ->
+            val persianTitles = persianTitlesByAnime[anime.id].orEmpty()
+            matchesAnyTitle(anime, trimmedQuery, persianTitles) ||
+              (serverQuery != trimmedQuery &&
+                matchesAnyTitle(anime, serverQuery, persianTitles))
+          }
+        // Never turn a server hit into an empty page because of our own
+        // matcher (e.g. AniList fuzzy-matched a title our normalisation
+        // cannot reproduce): if everything was filtered out, keep the
+        // server's page as-is.
+        if (filtered.isEmpty()) paged else paged.copy(items = filtered)
+      }
+    // 1.0.5 (group F): multi-source merge, page 1 only — later pages stay
+    // AniList-only so a source hit can never duplicate across pages.
+    // On an AniList error there is nothing to merge into: the sources are
+    // title indexes, and resolving their hits to openable details needs
+    // AniList anyway, so the error is returned as-is.
+    if (page != 1 || filteredResult !is NetworkResult.Success) return filteredResult
+    val merged =
+      mergeMultiSourceExtras(
+        rawQuery = trimmedQuery,
+        serverQuery = serverQuery,
+        aniListPage = filteredResult.data,
+      )
+    return filteredResult.map { merged }
+  }
+
+  /**
+   * 1.0.5 (group F): multi-source search merge. AniList (already fetched
+   * by the caller, including the 1.0.3 Persian fallback) is authoritative
+   * and stays first, in server order; Filmjoo, Animex and Bolbol Jan are
+   * searched in parallel with the same raw query and their hits are merged
+   * into the SAME list, deduped by normalized title
+   * ([TitleNormalizer.isDuplicate]) — never grouped source-by-source and
+   * with no source name anywhere in the result.
+   *
+   * A source hit is only kept when it resolves to a real AniList entry:
+   * details navigation is by AniList id only (MainShell opens details
+   * with `anime.id`), so a hit with no AniList id would open a details
+   * screen that can never load. Unresolvable hits are dropped, not shown
+   * with a dead details page. The 1.0.3 Persian search is untouched —
+   * sources are searched with the raw (possibly Persian) query, which is
+   * what their own indexes match.
+   *
+   * Never throws: every source failure degrades to "that source
+   * contributed nothing" and the AniList page is returned unchanged.
+   */
+  private suspend fun mergeMultiSourceExtras(
+    rawQuery: String,
+    serverQuery: String,
+    aniListPage: PagedAnimeResult,
+  ): PagedAnimeResult {
+    val extras = searchSourcesForExtras(rawQuery, serverQuery, aniListPage.items)
+    if (extras.isEmpty()) return aniListPage
+    return aniListPage.copy(items = aniListPage.items + extras)
+  }
+
+  /** One source hit: every title the source knows for it, Latin first. */
+  private data class SourceHit(val titles: List<String>) {
+    /** Latin-script title for the AniList resolve, else the first title. */
+    val latinTitle: String?
+      get() =
+        titles.firstOrNull { title ->
+          title.any { it in 'a'..'z' || it in 'A'..'Z' }
+        } ?: titles.firstOrNull()
+  }
+
+  private suspend fun searchSourcesForExtras(
+    rawQuery: String,
+    serverQuery: String,
+    aniListItems: List<Anime>,
+  ): List<Anime> {
+    // No source clients wired (MainShell) => AniList-only, exactly as before.
+    if (filmjooApiClient == null && animexApiClient == null && bolbolJanClient == null) {
+      return emptyList()
     }
+    val aniListTitles = aniListItems.flatMap { it.titleCandidates }
+    // Parallel, failure-isolated: one dead source must not fail the search.
+    val hits: List<SourceHit> =
+      coroutineScope {
+        val filmjoo =
+          async {
+            runCatching { filmjooApiClient?.search(rawQuery) }
+              .getOrNull()
+              .orEmpty()
+              .map { SourceHit(listOf(it.titleEn, it.titleFa).filter { t -> t.isNotBlank() }) }
+          }
+        val animex =
+          async {
+            runCatching { animexApiClient?.search(rawQuery) }
+              .getOrNull()
+              .orEmpty()
+              .map { SourceHit(listOf(it.title, it.titleFa).filter { t -> t.isNotBlank() }) }
+          }
+        val bolbol =
+          async {
+            runCatching { bolbolJanClient?.searchIndex(rawQuery) }
+              .getOrNull()
+              .orEmpty()
+              .map {
+                SourceHit(
+                  listOf(it.title, it.faTitle, it.normalizedTitle)
+                    .filter { t -> t.isNotBlank() }
+                )
+              }
+          }
+        filmjoo.await() + animex.await() + bolbol.await()
+      }
+    // Dedupe against AniList: a hit whose title is the same title
+    // (normalized) as any AniList result is already on screen. Then dedupe
+    // the hits against each other (the same anime is often in all three
+    // sources) on their normalized titles.
+    val unmatched =
+      hits
+        .filter { hit ->
+          hit.titles.none { hitTitle ->
+            aniListTitles.any { aniTitle ->
+              TitleNormalizer.isDuplicate(hitTitle, aniTitle)
+            }
+          }
+        }
+        .distinctBy { hit ->
+          hit.titles
+            .map { TitleNormalizer.normalizeSearchText(it) }
+            .filter { it.isNotBlank() }
+            .sorted()
+            .joinToString("|")
+        }
+    if (unmatched.isEmpty()) return emptyList()
+    val seenIds = aniListItems.map { it.id }.toMutableSet()
+    val resolved = mutableListOf<Anime>()
+    for (hit in unmatched.take(MAX_SOURCE_EXTRAS)) {
+      val latinTitle = hit.latinTitle ?: continue
+      val found = resolveHitToAniList(latinTitle, rawQuery, serverQuery) ?: continue
+      if (!seenIds.add(found.id)) continue
+      resolved.add(found)
+    }
+    return resolved
+  }
+
+  /**
+   * Resolves one source-only hit to its AniList entry by searching AniList
+   * with the hit's Latin title and taking the best title match — but only
+   * when that entry still matches the user's own query (raw, or its Latin
+   * [serverQuery] for Persian queries), so a same-name wrong anime can
+   * never sneak in. Null when AniList finds nothing usable.
+   */
+  private suspend fun resolveHitToAniList(
+    latinTitle: String,
+    rawQuery: String,
+    serverQuery: String,
+  ): Anime? {
+    val page =
+      runCatching { remoteDataSource.searchAnime(query = latinTitle, page = 1) }
+        .getOrNull() ?: return null
+    val paged =
+      (page as? NetworkResult.Success)?.data?.let(AniListMapper::toPagedDomain)
+        ?: return null
+    return paged.items
+      .filter { anime ->
+        matchesAnyTitle(anime, rawQuery, emptyList()) ||
+          (serverQuery != rawQuery && matchesAnyTitle(anime, serverQuery, emptyList()))
+      }
+      .maxByOrNull { anime ->
+        anime.titleCandidates.maxOfOrNull { TitleMatcher.similarity(it, latinTitle) } ?: 0.0
+      }
   }
 
   /**
@@ -305,6 +478,21 @@ class AnimeRepositoryImpl(
     if (result is NetworkResult.Error && isNetworkFailure(result.failure)) {
       val fallback = buildFallbackDetails(animeId)
       if (fallback != null) return NetworkResult.Success(fallback)
+    }
+    // 1.0.5 (coordinator glue, group G's extras): best-effort trailer +
+    // characters. A missing/failed extras fetch leaves the Anime exactly
+    // as AniList returned it — the details UI hides both sections then.
+    if (result is NetworkResult.Success) {
+      val extras = runCatching { remoteDataSource.fetchAnimeExtras(animeId) }.getOrNull()
+      if (extras != null) {
+        return NetworkResult.Success(
+          result.data.copy(
+            trailer = extras.trailer?.toDomain(),
+            characters = extras.characters?.edges.toDomainCharacters(),
+          ),
+          fromCache = result.fromCache,
+        )
+      }
     }
     return result
   }
@@ -461,5 +649,9 @@ class AnimeRepositoryImpl(
 
   private companion object {
     const val SEARCH_MATCH_SIMILARITY = 0.80
+    // 1.0.5 (group F): at most this many source-only hits are resolved to
+    // AniList entries and appended per search — each one costs an extra
+    // AniList search, and AniList is rate-limited (30 req/min).
+    const val MAX_SOURCE_EXTRAS = 5
   }
 }
