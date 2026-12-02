@@ -8,9 +8,11 @@ import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.streaming.ResolvedStreamsResult
 import com.example.data.remote.streaming.StreamAudioType
 import com.example.domain.model.Anime
+import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.model.DownloadItem
 import com.example.domain.model.Episode
 import com.example.domain.model.TitleMapping
+import com.example.domain.model.WatchlistStatus
 import com.example.domain.repository.AnimeRepository
 import com.example.domain.repository.DownloadRepository
 import com.example.domain.repository.EpisodeProgress
@@ -54,6 +56,11 @@ class DetailsViewModel(
   // the watchlist) so the UI toasts only what really happened.
   private val _watchlistToggled = MutableSharedFlow<Boolean>(extraBufferCapacity = 1)
   val watchlistToggled: SharedFlow<Boolean> = _watchlistToggled.asSharedFlow()
+
+  // 1.0.5: emits the status a watchlist row was just set to, so the UI
+  // toasts only what the repository really stored.
+  private val _watchlistStatusChanged = MutableSharedFlow<WatchlistStatus>(extraBufferCapacity = 1)
+  val watchlistStatusChanged: SharedFlow<WatchlistStatus> = _watchlistStatusChanged.asSharedFlow()
 
   private var activeAnimeId: Int = initialAnimeId
   private var cachedSeasonTabs: List<SeasonTabOption> = emptyList()
@@ -113,10 +120,12 @@ class DetailsViewModel(
         val downloadsFlow = downloadRepository?.observeAllDownloads() ?: flowOf(emptyList())
         combine(
             libraryRepository.observeIsInWatchlist(animeId),
+            // 1.0.5: library status of this anime's watchlist row.
+            libraryRepository.observeWatchlistStatus(animeId),
             libraryRepository.observeAnimeProgress(animeId),
             downloadsFlow,
             libraryRepository.observeEpisodeProgress(animeId),
-          ) { inWatchlist, progress, allDownloads, episodeProgressList ->
+          ) { inWatchlist, watchlistStatus, progress, allDownloads, episodeProgressList ->
             val animeDownloads =
               allDownloads
                 .filter { it.animeId == animeId }
@@ -137,18 +146,25 @@ class DetailsViewModel(
                   compareBy<EpisodeProgress> { it.seasonNumber }
                     .thenBy { it.episodeNumber }
                 )
-            Quadruple(inWatchlist, progress, animeDownloads, progressByKey to highestWatched)
+            LibrarySnapshot(
+              inWatchlist = inWatchlist,
+              watchlistStatus = watchlistStatus,
+              progress = progress,
+              animeDownloads = animeDownloads,
+              progressByKey = progressByKey,
+              highestWatched = highestWatched,
+            )
           }
-          .collect { (inWatchlist, progress, animeDownloads, progressPair) ->
-            val (progressByKey, highestWatched) = progressPair
+          .collect { snapshot ->
             _uiState.update { current ->
               if (current is DetailsUiState.Success && current.anime.id == animeId) {
                 current.copy(
-                  isInWatchlist = inWatchlist,
-                  continueProgress = progress,
-                  episodeDownloads = animeDownloads,
-                  episodeProgressByKey = progressByKey,
-                  highestWatchedEpisode = highestWatched,
+                  isInWatchlist = snapshot.inWatchlist,
+                  watchlistStatus = snapshot.watchlistStatus,
+                  continueProgress = snapshot.progress,
+                  episodeDownloads = snapshot.animeDownloads,
+                  episodeProgressByKey = snapshot.progressByKey,
+                  highestWatchedEpisode = snapshot.highestWatched,
                 )
               } else {
                 current
@@ -163,6 +179,21 @@ class DetailsViewModel(
     viewModelScope.launch {
       val nowInWatchlist = libraryRepository.toggleWatchlist(current.anime)
       _watchlistToggled.emit(nowInWatchlist)
+    }
+  }
+
+  /**
+   * 1.0.5: changes the library status of this anime's watchlist row.
+   * No-op when the anime is not in the watchlist (the UI only offers
+   * the dialog then). The toast comes from [watchlistStatusChanged],
+   * never optimistically.
+   */
+  fun setWatchlistStatus(status: WatchlistStatus) {
+    val current = _uiState.value as? DetailsUiState.Success ?: return
+    if (!current.isInWatchlist) return
+    viewModelScope.launch {
+      libraryRepository.setWatchlistStatus(current.anime.id, status)
+      _watchlistStatusChanged.emit(status)
     }
   }
 
@@ -534,10 +565,16 @@ class DetailsViewModel(
   }
 }
 
-/** Local 4-tuple for the library observer combine (stdlib has no Quadruple). */
-private data class Quadruple<A, B, C, D>(
-  val first: A,
-  val second: B,
-  val third: C,
-  val fourth: D,
+/**
+ * 1.0.5: one emission of the library observer combine (five flows —
+ * stdlib has no Quintuple, and the old Quadruple carried a nested
+ * Pair that hid what the second half was).
+ */
+private data class LibrarySnapshot(
+  val inWatchlist: Boolean,
+  val watchlistStatus: WatchlistStatus?,
+  val progress: ContinueWatchingProgress?,
+  val animeDownloads: Map<Int, DownloadItem>,
+  val progressByKey: Map<Pair<Int, Int>, EpisodeProgress>,
+  val highestWatched: EpisodeProgress?,
 )
