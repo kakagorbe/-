@@ -3,15 +3,15 @@ package com.example.ui.browse
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.data.remote.common.NetworkResult
+import com.example.data.remote.streaming.AnimexApiClient
 import com.example.domain.model.Anime
 import com.example.domain.model.AnimeStatus
 import com.example.domain.repository.AnimeRepository
 import com.example.ui.home.AnimeGenreOption
 import com.example.ui.search.SearchFilterChip
-import com.example.ui.search.SearchFormatFilter
 import com.example.ui.search.SearchViewMode
-import com.example.ui.search.currentSeasonAndYear
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +21,11 @@ import kotlinx.coroutines.launch
 
 class BrowseViewModel(
   private val animeRepository: AnimeRepository,
+  // 1.0.10: the source genre list (DESIGN §3/§4). Optional on purpose —
+  // MainShell passes the shared AnimexApiClient when it wires this
+  // ViewModel; without it the static genre list stays and browse still
+  // works, just with the built-in names instead of the live catalogue.
+  private val animexApiClient: AnimexApiClient? = null,
 ) : ViewModel() {
 
   private val _uiState = MutableStateFlow(BrowseUiState())
@@ -29,9 +34,56 @@ class BrowseViewModel(
   private var rawFetchedItems: List<Anime> = emptyList()
   private var loadJob: Job? = null
   private var nextPageJob: Job? = null
+  private var genresJob: Job? = null
 
   init {
     loadFirstPage(forceRefresh = false)
+    loadGenres()
+  }
+
+  /**
+   * 1.0.10: the genre chips come from the source catalogue
+   * (`AnimexApiClient.fetchGenres()` — Persian names). On success the
+   * static list is replaced; on failure it stays, so browse never
+   * breaks when the genre endpoint is down. A genre the user picked
+   * from the old list that the catalogue does not carry is dropped
+   * (and the list reloads once) instead of filtering on a name the
+   * server would never match.
+   */
+  fun loadGenres() {
+    val client = animexApiClient ?: return
+    genresJob?.cancel()
+    genresJob =
+      viewModelScope.launch {
+        when (val result = client.fetchGenres()) {
+          is NetworkResult.Success -> {
+            val fetchedNames = result.data.filter { it.isNotBlank() }.distinct().sorted()
+            if (fetchedNames.isEmpty()) return@launch
+            val options =
+              listOf(AnimeGenreOption(genreName = null, labelRes = R.string.genre_all)) +
+                fetchedNames.map { name ->
+                  AnimeGenreOption(genreName = name, customLabel = name)
+                }
+            val fetchedSet = fetchedNames.toSet()
+            var pruned = false
+            _uiState.update { state ->
+              val keptGenres = state.selectedGenres.filter { it.genreName == null || it.genreName in fetchedSet }.toSet()
+              val keptExcluded = state.excludedGenres.filter { it.genreName == null || it.genreName in fetchedSet }.toSet()
+              pruned = keptGenres != state.selectedGenres || keptExcluded != state.excludedGenres
+              state.copy(
+                availableGenres = options,
+                selectedGenres = keptGenres,
+                excludedGenres = keptExcluded,
+              )
+            }
+            if (pruned) loadFirstPage(forceRefresh = false)
+          }
+          is NetworkResult.Error -> {
+            // Keep the static list: a failed genre fetch must not
+            // empty the chips or block browsing.
+          }
+        }
+      }
   }
 
   fun selectSort(sort: BrowseSortOption) {
@@ -48,7 +100,7 @@ class BrowseViewModel(
 
   /**
    * 1.0.2 — multi-select genres. Tapping a genre toggles it in the set;
-   * tapping it again removes it; tapping "All" (aniListGenre == null)
+   * tapping it again removes it; tapping "All" (genreName == null)
    * clears the whole set. Every change reloads page 1, so the list always
    * reflects the current selection. A no-op tap (tapping "All" when
    * nothing is selected) does not reload.
@@ -56,7 +108,7 @@ class BrowseViewModel(
   fun toggleGenre(genre: AnimeGenreOption, forceRefresh: Boolean = false) {
     val current = _uiState.value.selectedGenres
     val newGenres =
-      if (genre.aniListGenre == null) emptySet()
+      if (genre.genreName == null) emptySet()
       else if (genre in current) current - genre
       else current + genre
     if (newGenres == current && !forceRefresh) return
@@ -66,7 +118,7 @@ class BrowseViewModel(
         // 1.0.5 (group F): a genre cannot be both included and excluded —
         // including it drops it from the exclusion set.
         excludedGenres =
-          if (genre.aniListGenre != null && genre !in current) it.excludedGenres - genre
+          if (genre.genreName != null && genre !in current) it.excludedGenres - genre
           else it.excludedGenres,
       )
     }
@@ -83,23 +135,9 @@ class BrowseViewModel(
     }
   }
 
-  // 1.0.5 (group F): full browse filters. Every change reloads page 1,
-  // like the genre toggles above. Format / season / year go to the server
-  // (AniList feed query); excluded genres are applied BOTH server-side
-  // (FEED_QUERY $genreNotIn — see fetchPage) AND client-side in
-  // applyClientFilter, as a safety net next to the status chip's own
-  // client-side filter.
-  fun selectFormat(format: SearchFormatFilter) {
-    if (_uiState.value.selectedFormat == format) return
-    _uiState.update { it.copy(selectedFormat = format) }
-    loadFirstPage(forceRefresh = false)
-  }
-
-  fun selectSeason(season: BrowseSeasonOption) {
-    if (_uiState.value.selectedSeason == season) return
-    _uiState.update { it.copy(selectedSeason = season) }
-    loadFirstPage(forceRefresh = false)
-  }
+  // 1.0.10: format / season filters are gone — the sources have no
+  // equivalent (see BrowseModels.kt), so the panel no longer offers
+  // them. Year and the status chip are the filters that survive.
 
   fun selectYear(year: Int?) {
     if (_uiState.value.selectedYear == year) return
@@ -111,7 +149,7 @@ class BrowseViewModel(
     // The "All" chip clears the exclusion set; a genre toggles in/out.
     // A genre cannot be both included and excluded: excluding it also
     // drops it from the included set, and vice versa (see toggleGenre).
-    if (genre.aniListGenre == null) {
+    if (genre.genreName == null) {
       if (_uiState.value.excludedGenres.isEmpty() && !forceRefresh) return
       _uiState.update { it.copy(excludedGenres = emptySet()) }
     } else {
@@ -138,6 +176,7 @@ class BrowseViewModel(
    * and the sort used to survive a "reset" (only format / season / year /
    * exclusions were cleared), so the button's label ("بازنشانی فیلترها")
    * promised more than it did.
+   * 1.0.10: format / season no longer exist to reset (removed above).
    */
   fun resetBrowseFilters() {
     nextPageJob?.cancel()
@@ -146,8 +185,6 @@ class BrowseViewModel(
         selectedGenres = emptySet(),
         selectedFilter = SearchFilterChip.ALL,
         selectedSort = BrowseSortOption.POPULARITY_DESC,
-        selectedFormat = SearchFormatFilter.ALL,
-        selectedSeason = BrowseSeasonOption.ALL,
         selectedYear = null,
         excludedGenres = emptySet(),
       )
@@ -173,8 +210,6 @@ class BrowseViewModel(
             filter = state.selectedFilter,
             genres = state.selectedGenres,
             excludedGenres = state.excludedGenres,
-            format = state.selectedFormat,
-            season = state.selectedSeason,
             seasonYear = state.selectedYear,
             page = 1,
             forceRefresh = forceRefresh,
@@ -187,6 +222,7 @@ class BrowseViewModel(
               applyClientFilter(
                 rawFetchedItems,
                 _uiState.value.selectedFilter,
+                _uiState.value.selectedGenres,
                 _uiState.value.excludedGenres,
               )
             _uiState.update {
@@ -225,8 +261,6 @@ class BrowseViewModel(
     val capturedFilter = state.selectedFilter
     val capturedGenres = state.selectedGenres
     val capturedExcludedGenres = state.excludedGenres
-    val capturedFormat = state.selectedFormat
-    val capturedSeason = state.selectedSeason
     val capturedYear = state.selectedYear
     nextPageJob?.cancel()
     nextPageJob =
@@ -238,8 +272,6 @@ class BrowseViewModel(
             filter = capturedFilter,
             genres = capturedGenres,
             excludedGenres = capturedExcludedGenres,
-            format = capturedFormat,
-            season = capturedSeason,
             seasonYear = capturedYear,
             page = nextPage,
             forceRefresh = false,
@@ -251,8 +283,6 @@ class BrowseViewModel(
             current.selectedFilter == capturedFilter &&
             current.selectedGenres == capturedGenres &&
             current.excludedGenres == capturedExcludedGenres &&
-            current.selectedFormat == capturedFormat &&
-            current.selectedSeason == capturedSeason &&
             current.selectedYear == capturedYear
         if (!stillCurrent) {
           _uiState.update { it.copy(isLoadingMore = false) }
@@ -266,6 +296,7 @@ class BrowseViewModel(
               applyClientFilter(
                 rawFetchedItems,
                 _uiState.value.selectedFilter,
+                _uiState.value.selectedGenres,
                 _uiState.value.excludedGenres,
               )
             _uiState.update {
@@ -289,25 +320,13 @@ class BrowseViewModel(
     filter: SearchFilterChip,
     genres: Set<AnimeGenreOption>,
     excludedGenres: Set<AnimeGenreOption> = emptySet(),
-    format: SearchFormatFilter,
-    season: BrowseSeasonOption,
     seasonYear: Int?,
     page: Int,
     forceRefresh: Boolean,
   ): NetworkResult<com.example.domain.model.PagedAnimeResult> {
-    // 1.0.5 (group F): an explicit season/year wins over the chip. "Current
-    // season" is still a real season, not a status: when no explicit
-    // season/year is picked it passes the season and year computed from
-    // the device date. AIRING stays status-only. An explicit year without
-    // a season is passed on its own (seasonYear without season is valid).
-    val (chipSeason, chipYear) =
-      if (filter == SearchFilterChip.CURRENT_SEASON) currentSeasonAndYear()
-      else null to null
-    val effectiveSeason = season.aniListSeason ?: chipSeason
-    val effectiveYear = seasonYear ?: chipYear
-    val sortList =
-      if (sort == BrowseSortOption.POPULARITY_DESC) listOf(sort.aniListSort)
-      else listOf(sort.aniListSort, "POPULARITY_DESC")
+    // 1.0.10: CURRENT_SEASON is a status now — the sources have no
+    // season concept, so it means "currently airing" (RELEASING).
+    // No season or year-from-date is computed any more.
     val status =
       when (filter) {
         SearchFilterChip.CURRENT_SEASON,
@@ -315,26 +334,20 @@ class BrowseViewModel(
         SearchFilterChip.COMPLETED -> "FINISHED"
         else -> null
       }
-    val genreNames = genres.mapNotNull { it.aniListGenre }.distinct()
+    val genreNames = genres.mapNotNull { it.genreName }.distinct()
 
-    // 1.0.2: one server call with `genres` — AniList `genre_in` applies a
-    // real AND across the whole result set, so no client-side intersection
-    // is needed any more. 0 genres = no genre filter (genres = null),
-    // 1 genre = the same single-genre call as before.
-    // 1.0.5: `excludedGenres` go to the server too (FEED_QUERY
-    // $genreNotIn); the client-side filter in applyClientFilter stays
-    // as a safety net for anything the server still returns.
+    // 1.0.10: one server call. The source takes a single `genre=`, so
+    // only the first selected genre goes to the server; the rest are
+    // enforced client-side in applyClientFilter (a real AND across the
+    // whole page, like the old behaviour). Format / season / exclusion
+    // have no source equivalent and are not sent at all — format and
+    // season are not offered in the UI any more, and exclusions are
+    // client-side only.
     return animeRepository.browseAnime(
-      sort = sortList,
+      sort = listOf(sort.sortKey),
       status = status,
-      format = format.aniListFormat,
-      season = effectiveSeason,
-      seasonYear = effectiveYear,
-      genres = genreNames.takeIf { it.isNotEmpty() },
-      // 1.0.5 (coordinator glue): excluded genres go to the server too
-      // (FEED_QUERY $genreNotIn); the client-side filter in
-      // applyClientFilter stays as a safety net.
-      genreNotIn = excludedGenres.mapNotNull { it.aniListGenre }.takeIf { it.isNotEmpty() },
+      seasonYear = seasonYear,
+      genre = genreNames.firstOrNull(),
       page = page,
       forceRefresh = forceRefresh,
     )
@@ -343,18 +356,26 @@ class BrowseViewModel(
   private fun applyClientFilter(
     items: List<Anime>,
     filter: SearchFilterChip,
+    includedGenres: Set<AnimeGenreOption> = emptySet(),
     excludedGenres: Set<AnimeGenreOption> = emptySet(),
   ): List<Anime> {
-    // 1.0.5 (group F): excluded genres drop an item when ANY of its
-    // AniList genres is excluded. Runs before the status filter, on the
-    // same fetched page — a page can come back shorter than the server's
-    // 20 when exclusions bite; hasNextPage still pages on, so nothing is
-    // lost, just spread over more pages.
+    // 1.0.10: included genres are a real AND — an item must carry ALL
+    // selected genres. The server only filtered on the first one, so
+    // this runs on the fetched page; a page can come back shorter than
+    // the server's 20 when genres bite, and hasNextPage still pages on,
+    // so nothing is lost, just spread over more pages.
+    val includedNames =
+      includedGenres.mapNotNull { it.genreName }.toSet()
+    val withIncluded =
+      if (includedNames.isEmpty()) items
+      else items.filter { anime -> includedNames.all { it in anime.genres } }
+    // Excluded genres drop an item when ANY of its source genres is
+    // excluded. Runs before the status filter, on the same fetched page.
     val excludedNames =
-      excludedGenres.mapNotNull { it.aniListGenre }.toSet()
+      excludedGenres.mapNotNull { it.genreName }.toSet()
     val withoutExcluded =
-      if (excludedNames.isEmpty()) items
-      else items.filter { anime -> anime.genres.none { it in excludedNames } }
+      if (excludedNames.isEmpty()) withIncluded
+      else withIncluded.filter { anime -> anime.genres.none { it in excludedNames } }
     return when (filter) {
       SearchFilterChip.ALL -> withoutExcluded
       SearchFilterChip.CURRENT_SEASON,
@@ -365,11 +386,14 @@ class BrowseViewModel(
 
   class Factory(
     private val animeRepository: AnimeRepository,
+    // 1.0.10: optional — MainShell passes the shared AnimexApiClient
+    // for the live genre list; null keeps the static list.
+    private val animexApiClient: AnimexApiClient? = null,
   ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
       if (modelClass.isAssignableFrom(BrowseViewModel::class.java)) {
-        return BrowseViewModel(animeRepository) as T
+        return BrowseViewModel(animeRepository, animexApiClient) as T
       }
       throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }
