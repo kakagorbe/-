@@ -377,6 +377,7 @@
     <string name="anime_untitled">Untitled</string>
 
     <string name="err_no_internet">No internet connection. Please check your network.</string>
+    <string name="err_info_server_unavailable">The info server is not reachable on this network. Please try again with a VPN.</string>
     <string name="err_timeout">The server took too long to respond. Please try again.</string>
     <string name="err_rate_limited_seconds">Too many requests. Please wait %1$d seconds.</string>
     <string name="err_rate_limited">Too many requests. Please try again in a bit.</string>
