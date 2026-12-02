@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -39,7 +40,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.navigation.MehrTopLevelDestination
+import com.example.ui.theme.CutCornerShape
 import com.example.ui.theme.LocalMehrColors
+import com.example.ui.theme.LocalMehrThemeStyle
+import com.example.ui.theme.NavStyle
+import com.example.ui.theme.themeTexture
 
 private val PillShape = RoundedCornerShape(100.dp)
 
@@ -50,6 +55,38 @@ fun MehrBottomNavBar(
   modifier: Modifier = Modifier,
 ) {
   val mehrColors = LocalMehrColors.current
+  // 1.0.13 (Phase 3): the nav bar itself is per-theme now — gold line
+  // (Royal / Emerald Cinema / Blend / Gold), floating capsule
+  // (Glass), thick white frame + red offset shadow (Manga), cut
+  // corners + glow border (Crimson / Neon). The tabs inside are
+  // untouched; only the bar's framing changes.
+  val themeStyle = LocalMehrThemeStyle.current
+  val navShape =
+    when (themeStyle.navStyle) {
+      NavStyle.CAPSULE -> RoundedCornerShape(100.dp)
+      NavStyle.THICK -> RoundedCornerShape(3.dp)
+      NavStyle.CLIPPED -> CutCornerShape(12.dp)
+      else -> RoundedCornerShape(28.dp)
+    }
+  val navColor =
+    when (themeStyle.navStyle) {
+      // Translucent: the floating capsule floats over content.
+      NavStyle.CAPSULE -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.55f)
+      else -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f)
+    }
+  val navBorderWidth =
+    when (themeStyle.navStyle) {
+      NavStyle.THICK -> 2.dp
+      else -> 1.dp
+    }
+  val navBorderColor =
+    when (themeStyle.navStyle) {
+      NavStyle.GOLD_LINE -> mehrColors.goldAccent.copy(alpha = 0.7f)
+      NavStyle.THICK -> Color.White
+      NavStyle.CLIPPED ->
+        (themeStyle.glowColor ?: MaterialTheme.colorScheme.primary).copy(alpha = 0.8f)
+      else -> mehrColors.glassBorder.copy(alpha = 0.45f)
+    }
 
   Box(
     modifier =
@@ -63,21 +100,49 @@ fun MehrBottomNavBar(
       modifier =
         Modifier.fillMaxWidth()
           .widthIn(max = 620.dp)
-          .border(
-            width = 1.dp,
-            color = mehrColors.glassBorder.copy(alpha = 0.45f),
-            shape = RoundedCornerShape(28.dp),
-          ),
-      shape = RoundedCornerShape(28.dp),
-      color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f),
+          .themeTexture(themeStyle)
+          // Manga sticker shadow: a red-tinted shadow under the bar.
+          .then(
+            if (themeStyle.navStyle == NavStyle.THICK) {
+              Modifier.shadow(
+                elevation = 8.dp,
+                shape = navShape,
+                spotColor = Color(0xFFE62E2E),
+                ambientColor = Color(0xFFE62E2E),
+              )
+            } else {
+              Modifier
+            }
+          )
+          .border(width = navBorderWidth, color = navBorderColor, shape = navShape),
+      shape = navShape,
+      color = navColor,
       tonalElevation = 8.dp,
       shadowElevation = 12.dp,
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
+      Column(modifier = Modifier.fillMaxWidth()) {
+        if (themeStyle.goldLine) {
+          Box(
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(2.dp)
+                .background(
+                  androidx.compose.ui.graphics.Brush.horizontalGradient(
+                    colors =
+                      listOf(
+                        Color.Transparent,
+                        mehrColors.goldAccent.copy(alpha = 0.9f),
+                        Color.Transparent,
+                      )
+                  )
+                )
+          )
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
         MehrTopLevelDestination.rtlOrderedTabs.forEach { destination ->
           val baseRoute = destination.route.substringBefore("?")
           val selected =
@@ -89,6 +154,7 @@ fun MehrBottomNavBar(
             onClick = { onNavigate(destination) },
             modifier = Modifier.weight(1f),
           )
+        }
         }
       }
     }
