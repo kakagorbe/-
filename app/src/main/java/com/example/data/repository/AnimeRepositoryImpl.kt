@@ -26,7 +26,6 @@ import com.example.data.remote.streaming.StreamingSource
 import com.example.data.remote.streaming.TitleNormalizer
 import com.example.data.remote.streaming.toDomainAnime
 import com.example.domain.model.Anime
-import com.example.domain.model.AnimeTrailer
 import com.example.domain.model.Episode
 import com.example.domain.model.PagedAnimeResult
 import com.example.domain.repository.AnimeRepository
@@ -788,6 +787,29 @@ class AnimeRepositoryImpl(
    * collected so far are returned (metadata stays valid even when the
    * episode list is partial).
    */
+  /**
+   * 1.0.12: parses Filmjoo's raw `file_size` string into bytes.
+   * Anything unrecognised yields null (unknown size) instead of a
+   * crash or a wrong number; commas are treated as thousands
+   * separators ("1,200 MB" → 1200 MB).
+   */
+  private fun parseFileSizeBytes(raw: String?): Long? {
+    val trimmed = raw?.trim()?.replace(",", "")?.takeIf { it.isNotBlank() } ?: return null
+    trimmed.toLongOrNull()?.let { return it.takeIf { bytes -> bytes > 0 } }
+    val match = FILE_SIZE_PATTERN.find(trimmed) ?: return null
+    val value = match.groupValues[1].toDoubleOrNull() ?: return null
+    val multiplier =
+      when (match.groupValues[2].uppercase()) {
+        "KB" -> 1024L
+        "MB" -> 1024L * 1024L
+        "GB" -> 1024L * 1024L * 1024L
+        "TB" -> 1024L * 1024L * 1024L * 1024L
+        "B" -> 1L
+        else -> return null
+      }
+    return (value * multiplier).toLong().takeIf { it > 0 }
+  }
+
   private suspend fun fetchFilmjooAllEpisodes(
     client: FilmjooApiClient,
     mediaId: Int,
@@ -808,6 +830,7 @@ class AnimeRepositoryImpl(
               episodeNumber = entry.episodeNumber,
               title = "",
               seasonNumber = entry.seasonNumber,
+              fileSizeBytes = parseFileSizeBytes(entry.fileSize),
             )
         }
       return true
@@ -883,6 +906,7 @@ class AnimeRepositoryImpl(
                 episodeNumber = entry.episodeNumber,
                 title = "",
                 seasonNumber = entry.seasonNumber,
+                fileSizeBytes = entry.fileSize,
               )
             }
         else -> emptyList()
@@ -892,19 +916,11 @@ class AnimeRepositoryImpl(
         is NetworkResult.Success -> extrasResult.data
         else -> null
       }
-    val trailer =
-      extras?.trailerVideoId?.takeIf { it.isNotBlank() }?.let { videoId ->
-        // The extras endpoint sends a YouTube video id; the site is
-        // YouTube by definition. No thumbnail is invented — the UI
-        // builds its own from the watch URL when it needs one.
-        AnimeTrailer(site = "youtube", videoId = videoId)
-      }
     return NetworkResult.Success(
       base.copy(
         episodes = realEpisodes.ifEmpty { base.episodes },
         episodesCount =
           base.episodesCount ?: realEpisodes.maxOfOrNull { it.episodeNumber },
-        trailer = trailer ?: base.trailer,
         characters = extras?.characters.orEmpty().ifEmpty { base.characters },
       )
     )
@@ -1120,5 +1136,9 @@ class AnimeRepositoryImpl(
     // 1.0.10: legacy details — at most this many saved titles are
     // source-searched before giving up with NotFound.
     const val MAX_LEGACY_TITLE_CANDIDATES = 3
+    // 1.0.12: Filmjoo reports an episode's file size as a raw string
+    // ("450 MB", "1.2 GB", or a plain byte count — format unverified).
+    val FILE_SIZE_PATTERN =
+      Regex("""^([\d.]+)\s*([KMGT]?B)$""", RegexOption.IGNORE_CASE)
   }
 }
