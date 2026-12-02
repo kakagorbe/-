@@ -227,7 +227,10 @@ class FilmjooApiClient(
               posterUrl = obj.optString("poster_url").takeIf { it.isNotBlank() },
               quality = obj.optString("quality").takeIf { it.isNotBlank() },
               seasonCode = obj.optString("season_code").takeIf { it.isNotBlank() },
-              ratingMal = obj.optDouble("rating_mal").takeIf { !it.isNaN() },
+              // 1.0.6: optDouble returns 0.0 when the key is absent, which
+              // used to turn "no rating" into averageScore = 0 — check
+              // presence first so a missing rating stays null (unknown).
+              ratingMal = if (obj.has("rating_mal")) obj.optDouble("rating_mal").takeIf { !it.isNaN() } else null,
               synopsis = obj.optString("synopsis").takeIf { it.isNotBlank() },
               url = obj.optString("url").takeIf { it.isNotBlank() }
                 ?: "$FILMJOO_BASE/media/$slug",
