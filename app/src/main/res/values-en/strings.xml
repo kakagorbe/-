@@ -94,6 +94,7 @@
     <string name="genre_results_prefix">Anime in genre</string>
     <string name="home_empty_title">Nothing found</string>
     <string name="continue_episode_label">Episode %1$s</string>
+    <string name="continue_watched_percent">%1$s%% watched</string>
 
     <!-- Phase 6 Search Screen -->
     <string name="search_placeholder">Search anime name (English, Romaji or Persian)...</string>
@@ -441,6 +442,7 @@
 
     <string name="details_last_watched_episode_short">Last episode: %1$s</string>
     <string name="details_episode_not_watched">Not watched</string>
+    <string name="details_episode_watched">Watched</string>
     <string name="details_episode_watched_state">✓ Watched</string>
     <string name="details_episode_watching_state">Watching — %1$s%</string>
     <string name="details_episode_size_mb">Size: %1$s MB</string>
