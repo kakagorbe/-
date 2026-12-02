@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -68,17 +69,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.domain.model.AnimeCharacter
+import com.example.domain.model.AnimeTrailer
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.model.DownloadItem
 import com.example.domain.model.DownloadStatus
 import com.example.domain.model.Episode
+import com.example.domain.model.NextAiringInfo
 import com.example.domain.model.RelatedAnime
+import com.example.domain.model.WatchlistStatus
 import com.example.domain.repository.EpisodeProgress
 import com.example.ui.components.MehrLottieLoadingBadge
 import com.example.ui.details.SeasonTabOption
 import com.example.ui.home.components.HomeSectionHeader
 import com.example.ui.home.components.diagonalGlassShimmer
 import com.example.ui.home.components.neonEdgeGlow
+import com.example.ui.home.components.rememberPosterPlaceholderPainter
 import com.example.ui.home.components.rememberNeonPulseAlpha
 import com.example.ui.home.components.tilt3DCard
 import com.example.ui.home.components.toPersianNumber
@@ -447,7 +453,11 @@ fun DetailsEpisodeCard(
         )
 
         // 1.0.2: "ادامه پخش + X٪" / "دیده شده" for this episode, inside
-        // this anime's details screen. Completed = >= 90% (EpisodeProgress).
+        // this anime's details screen. Completed = >= 85%
+        // (EpisodeProgress.WATCHED_THRESHOLD_PERCENT, 1.0.5 — read-time
+        // only, the stored position is never rewritten). The bar below
+        // is the per-episode progress bar: it is always drawn when a
+        // position exists, at 0% it simply draws empty.
         val progressFraction = progress?.progressFraction ?: 0f
         if (progress != null && progressFraction > 0f) {
           val percent = (progressFraction * 100f).roundToInt()
@@ -862,3 +872,373 @@ fun DetailsLoadingShimmer(modifier: Modifier = Modifier) {
     }
   }
 }
+
+/**
+ * 1.0.5: library-status row on the details screen — shown only while
+ * the anime is in the watchlist. The pill shows the current status;
+ * tapping "تغییر وضعیت" opens the status dialog (see DetailsScreen).
+ * The status itself is local only and is changed from here, never
+ * from the watchlist toggle next to it.
+ */
+@Composable
+fun DetailsWatchlistStatusRow(
+  currentStatus: WatchlistStatus,
+  onChangeStatusClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val mehrColors = LocalMehrColors.current
+  Surface(
+    modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    shape = RoundedCornerShape(20.dp),
+    color = mehrColors.glassSurface,
+    border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.4f)),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      // The pill is the current status; the button next to it says
+      // what it does, so the row needs no separate title.
+      Surface(
+        shape = RoundedCornerShape(100.dp),
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+      ) {
+        Text(
+          text = stringResource(currentStatus.labelRes),
+          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+          color = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+      }
+      Spacer(modifier = Modifier.weight(1f))
+      TextButton(
+        onClick = onChangeStatusClick,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+        modifier = Modifier.minimumInteractiveComponentSize().testTag("details_change_status_button"),
+      ) {
+        Text(
+          text = stringResource(R.string.library_status_dialog_title),
+          style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+          color = MaterialTheme.colorScheme.primary,
+        )
+      }
+    }
+  }
+}
+
+/**
+ * 1.0.5: countdown to the next episode of a currently-airing anime.
+ * Shown only when [nextAiring] carries a known future airing time —
+ * a null `timeUntilAiringSec` means "unknown", never "airing now", so
+ * the card is hidden rather than showing a wrong countdown.
+ */
+@Composable
+fun DetailsCountdownCard(
+  nextAiring: NextAiringInfo,
+  modifier: Modifier = Modifier,
+) {
+  val mehrColors = LocalMehrColors.current
+  val timeUntilSec = nextAiring.timeUntilAiringSec ?: return
+  if (timeUntilSec <= 0L) return
+  Surface(
+    modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    shape = RoundedCornerShape(20.dp),
+    color = mehrColors.glassSurface,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.Schedule,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(22.dp),
+      )
+      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = stringResource(R.string.details_next_airing_title),
+          style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+          text =
+            stringResource(
+              R.string.details_next_airing_in,
+              toPersianNumber(nextAiring.episode),
+              formatCountdownDuration(timeUntilSec),
+            ),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
+  }
+}
+
+/**
+ * 1.0.5: formats a countdown (seconds until airing) as "X روز و Y
+ * ساعت" / "X ساعت و Y دقیقه" / "X دقیقه". At most the two largest
+ * units are shown; under a minute it is "به‌زودی". Numbers go through
+ * [toPersianNumber] so the fa/en locale handling stays in one place.
+ */
+@Composable
+private fun formatCountdownDuration(timeUntilSec: Long): String {
+  if (timeUntilSec < 60L) return stringResource(R.string.details_countdown_soon)
+  val days = (timeUntilSec / 86_400L).toInt()
+  val hours = ((timeUntilSec % 86_400L) / 3_600L).toInt()
+  val minutes = ((timeUntilSec % 3_600L) / 60L).toInt()
+  return when {
+    days > 0 && hours > 0 ->
+      stringResource(
+        R.string.details_countdown_days_hours,
+        toPersianNumber(days),
+        toPersianNumber(hours),
+      )
+    days > 0 ->
+      stringResource(R.string.details_countdown_days_only, toPersianNumber(days))
+    hours > 0 && minutes > 0 ->
+      stringResource(
+        R.string.details_countdown_hours_minutes,
+        toPersianNumber(hours),
+        toPersianNumber(minutes),
+      )
+    hours > 0 ->
+      stringResource(R.string.details_countdown_hours_only, toPersianNumber(hours))
+    else ->
+      stringResource(R.string.details_countdown_minutes_only, toPersianNumber(minutes))
+  }
+}
+
+/**
+ * 1.0.5: trailer card. Shown only when [trailer] has a watch URL —
+ * [AnimeTrailer.watchUrl] is null for sites the app cannot open, and
+ * the caller hides the card then. Tapping opens the video in the
+ * YouTube app / browser (an external intent, never an in-app player).
+ */
+@Composable
+fun DetailsTrailerCard(
+  trailer: AnimeTrailer,
+  onWatchTrailer: (String) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val watchUrl = trailer.watchUrl ?: return
+  val mehrColors = LocalMehrColors.current
+  Column(
+    modifier = modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    HomeSectionHeader(
+      title = stringResource(R.string.details_trailer_title),
+      showSeeAll = false,
+    )
+    Surface(
+      modifier =
+        Modifier.fillMaxWidth()
+          .padding(horizontal = 16.dp)
+          .clip(RoundedCornerShape(20.dp))
+          .clickable { onWatchTrailer(watchUrl) }
+          .testTag("details_trailer_card"),
+      shape = RoundedCornerShape(20.dp),
+      color = mehrColors.glassSurface,
+      border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.4f)),
+    ) {
+      Box(
+        modifier = Modifier.fillMaxWidth().height(180.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        val posterPlaceholder = rememberPosterPlaceholderPainter()
+        AsyncImage(
+          model = trailer.thumbnailUrl,
+          contentDescription = stringResource(R.string.details_trailer_title),
+          contentScale = ContentScale.Crop,
+          placeholder = posterPlaceholder,
+          error = posterPlaceholder,
+          fallback = posterPlaceholder,
+          modifier = Modifier.fillMaxSize(),
+        )
+        Surface(
+          modifier = Modifier.size(56.dp),
+          shape = CircleShape,
+          color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = Icons.Rounded.PlayArrow,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onPrimary,
+              modifier = Modifier.size(32.dp),
+            )
+          }
+        }
+        Surface(
+          modifier = Modifier.align(Alignment.BottomStart).padding(12.dp),
+          shape = RoundedCornerShape(100.dp),
+          color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+        ) {
+          Text(
+            text = stringResource(R.string.details_trailer_watch),
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+          )
+        }
+      }
+    }
+  }
+}
+
+/**
+ * 1.0.5: studio row — the animation studio AniList reports for this
+ * anime ([Anime.studioName], already mapped from the details query).
+ * Hidden when unknown.
+ */
+@Composable
+fun DetailsStudioRow(
+  studioName: String,
+  modifier: Modifier = Modifier,
+) {
+  if (studioName.isBlank()) return
+  val mehrColors = LocalMehrColors.current
+  Surface(
+    modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    shape = RoundedCornerShape(20.dp),
+    color = mehrColors.glassSurface,
+    border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.4f)),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = stringResource(R.string.details_studio_label),
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+      Text(
+        text = studioName,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+
+/**
+ * 1.0.5: characters row — main roles first (the query sorts by role),
+ * at most 10. Each card shows the portrait, the name, the role pill
+ * and the Japanese voice actor when AniList knows one. Hidden when
+ * the list is empty.
+ */
+@Composable
+fun DetailsCharactersRow(
+  characters: List<AnimeCharacter>,
+  modifier: Modifier = Modifier,
+) {
+  if (characters.isEmpty()) return
+  val mehrColors = LocalMehrColors.current
+  val rowState = rememberLazyListState()
+  val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = rowState)
+
+  Column(
+    modifier = modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    HomeSectionHeader(
+      title = stringResource(R.string.details_characters_title),
+      showSeeAll = false,
+    )
+
+    LazyRow(
+      state = rowState,
+      flingBehavior = snapFlingBehavior,
+      modifier = Modifier.fillMaxWidth().testTag("details_characters_row"),
+      contentPadding = PaddingValues(horizontal = 16.dp),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      items(items = characters, key = { it.id }) { character ->
+        val cardShape = RoundedCornerShape(16.dp)
+        Column(
+          modifier = Modifier.width(110.dp).testTag("details_character_${character.id}"),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Surface(
+            modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
+            shape = cardShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.35f)),
+          ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+              val posterPlaceholder = rememberPosterPlaceholderPainter()
+              AsyncImage(
+                model = character.imageUrl,
+                contentDescription = character.name,
+                contentScale = ContentScale.Crop,
+                placeholder = posterPlaceholder,
+                error = posterPlaceholder,
+                fallback = posterPlaceholder,
+                modifier = Modifier.matchParentSize(),
+              )
+              Surface(
+                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp),
+                shape = RoundedCornerShape(100.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                border =
+                  BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+              ) {
+                Text(
+                  text = stringResource(characterRoleLabelRes(character.role)),
+                  style =
+                    MaterialTheme.typography.labelSmall.copy(
+                      fontSize = 10.sp,
+                      fontWeight = FontWeight.Bold,
+                    ),
+                  color = MaterialTheme.colorScheme.primary,
+                  maxLines = 1,
+                  modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                )
+              }
+            }
+          }
+
+          Text(
+            text = character.name,
+            style =
+              MaterialTheme.typography.titleSmall.copy(
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.Bold,
+              ),
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+
+          character.voiceActorName?.takeIf { it.isNotBlank() }?.let { voiceActor ->
+            Text(
+              text =
+                stringResource(R.string.details_character_voice_actor, voiceActor),
+              style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+private fun characterRoleLabelRes(role: String): Int =
+  when (role.uppercase()) {
+    "MAIN" -> R.string.details_character_main
+    "SUPPORTING" -> R.string.details_character_supporting
+    else -> R.string.details_character_background
+  }
