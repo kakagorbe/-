@@ -1266,7 +1266,7 @@ class PlayerActivity : ComponentActivity() {
     if (track == null) {
       trackSelector.parameters =
         trackSelector.buildUponParameters()
-          .clearOverrideForType(C.TRACK_TYPE_AUDIO)
+          .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
           .build()
       manualAudioOverride = false
     } else {
