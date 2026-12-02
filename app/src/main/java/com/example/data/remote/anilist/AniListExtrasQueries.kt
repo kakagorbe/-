@@ -18,25 +18,20 @@ import com.squareup.moshi.JsonClass
  * without breaking the details screen. Both queries take only the
  * AniList id and return only what the details UI shows.
  *
- * WIRING (not done here — the data source is group F's file):
- * 1. `AniListApiService`: add
- *    `@POST(".") suspend fun queryMediaExtras(@Body request:
- *    AniListGraphQLRequest): AniListGraphQLResponse<AniListExtrasMediaData>`
- *    (same POST as the other two methods, new response type).
- * 2. `AniListRemoteDataSource`: add `fetchAnimeTrailer(animeId)` and
- *    `fetchAnimeCharacters(animeId)` (or one `fetchAnimeExtras`
- *    running both queries) using the two query strings below, then
- *    map with [AniListTrailerDto.toDomain] /
- *    [List<AniListCharacterEdge>.toDomainCharacters]. No cache is
- *    prescribed here — the details cache already covers the main
- *    query; extras may be fetched fresh on each details open, or
- *    cached the same way, at the wiring author's choice.
- * 3. `AnimeRepository` / `AnimeRepositoryImpl`: expose the extras and
- *    attach them to the `Anime` returned by `getAnimeDetails`
- *    (`Anime.trailer` / `Anime.characters` — both default to
- *    absent, so the UI hides the sections until the data arrives).
- * On any extras failure the UI must keep the rest of the details
- * screen — a missing trailer is never a details error.
+ * WIRING — DONE (1.0.5, coordinator glue). All three steps below are
+ * wired; this comment used to list them as to-do:
+ * 1. `AniListApiService.queryMediaExtras` exists (same POST as the
+ *    other query methods, new response type
+ *    `AniListGraphQLResponse<AniListExtrasMediaData>`).
+ * 2. `AniListRemoteDataSource.fetchAnimeExtras` (line 350) runs both
+ *    queries below and maps with [AniListTrailerDto.toDomain] /
+ *    [List<AniListCharacterEdge>.toDomainCharacters].
+ * 3. `AnimeRepositoryImpl.getAnimeDetails` (lines 493-497) attaches the
+ *    extras to the `Anime` it returns (`Anime.trailer` /
+ *    `Anime.characters` — both default to absent, so the UI hides the
+ *    sections until the data arrives).
+ * On any extras failure the UI keeps the rest of the details screen —
+ * a missing trailer is never a details error.
  */
 object AniListExtrasQueries {
 
