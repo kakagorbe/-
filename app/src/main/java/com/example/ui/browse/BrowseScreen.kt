@@ -5,15 +5,22 @@
 
 package com.example.ui.browse
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +44,9 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,6 +87,8 @@ import com.example.ui.home.components.rememberGyroscopeParallaxOffset
 import com.example.ui.home.components.rememberPosterPlaceholderPainter
 import com.example.ui.home.components.toPersianNumber
 import com.example.ui.search.SearchFilterChip
+import com.example.ui.search.SearchFormatFilter
+import com.example.ui.search.SearchUiState
 import com.example.ui.search.SearchViewMode
 import com.example.ui.search.components.SearchFilterChipsRow
 import com.example.ui.theme.LocalMehrColors
@@ -134,6 +146,58 @@ fun BrowseScreen(
           }
         }
 
+        // 1.0.5 (group F): full browse filters (format / season / year /
+        // excluded genres) — same Tune button + badge pattern as the search
+        // top bar; the panel itself sits under the genre row.
+        Surface(
+          shape = CircleShape,
+          color =
+            if (uiState.isFiltersExpanded || uiState.activeBrowseFilterCount > 0) {
+              MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
+            } else {
+              mehrColors.glassSurface
+            },
+          border =
+            BorderStroke(
+              width = 1.dp,
+              color =
+                if (uiState.isFiltersExpanded || uiState.activeBrowseFilterCount > 0) {
+                  MaterialTheme.colorScheme.primary
+                } else {
+                  mehrColors.glassBorder.copy(alpha = 0.45f)
+                },
+            ),
+        ) {
+          IconButton(
+            onClick = viewModel::toggleFiltersExpanded,
+            modifier = Modifier.minimumInteractiveComponentSize().testTag("browse_filters_toggle"),
+          ) {
+            BadgedBox(
+              badge = {
+                if (uiState.activeBrowseFilterCount > 0) {
+                  Badge(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                  ) {
+                    Text(text = toPersianNumber(uiState.activeBrowseFilterCount))
+                  }
+                }
+              }
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Tune,
+                contentDescription = stringResource(R.string.search_advanced_filters),
+                tint =
+                  if (uiState.isFiltersExpanded || uiState.activeBrowseFilterCount > 0) {
+                    MaterialTheme.colorScheme.primary
+                  } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                  },
+              )
+            }
+          }
+        }
+
         Surface(
           shape = CircleShape,
           color = mehrColors.glassSurface,
@@ -174,10 +238,32 @@ fun BrowseScreen(
     // Genre Quick Filter Row — multi-select: several genres at once, tap
     // again to deselect, "All" clears the selection. Every toggle reloads
     // the list (BrowseViewModel.toggleGenre).
+    // 1.0.5 (group F): the method reference is now a lambda on purpose —
+    // `viewModel::toggleGenre` has a second (defaulted) parameter and
+    // relying on the reference adapting to a 1-arg function type is a
+    // needlessly uncertain compile point (known since 1.0.2).
     HomeGenreChipsRow(
       genres = AnimeGenreOption.defaultGenres,
       selectedGenres = uiState.selectedGenres,
-      onToggleGenre = viewModel::toggleGenre,
+      onToggleGenre = { viewModel.toggleGenre(it) },
+      modifier = Modifier.padding(bottom = 10.dp),
+    )
+
+    // 1.0.5 (group F): full browse filters panel — same glass-panel
+    // pattern as the search advanced-filters panel: format, season, year
+    // and excluded genres, with a reset.
+    BrowseFiltersPanel(
+      visible = uiState.isFiltersExpanded,
+      selectedFormat = uiState.selectedFormat,
+      selectedSeason = uiState.selectedSeason,
+      selectedYear = uiState.selectedYear,
+      excludedGenres = uiState.excludedGenres,
+      activeFilterCount = uiState.activeBrowseFilterCount,
+      onSelectFormat = viewModel::selectFormat,
+      onSelectSeason = viewModel::selectSeason,
+      onSelectYear = viewModel::selectYear,
+      onToggleExcludedGenre = { viewModel.toggleExcludedGenre(it) },
+      onResetFilters = viewModel::resetBrowseFilters,
       modifier = Modifier.padding(bottom = 10.dp),
     )
 
@@ -216,6 +302,10 @@ fun BrowseScreen(
         uiState.selectedSort,
         uiState.selectedGenres,
         uiState.selectedFilter,
+        uiState.selectedFormat,
+        uiState.selectedSeason,
+        uiState.selectedYear,
+        uiState.excludedGenres,
       ) {
         listState.scrollToItem(0)
       }
@@ -253,6 +343,7 @@ fun BrowseScreen(
                   subtitle = stringResource(R.string.home_empty_message),
                   ctaLabel = stringResource(R.string.search_filter_reset),
                   onCtaClick = {
+                    viewModel.resetBrowseFilters()
                     viewModel.selectFilter(SearchFilterChip.ALL)
                     viewModel.toggleGenre(AnimeGenreOption.defaultGenres.first())
                   },
@@ -334,6 +425,206 @@ fun BrowseScreen(
           }
         }
       }
+    }
+  }
+}
+
+/**
+ * 1.0.5 (group F) — full browse filters, laid out on the search
+ * advanced-filters panel's pattern (same glass Surface, same pill rows):
+ * format, season, year, and the excluded-genres row, which reuses the
+ * multi-select genre chips — tapping "All" there clears the exclusion
+ * set. A genre cannot be both included (genre row above) and excluded:
+ * excluding it drops it from the included set and vice versa.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BrowseFiltersPanel(
+  visible: Boolean,
+  selectedFormat: SearchFormatFilter,
+  selectedSeason: BrowseSeasonOption,
+  selectedYear: Int?,
+  excludedGenres: Set<AnimeGenreOption>,
+  activeFilterCount: Int,
+  onSelectFormat: (SearchFormatFilter) -> Unit,
+  onSelectSeason: (BrowseSeasonOption) -> Unit,
+  onSelectYear: (Int?) -> Unit,
+  onToggleExcludedGenre: (AnimeGenreOption) -> Unit,
+  onResetFilters: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val mehrColors = LocalMehrColors.current
+
+  AnimatedVisibility(
+    visible = visible,
+    enter = fadeIn() + expandVertically(),
+    exit = fadeOut() + shrinkVertically(),
+    modifier = modifier.fillMaxWidth(),
+  ) {
+    Surface(
+      modifier =
+        Modifier.fillMaxWidth()
+          .padding(horizontal = 16.dp, vertical = 4.dp)
+          .testTag("browse_filters_panel"),
+      shape = RoundedCornerShape(20.dp),
+      color = mehrColors.glassSurface,
+      border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.45f)),
+    ) {
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = stringResource(R.string.search_advanced_filters),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          if (activeFilterCount > 0) {
+            TextButton(
+              onClick = onResetFilters,
+              modifier = Modifier.minimumInteractiveComponentSize().testTag("browse_filters_reset"),
+            ) {
+              Text(
+                text = stringResource(R.string.search_filter_reset),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary,
+              )
+            }
+          }
+        }
+
+        // Format Filter Row
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = stringResource(R.string.search_filter_format),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            SearchFormatFilter.entries.forEach { format ->
+              BrowseFilterPill(
+                label = stringResource(format.labelRes),
+                selected = format == selectedFormat,
+                onClick = { onSelectFormat(format) },
+                testTag = "browse_filter_format_${format.name.lowercase()}",
+              )
+            }
+          }
+        }
+
+        // Season Filter Row
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = stringResource(R.string.browse_filter_season),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            BrowseSeasonOption.entries.forEach { season ->
+              BrowseFilterPill(
+                label = stringResource(season.labelRes),
+                selected = season == selectedSeason,
+                onClick = { onSelectSeason(season) },
+                testTag = "browse_filter_season_${season.name.lowercase()}",
+              )
+            }
+          }
+        }
+
+        // Year Filter Row
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = stringResource(R.string.search_filter_year),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            BrowseFilterPill(
+              label = stringResource(R.string.filter_all),
+              selected = selectedYear == null,
+              onClick = { onSelectYear(null) },
+              testTag = "browse_filter_year_all",
+            )
+            SearchUiState.availableYears.forEach { year ->
+              BrowseFilterPill(
+                label = toPersianNumber(year),
+                selected = selectedYear == year,
+                onClick = { onSelectYear(year) },
+                testTag = "browse_filter_year_$year",
+              )
+            }
+          }
+        }
+
+        // Excluded Genres Row
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = stringResource(R.string.browse_filter_excluded_genres),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          HomeGenreChipsRow(
+            genres = AnimeGenreOption.defaultGenres,
+            selectedGenres = excludedGenres,
+            onToggleGenre = onToggleExcludedGenre,
+            modifier = Modifier.testTag("browse_excluded_genres_row"),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun BrowseFilterPill(
+  label: String,
+  selected: Boolean,
+  onClick: () -> Unit,
+  testTag: String,
+) {
+  val shape = RoundedCornerShape(100.dp)
+  Surface(
+    modifier =
+      Modifier.minimumInteractiveComponentSize()
+        .clip(shape)
+        .clickable(onClick = onClick)
+        .testTag(testTag),
+    shape = shape,
+    color =
+      if (selected) MaterialTheme.colorScheme.primary
+      else MaterialTheme.colorScheme.surfaceContainerLow,
+    border =
+      if (selected) null
+      else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+  ) {
+    Box(
+      modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(
+        text = label,
+        style =
+          MaterialTheme.typography.labelMedium.copy(
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+          ),
+        color =
+          if (selected) MaterialTheme.colorScheme.onPrimary
+          else MaterialTheme.colorScheme.onSurfaceVariant,
+      )
     }
   }
 }
