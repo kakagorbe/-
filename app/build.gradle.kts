@@ -63,7 +63,11 @@ if (robinIconEncoded.exists()) {
 // 1.0.3 (Shabnam): the Yekan preset's font is the full Persian Shabnam
 // build (shabnam.ttf.b64.part1/.part2); Readex Pro has no Persian-capable
 // build, so R.font.shabnam replaces R.font.readex_pro.
-mapOf("vazirmatn" to 2, "ibm_plex_sans_arabic" to 3, "shabnam" to 2).forEach { (name, parts) ->
+// 1.0.13 (Phase 3): Lalezar (lalezar.ttf.b64.part1..4) is the display
+// face for the Royal / Manga titles — Google Fonts, Lalezar-Regular.
+// It has no Persian glyphs (Latin display only), so it is used for
+// titles only; body text stays in the user's picked Persian font.
+mapOf("vazirmatn" to 2, "ibm_plex_sans_arabic" to 3, "shabnam" to 2, "lalezar" to 4).forEach { (name, parts) ->
   val partFiles = (1..parts).map { i -> file("$name.ttf.b64.part$i") }
   if (partFiles.all { it.exists() }) {
     val encodedText = partFiles.joinToString("") { it.readText().trim() }
