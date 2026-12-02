@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.ReportProblem
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
@@ -125,6 +126,7 @@ private enum class PlayerSheetType {
   SPEED,
   SUBTITLE,
   QUALITY,
+  AUDIO,
   MORE,
 }
 
@@ -159,6 +161,16 @@ fun PlayerScreen(
   subtitleStyle: PlayerSubtitleStyle,
   qualityOptions: List<PlayerQualityOption>,
   selectedQualityIndex: Int,
+  // 1.0.11: the file's audio tracks for the AUDIO sheet, the track
+  // actually selected, and the manual-pick callback (null clears the
+  // override back to the Settings preference). Defaults keep older
+  // callers compiling; the sheet/pill hide when the list is empty.
+  // [hasManualAudioOverride] drives the sheet's "auto" row highlight:
+  // auto is on when no manual pick is active for this episode.
+  audioTracks: List<PlayerAudioTrack> = emptyList(),
+  currentAudioTrack: PlayerAudioTrack? = null,
+  hasManualAudioOverride: Boolean = false,
+  onAudioTrackSelected: (PlayerAudioTrack?) -> Unit = {},
   hasPreviousEpisode: Boolean = false,
   hasNextEpisode: Boolean = false,
   isLocked: Boolean = false,
@@ -982,6 +994,20 @@ fun PlayerScreen(
                 testTag = "player_subtitle_chip",
               )
 
+              // 1.0.11: audio language pill — the file's current audio
+              // track. Hidden when the file reports no audio tracks.
+              // The label is the language (ژاپنی / انگلیسی / …), never
+              // a source name.
+              if (audioTracks.isNotEmpty()) {
+                PlayerControlPill(
+                  icon = Icons.Rounded.VolumeUp,
+                  label = audioTrackDisplayLabel(currentAudioTrack),
+                  borderBrush = neonGlassBorderBrush,
+                  onClick = { activeSheet = PlayerSheetType.AUDIO },
+                  testTag = "player_audio_chip",
+                )
+              }
+
               if (qualityOptions.isNotEmpty()) {
                 val activeQuality =
                   qualityOptions.getOrNull(selectedQualityIndex)?.qualityLabel?.let {
@@ -1558,6 +1584,58 @@ fun PlayerScreen(
         }
       }
 
+      // 1.0.11: audio language sheet — one row per audio track of the
+      // file, plus an "auto" row that clears the manual override and
+      // returns to the Settings preference. The rows show the language
+      // (ژاپنی / انگلیسی / …) and, when the file carries one, its own
+      // track label. A file with a single track shows just that track
+      // plus auto — the choice is still meaningful (it is the
+      // confirmation of what is playing).
+      PlayerSheetType.AUDIO -> {
+        ModalBottomSheet(
+          onDismissRequest = { activeSheet = null },
+          containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+          Column(
+            modifier =
+              Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Text(
+              text = stringResource(R.string.player_audio_label),
+              style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            AudioSheetRow(
+              label = stringResource(R.string.player_audio_auto),
+              selected = !hasManualAudioOverride,
+              onClick = {
+                onAudioTrackSelected(null)
+                activeSheet = null
+              },
+              testTag = "audio_option_auto",
+            )
+            audioTracks.forEach { track ->
+              val selected = currentAudioTrack == track
+              val label =
+                track.label?.takeIf { it.isNotBlank() }?.let { fileLabel ->
+                  "${audioTrackDisplayLabel(track)} ($fileLabel)"
+                } ?: audioTrackDisplayLabel(track)
+              AudioSheetRow(
+                label = label,
+                selected = selected,
+                onClick = {
+                  onAudioTrackSelected(track)
+                  activeSheet = null
+                },
+                testTag = "audio_option_${track.groupIndex}_${track.trackIndex}",
+              )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+          }
+        }
+      }
+
       PlayerSheetType.MORE -> {
         ModalBottomSheet(
           onDismissRequest = { activeSheet = null },
@@ -1751,6 +1829,70 @@ private fun SelectableSheetPill(
           if (selected) MaterialTheme.colorScheme.onPrimary
           else MaterialTheme.colorScheme.onSurface,
       )
+    }
+  }
+}
+
+/**
+ * 1.0.11: the display label of an audio track — its language
+ * (ژاپنی / انگلیسی / فارسی), or "نامشخص" when the file does not say.
+ * The file's own label is shown next to it by the sheet row, not here.
+ */
+@Composable
+private fun audioTrackDisplayLabel(track: PlayerAudioTrack?): String =
+  when (track?.languageCode) {
+    "ja" -> stringResource(R.string.settings_audio_japanese)
+    "en" -> stringResource(R.string.settings_audio_english)
+    "fa" -> stringResource(R.string.settings_lang_persian)
+    else -> stringResource(R.string.player_audio_unknown)
+  }
+
+/** 1.0.11: one row of the audio sheet — same look as the quality sheet's rows. */
+@Composable
+private fun AudioSheetRow(
+  label: String,
+  selected: Boolean,
+  onClick: () -> Unit,
+  testTag: String,
+) {
+  Surface(
+    modifier =
+      Modifier.fillMaxWidth()
+        .minimumInteractiveComponentSize()
+        .clip(RoundedCornerShape(16.dp))
+        .clickable(onClick = onClick)
+        .testTag(testTag),
+    shape = RoundedCornerShape(16.dp),
+    color =
+      if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+      else MaterialTheme.colorScheme.surfaceContainerHigh,
+    border =
+      BorderStroke(
+        width = 1.dp,
+        color =
+          if (selected) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.outlineVariant,
+      ),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = label,
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+        color =
+          if (selected) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.onSurface,
+      )
+      if (selected) {
+        Icon(
+          imageVector = Icons.Rounded.Check,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+        )
+      }
     }
   }
 }
