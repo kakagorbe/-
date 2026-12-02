@@ -1,5 +1,6 @@
 package com.example.ui.player
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -43,7 +44,10 @@ import com.example.data.local.db.MehrAnimeDatabase
 import com.example.data.local.db.dao.DownloadDao
 import com.example.data.remote.anilist.AniListRemoteDataSource
 import com.example.data.remote.anilist.NetworkModule
+import com.example.data.remote.aniskip.AniSkipApiClient
+import com.example.data.remote.aniskip.SkipInterval
 import com.example.data.remote.common.NetworkResult
+import com.example.data.remote.jikan.JikanApiClient
 import com.example.data.remote.streaming.JsoupStreamingScraper
 import com.example.data.remote.streaming.StreamAudioType
 import com.example.data.remote.streaming.StreamingFallbackResolver
@@ -88,6 +92,8 @@ class PlayerActivity : ComponentActivity() {
   private lateinit var subtitleStyleStore: PlayerSubtitleStyleStore
   private lateinit var libraryRepository: LibraryRepositoryImpl
   private lateinit var animeRepository: AnimeRepositoryImpl
+  private lateinit var aniSkipApiClient: AniSkipApiClient
+  private lateinit var jikanApiClient: JikanApiClient
   private lateinit var downloadDao: DownloadDao
   private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -132,6 +138,27 @@ class PlayerActivity : ComponentActivity() {
   private var subtitleStyleState by mutableStateOf(PlayerSubtitleStyle())
   private var upNextState by mutableStateOf<PlayerUpNextState?>(null)
   private var isLockedState by mutableStateOf(false)
+
+  // 1.0.5: opening/ending skip windows (AniSkip). Fetched once per
+  // episode, cached in memory for the activity lifetime; the screen
+  // shows a skip button while the position is inside a window, and
+  // auto-skip (when enabled) seeks to the window end once per window.
+  // No error is ever shown for this feature: a failed lookup just
+  // means no button.
+  private var skipTimesCache = mutableMapOf<Int, List<SkipInterval>>()
+  private var currentSkipTimes by mutableStateOf<List<SkipInterval>>(emptyList())
+  private var activeSkipWindow by mutableStateOf<SkipInterval?>(null)
+  private var autoSkipOpeningsState by mutableStateOf(false)
+  // Windows already auto-skipped, as "$episodeNumber|$startMs": after
+  // the seek the position is past the window end, so this cannot loop;
+  // if the user seeks back into the window, the button (not another
+  // auto-seek) is their way out.
+  private val autoSkippedWindows = mutableSetOf<String>()
+  private var skipTimesJob: Job? = null
+  // MAL id resolved once per anime (AniList details first, Jikan title
+  // search as fallback); the anime never changes within this activity.
+  private var resolvedMalId: Int? = null
+  private var skipTimesEpisode: Int = -1
 
   // Subtitle sync: cues decoded from the stream, kept with the player
   // position at which they were delivered, and the cues currently on
@@ -206,6 +233,10 @@ class PlayerActivity : ComponentActivity() {
           ),
         brokenLinkReportDao = db.brokenLinkReportDao(),
       )
+    // 1.0.5: skip times run on the streaming client (no AniList
+    // rate-limit interceptor) — the same client the resolve chain uses.
+    aniSkipApiClient = AniSkipApiClient(streamingOkHttpClient)
+    jikanApiClient = JikanApiClient(streamingOkHttpClient)
 
     extractArgs(intent, savedInstanceState)
     applyFullscreenMode(enabled = true)
@@ -314,6 +345,8 @@ class PlayerActivity : ComponentActivity() {
       val initialSettings = settingsRepository.settingsFlow.first()
       dataSaverEnabled = initialSettings.dataSaverEnabled
       autoPlayNextEpisode = initialSettings.autoPlayNextEpisode
+      // 1.0.5: auto-skip openings/endings, off by default.
+      autoSkipOpeningsState = initialSettings.autoSkipOpenings
       preferredQualityLabel =
         if (initialSettings.dataSaverEnabled) "480p" else initialSettings.defaultQuality.label
       if (!hasExplicitQualityIndex) {
@@ -353,6 +386,8 @@ class PlayerActivity : ComponentActivity() {
       val initialPositionMs =
         restoredPositionMs ?: intent.getLongExtra(EXTRA_INITIAL_POSITION_MS, 0L)
       loadQualityAtIndex(selectedQualityIndexState, startPositionMs = initialPositionMs)
+      // 1.0.5: skip windows for the episode that just started loading.
+      loadSkipTimesForEpisode()
     }
 
     lifecycleScope.launch {
@@ -410,6 +445,16 @@ class PlayerActivity : ComponentActivity() {
           hasNextEpisode = findNextEpisode() != null,
           isLocked = isLockedState,
           upNextState = upNextState,
+          skipWindow = activeSkipWindow,
+          autoSkipOpenings = autoSkipOpeningsState,
+          onSkipWindow = { window -> performSeek(window.endMs) },
+          onAutoSkipOpeningsChanged = { enabled ->
+            autoSkipOpeningsState = enabled
+            lifecycleScope.launch {
+              settingsRepository.updateAutoSkipOpenings(enabled)
+            }
+          },
+          onPlayWithExternalPlayer = { openWithExternalPlayer() },
           onPlayNextNow = { playNextEpisode() },
           onCancelUpNext = { dismissUpNext() },
           onBackClick = {
@@ -736,6 +781,8 @@ class PlayerActivity : ComponentActivity() {
       seekTargetMsState = -1L
       pendingSeekMs = null
       loadQualityAtIndex(0, startPositionMs = 0L)
+      // 1.0.5: skip windows for the episode that just started.
+      loadSkipTimesForEpisode()
       return true
     }
 
@@ -787,6 +834,8 @@ class PlayerActivity : ComponentActivity() {
           seekTargetMsState = -1L
           pendingSeekMs = null
           loadQualityAtIndex(selectedQualityIndexState, startPositionMs = 0L)
+          // 1.0.5: skip windows for the episode that just started.
+          loadSkipTimesForEpisode()
           return true
         } else {
           val embedLink = streamResult.data.links.firstOrNull()
@@ -837,6 +886,150 @@ class PlayerActivity : ComponentActivity() {
         this@PlayerActivity,
         if (ok) getString(R.string.player_report_broken_link_done)
         else getString(R.string.player_report_broken_link_failed),
+        Toast.LENGTH_SHORT,
+      ).show()
+    }
+  }
+
+  // ---- Opening / ending skip (1.0.5, AniSkip + Jikan) -----------------
+  // Fetched once per episode, in the background, while playback runs:
+  // the player never waits for it and a failure just means no button.
+  // The MAL id comes from the AniList details first (the mapper already
+  // carries idMal); only when it is null does the Jikan title search
+  // run. A failed lookup — no idMal anywhere, no Jikan match, no
+  // network — leaves currentSkipTimes empty and shows nothing.
+  private fun loadSkipTimesForEpisode() {
+    val episode = episodeNumber
+    skipTimesJob?.cancel()
+    if (episode != skipTimesEpisode) {
+      skipTimesEpisode = episode
+      autoSkippedWindows.clear()
+    }
+    skipTimesCache[episode]?.let {
+      currentSkipTimes = it
+      activeSkipWindow = null
+      return
+    }
+    currentSkipTimes = emptyList()
+    activeSkipWindow = null
+    skipTimesJob =
+      lifecycleScope.launch {
+        val intervals =
+          runCatching {
+            val malId = resolveMalId() ?: return@launch
+            aniSkipApiClient.getSkipTimes(malId, episode)
+          }.getOrDefault(emptyList())
+        // The episode may have changed while the lookup ran; never
+        // apply another episode's windows to this one.
+        if (episode != episodeNumber) return@launch
+        skipTimesCache[episode] = intervals
+        currentSkipTimes = intervals
+      }
+  }
+
+  private suspend fun resolveMalId(): Int? {
+    resolvedMalId?.let { return it }
+    val detailsResult = animeRepository.getAnimeDetails(animeId, forceRefresh = false)
+    val anime = (detailsResult as? NetworkResult.Success)?.data
+    anime?.idMal?.let {
+      resolvedMalId = it
+      return it
+    }
+    // AniList gave no idMal (e.g. the 1.0.4 Filmjoo metadata fallback
+    // built the details without one): fall back to a Jikan title search
+    // on the display title. A Persian title cannot match Jikan's Latin
+    // titles and yields null — still silent, still no button.
+    val found = jikanApiClient.findMalId(animeTitle)
+    found?.let { resolvedMalId = it }
+    return found
+  }
+
+  /**
+   * The window the current position falls in (if any) drives the skip
+   * button; with auto-skip on, entering a window seeks to its end
+   * once. Called from [refreshPositionFromPlayer], i.e. from the 250 ms
+   * poll loop and from the player callbacks.
+   */
+  private fun refreshSkipWindow(positionMs: Long) {
+    val window = currentSkipTimes.firstOrNull { positionMs in it.startMs until it.endMs }
+    if (window != activeSkipWindow) activeSkipWindow = window
+    if (window != null && autoSkipOpeningsState) {
+      val key = "$episodeNumber|${window.startMs}"
+      if (autoSkippedWindows.add(key)) {
+        performSeek(window.endMs)
+      }
+    }
+  }
+
+  // ---- External player (1.0.5) -----------------------------------------
+  // Hands the current stream to another video app through ACTION_VIEW +
+  // a system chooser, so MX Player / VLC / mpv-android (or any video
+  // app) can play it. The in-app player pauses itself via onPause when
+  // the external app comes to the foreground, so nothing keeps playing
+  // behind it; returning here resumes from the saved position as usual.
+  //
+  // Extras sent (verified against the players' own intent docs):
+  // - "title" (String): "$animeTitle - $episodeTitle" — all three read it.
+  // - "position" (Int, ms): current position. MX Player and mpv-android
+  //   document it as Int; VLC's wiki sample uses a Long for the same
+  //   key, so VLC starts from the beginning instead (the user can seek
+  //   there). One key cannot carry both types, and Int honours two of
+  //   the three players.
+  // - Subtitles, only when a subtitle URL is available: MX Player and
+  //   mpv-android take "subs" (Uri[]) + "subs.enable" (Uri[], the ones
+  //   shown immediately) + "subs.name" (String[]); VLC takes
+  //   "subtitles_location" (String, path of the subtitle file).
+  //   TODAY THERE IS NO SUBTITLE URL AT THE PLAYER LAYER: Filmjoo
+  //   returns one (subtitle_url) but StreamLink drops it and
+  //   PlayerQualityOption carries no subtitle field, so the call below
+  //   passes null and no subtitle extra is sent. Plumbing it needs a
+  //   subtitleUrl on StreamLink + the providers (group J's unified
+  //   model), not a change here.
+  // - Headers are NOT sent: no documented extra carries Referer /
+  //   User-Agent to MX Player, VLC or mpv-android. Links that only
+  //   work with the in-app headers may therefore fail outside — the
+  //   tokenised direct links used here normally do not need them.
+  // - MIME type: HLS playlists go as "application/x-mpegURL", .mkv as
+  //   "video/x-matroska", everything else as "video/*" (the chooser
+  //   then offers every video app, not just the ones above).
+  private fun openWithExternalPlayer(subtitleUrl: String? = null) {
+    val option = qualityOptions.getOrNull(selectedQualityIndexState) ?: return
+    val videoUri = Uri.parse(option.url)
+    val mimeType =
+      when {
+        option.url.contains(".m3u8", ignoreCase = true) -> "application/x-mpegURL"
+        option.url.contains(".mkv", ignoreCase = true) -> "video/x-matroska"
+        else -> "video/*"
+      }
+    val positionMs =
+      if (::exoPlayer.isInitialized) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
+    val intent =
+      Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(videoUri, mimeType)
+        putExtra("title", "$animeTitle - $episodeTitle")
+        putExtra("position", positionMs.toInt())
+        if (!subtitleUrl.isNullOrBlank()) {
+          val subtitleUri = Uri.parse(subtitleUrl)
+          val subtitleUris = arrayOf<android.os.Parcelable>(subtitleUri)
+          // MX Player + mpv-android.
+          putExtra("subs", subtitleUris)
+          putExtra("subs.enable", subtitleUris)
+          putExtra("subs.name", arrayOf(episodeTitle))
+          // VLC.
+          putExtra("subtitles_location", subtitleUrl)
+        }
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+    try {
+      startActivity(
+        Intent.createChooser(intent, getString(R.string.player_external_player))
+      )
+    } catch (e: ActivityNotFoundException) {
+      // No video app installed at all (the chooser itself throws):
+      // same toast path as the other player failures.
+      Toast.makeText(
+        this,
+        getString(R.string.player_external_player_not_found),
         Toast.LENGTH_SHORT,
       ).show()
     }
@@ -1030,6 +1223,8 @@ class PlayerActivity : ComponentActivity() {
       if (reached || timedOut) seekTargetMsState = -1L
     }
     refreshDisplayedCues(pos)
+    // 1.0.5: skip button / auto-skip follow the current position.
+    refreshSkipWindow(pos)
   }
 
   /** Furthest point a seek may land on. Unknown duration (live-window HLS)
@@ -1219,6 +1414,7 @@ class PlayerActivity : ComponentActivity() {
     upNextCountdownJob?.cancel()
     resolveNextJob?.cancel()
     bufferingWatchdogJob?.cancel()
+    skipTimesJob?.cancel()
     // M-P7: the last progress write runs synchronously, then the scope is cancelled
     // so no coroutine outlives the activity.
     persistContinueWatchingProgressSync()
