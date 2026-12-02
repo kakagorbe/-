@@ -8,14 +8,6 @@ enum class StreamingSource(
   val baseUrl: String,
   val priority: Int,
 ) {
-  DELFAN(
-    persianName = "دلفان انیمه",
-    // Blocked: no verified endpoint exists (the official site only links to a
-    // third-party store page and no APK could be obtained). Kept last in the
-    // fallback chain so it can work if endpoints are ever supplied; never guess.
-    baseUrl = "https://delfan.example",
-    priority = 4,
-  ),
   BOLBOL_JAN(
     persianName = "بلبل جان",
     baseUrl = "https://uuploadi.ir",
@@ -78,6 +70,14 @@ data class StreamLink(
   val displayName: String? = null,
   /** Season number the source reports for this link, when it provides one. */
   val seasonNumber: Int? = null,
+  /**
+   * 1.0.10: direct URL of a separate subtitle file for this episode, when
+   * the source provides one (Filmjoo populates it from `subtitle_url`;
+   * animex and Bolbol Jan leave it null — their subtitles are embedded).
+   * The player passes it to the external-player intent; null means the
+   * subtitle branch stays skipped.
+   */
+  val subtitleUrl: String? = null,
 )
 
 /**
