@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.OptIn
+import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -42,15 +43,18 @@ import com.example.R
 import com.example.data.local.SettingsDataStoreRepository
 import com.example.data.local.db.MehrAnimeDatabase
 import com.example.data.local.db.dao.DownloadDao
-import com.example.data.remote.anilist.AniListRemoteDataSource
-import com.example.data.remote.anilist.NetworkModule
+import com.example.data.remote.common.NetworkModule
 import com.example.data.remote.aniskip.AniSkipApiClient
 import com.example.data.remote.aniskip.SkipInterval
 import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.jikan.JikanApiClient
+import com.example.data.remote.streaming.AnimexApiClient
+import com.example.data.remote.streaming.BolbolJanClient
+import com.example.data.remote.streaming.FilmjooApiClient
 import com.example.data.remote.streaming.JsoupStreamingScraper
 import com.example.data.remote.streaming.StreamAudioType
 import com.example.data.remote.streaming.StreamingFallbackResolver
+import com.example.data.remote.streaming.StreamingSource
 import com.example.data.repository.AnimeRepositoryImpl
 import com.example.data.repository.LibraryRepositoryImpl
 import com.example.domain.model.AppLanguage
@@ -155,9 +159,12 @@ class PlayerActivity : ComponentActivity() {
   // auto-seek) is their way out.
   private val autoSkippedWindows = mutableSetOf<String>()
   private var skipTimesJob: Job? = null
-  // MAL id resolved once per anime (AniList details first, Jikan title
+  // MAL id resolved once per anime (source details first, Jikan title
   // search as fallback); the anime never changes within this activity.
   private var resolvedMalId: Int? = null
+  // 1.0.10 (U1): a failed MAL lookup is cached as "done, no id" too, so a
+  // failed Jikan search is not re-run on every episode change.
+  private var malIdLookupDone: Boolean = false
   private var skipTimesEpisode: Int = -1
 
   // Subtitle sync: cues decoded from the stream, kept with the player
@@ -180,6 +187,14 @@ class PlayerActivity : ComponentActivity() {
   // M-P9: quality indices that already failed for this playback session, so the
   // auto-fallback on error never retries the same broken stream in a loop.
   private val failedQualityIndices = mutableSetOf<Int>()
+  // 1.0.10: source-level fallback (DESIGN.md Section 6) — the source whose
+  // links are currently loaded (null for a local downloaded file, or when
+  // the launch intent carried no source identity), the sources already
+  // excluded for this episode, and the re-resolve job. See
+  // startSourceLevelFallback().
+  private var currentSource: StreamingSource? = null
+  private val excludedSources = mutableSetOf<StreamingSource>()
+  private var sourceFallbackJob: Job? = null
   // 1.0.4: buffer watchdog — start of the current continuous BUFFERING
   // episode (elapsedRealtime, monotonic) and the job that fires when it
   // lasts too long. Null / null means "not buffering right now".
@@ -210,28 +225,38 @@ class PlayerActivity : ComponentActivity() {
         episodeProgressDao = db.episodeProgressDao(),
       )
 
-    val okHttpClient = NetworkModule.provideOkHttpClient(appContext)
-    // 1.0.3: streaming resolve uses its own client (no AniList
-    // rate-limit interceptor, 60s call timeout) — see NetworkModule.
+    // 1.0.10: AniList is gone — the repository is built from the
+    // streaming sources only, mirroring MainShell: one shared
+    // BolbolJanClient for the repo and the resolver (#6), and the
+    // playback-source toggles wired into the resolver (#1).
     val streamingOkHttpClient = NetworkModule.provideStreamingOkHttpClient()
-    val moshi = NetworkModule.provideMoshi()
+    val streamingCacheDir = File(appContext.cacheDir, "streaming")
+    val bolbolJanClient = BolbolJanClient(streamingOkHttpClient, streamingCacheDir)
     animeRepository =
       AnimeRepositoryImpl(
-        remoteDataSource =
-          AniListRemoteDataSource(
-            apiService = NetworkModule.provideAniListApiService(okHttpClient, moshi),
-            offlineCacheDir = File(appContext.cacheDir, "anilist_offline_cache"),
-            moshi = moshi,
-          ),
         titleMappingDao = db.titleMappingDao(),
+        watchlistDao = db.watchlistDao(),
+        continueWatchingDao = db.continueWatchingDao(),
         streamingFallbackResolver =
           StreamingFallbackResolver(
             StreamingFallbackResolver.defaultProviders(
               streamingOkHttpClient,
-              File(appContext.cacheDir, "streaming"),
-            )
+              streamingCacheDir,
+              bolbolJanClient = bolbolJanClient,
+            ),
+            enabledSources = {
+              val s = settingsRepository.settingsFlow.first()
+              buildSet {
+                if (s.playbackSource1Enabled) add(StreamingSource.FILMJOO)
+                if (s.playbackSource2Enabled) add(StreamingSource.BOLBOL_JAN)
+                if (s.playbackSource3Enabled) add(StreamingSource.ANIMEX)
+              }
+            },
           ),
         brokenLinkReportDao = db.brokenLinkReportDao(),
+        filmjooApiClient = FilmjooApiClient(streamingOkHttpClient),
+        animexApiClient = AnimexApiClient(streamingOkHttpClient),
+        bolbolJanClient = bolbolJanClient,
       )
     // 1.0.5: skip times run on the streaming client (no AniList
     // rate-limit interceptor) — the same client the resolve chain uses.
@@ -239,9 +264,19 @@ class PlayerActivity : ComponentActivity() {
     jikanApiClient = JikanApiClient(streamingOkHttpClient)
 
     extractArgs(intent, savedInstanceState)
+    // 1.0.10: the source of the episode the intent launched with, so a
+    // source-level fallback can exclude it (see sourceFromPersianName /
+    // sourceFromStreamUrl). The intent's sourceName is internal only and
+    // is never shown in the UI.
+    currentSource =
+      sourceFromPersianName(sourceName)
+        ?: qualityOptions.firstOrNull()?.url?.let(::sourceFromStreamUrl)
     applyFullscreenMode(enabled = true)
 
-    okHttpDataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
+    // 1.0.10: the ExoPlayer media source runs on the streaming client
+    // (60 s call timeout, no rate-limit interceptor) — the same client
+    // the resolve chain uses.
+    okHttpDataSourceFactory = OkHttpDataSource.Factory(streamingOkHttpClient)
     val dataSourceFactory = DefaultDataSource.Factory(this, okHttpDataSourceFactory)
     trackSelector =
       DefaultTrackSelector(this).apply {
@@ -323,16 +358,24 @@ class PlayerActivity : ComponentActivity() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
+          // 1.0.10: a source-level re-resolve is already running — the old
+          // stream erroring out is expected; stay on the buffering UI
+          // until the new links arrive instead of showing the error card.
+          if (sourceFallbackJob?.isActive == true) {
+            isBufferingState = true
+            return
+          }
           isBufferingState = false
           // 1.0.4: buffering ends here too — the watchdog clock stops; the
           // fallback load (if any) restarts it for the new quality.
           resetBufferingWatchdog()
           // M-P9: never surface the raw ExoPlayer message (it may embed the
           // stream URL). First try another quality that has not failed yet;
-          // only once every quality has failed show the generic error card.
+          // only once every quality has failed try another source, and
+          // only then show the generic error card.
           // Same fallback path as the buffer watchdog (tryFallbackToNextQuality).
           if (!tryFallbackToNextQuality()) {
-            errorMessageState = getString(R.string.player_error_default)
+            startSourceLevelFallback(R.string.player_error_default)
           }
         }
       }
@@ -454,7 +497,11 @@ class PlayerActivity : ComponentActivity() {
               settingsRepository.updateAutoSkipOpenings(enabled)
             }
           },
-          onPlayWithExternalPlayer = { openWithExternalPlayer() },
+          onPlayWithExternalPlayer = {
+            openWithExternalPlayer(
+              qualityOptions.getOrNull(selectedQualityIndexState)?.subtitleUrl
+            )
+          },
           onPlayNextNow = { playNextEpisode() },
           onCancelUpNext = { dismissUpNext() },
           onBackClick = {
@@ -522,6 +569,11 @@ class PlayerActivity : ComponentActivity() {
           onRetry = {
             val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
             failedQualityIndices.clear()
+            // 1.0.10: a manual retry is a fresh attempt — sources excluded
+            // by an earlier fallback chain are back in play, and any
+            // re-resolve still running is abandoned.
+            excludedSources.clear()
+            sourceFallbackJob?.cancel()
             loadQualityAtIndex(selectedQualityIndexState, startPositionMs = resumePos)
           },
         )
@@ -568,6 +620,9 @@ class PlayerActivity : ComponentActivity() {
     val labels = intent.getStringArrayListExtra(EXTRA_QUALITY_LABELS).orEmpty()
     val referers = intent.getStringArrayListExtra(EXTRA_QUALITY_REFERERS).orEmpty()
     val userAgents = intent.getStringArrayListExtra(EXTRA_QUALITY_USER_AGENTS).orEmpty()
+    // 1.0.10 (#10): subtitle URL per quality, carried by createIntent from
+    // the PlayerQualityOption list (empty for callers that predate it).
+    val subtitleUrls = intent.getStringArrayListExtra(EXTRA_QUALITY_SUBTITLE_URLS).orEmpty()
 
     qualityOptions =
       urls.mapIndexed { idx, url ->
@@ -578,6 +633,7 @@ class PlayerActivity : ComponentActivity() {
           referer = referers.getOrNull(idx).orEmpty(),
           userAgent =
             userAgents.getOrNull(idx).orEmpty().ifBlank { JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT },
+          subtitleUrl = subtitleUrls.getOrNull(idx)?.takeIf { it.isNotBlank() },
         )
       }
 
@@ -757,6 +813,14 @@ class PlayerActivity : ComponentActivity() {
    * resolve error) — the caller decides how to surface that.
    */
   private suspend fun resolveAndPlayEpisode(number: Int, title: String): Boolean {
+    // 1.0.10: a new episode starts with a clean source-exclusion set, and
+    // any re-resolve of the previous episode is abandoned. The watchdog
+    // is reset here too, so a slow resolve of the new episode cannot be
+    // cut short by the previous episode's clock (#11, all entry paths:
+    // manual prev/next as well as the auto-play Up Next path).
+    sourceFallbackJob?.cancel()
+    excludedSources.clear()
+    resetBufferingWatchdog()
     // 1. Check offline downloaded file first
     val downloadId = "${animeId}_ep_${number}_${audioType.name}"
     val downloaded = downloadDao.getById(downloadId)
@@ -765,6 +829,10 @@ class PlayerActivity : ComponentActivity() {
       episodeNumber = number
       episodeTitle = title
       sourceName = downloaded.sourceName
+      // 1.0.10: a local file has no streaming source to exclude — if it
+      // fails, the quality fallback is the only level and the error card
+      // follows (startSourceLevelFallback handles the null).
+      currentSource = null
       qualityOptions =
         listOf(
           PlayerQualityOption(
@@ -772,6 +840,7 @@ class PlayerActivity : ComponentActivity() {
             qualityLabel = downloaded.qualityLabel,
             referer = "",
             userAgent = downloaded.userAgent,
+            subtitleUrl = null,
           )
         )
       selectedQualityIndexState = 0
@@ -801,6 +870,9 @@ class PlayerActivity : ComponentActivity() {
           anime = anime,
           episodeNumber = number,
           audioType = audioType,
+          // 1.0.10: the season was dropped here before — sources with
+          // per-season catalogues (Bolbol Jan) filter on it.
+          seasonNumber = seasonNumber,
         )
     ) {
       is NetworkResult.Success -> {
@@ -816,11 +888,17 @@ class PlayerActivity : ComponentActivity() {
                   link.headers["User-Agent"].orEmpty().ifBlank {
                     JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT
                   },
+                // 1.0.10 (#10): StreamLink.subtitleUrl, when the source
+                // carries one (Filmjoo); Animex/Bolbol pass null.
+                subtitleUrl = link.subtitleUrl,
               )
             }
           episodeNumber = number
           episodeTitle = title
           sourceName = streamResult.data.activeSource.persianName
+          // 1.0.10: the source that served this episode, for the
+          // source-level fallback (startSourceLevelFallback).
+          currentSource = streamResult.data.activeSource
           qualityOptions = options
           selectedQualityIndexState =
             selectPreferredQualityIndex(
@@ -899,10 +977,15 @@ class PlayerActivity : ComponentActivity() {
   // ---- Opening / ending skip (1.0.5, AniSkip + Jikan) -----------------
   // Fetched once per episode, in the background, while playback runs:
   // the player never waits for it and a failure just means no button.
-  // The MAL id comes from the AniList details first (the mapper already
-  // carries idMal); only when it is null does the Jikan title search
-  // run. A failed lookup — no idMal anywhere, no Jikan match, no
-  // network — leaves currentSkipTimes empty and shows nothing.
+  // The MAL id comes from the source details first (idMal when the source
+  // carries one); only when it is null does the Jikan title search run.
+  // A failed lookup — no idMal anywhere, no Jikan match, no network —
+  // leaves currentSkipTimes empty and shows nothing.
+  // 1.0.10 (DESIGN.md Section 6): the Jikan-resolved MAL id IS the id
+  // passed to the AniSkip call (resolveMalId, below) — verified, no
+  // wiring change needed. Source Anime rows carry idMal == null, so
+  // skip windows stay unavailable unless that lookup resolved one;
+  // no MAL id is ever invented.
   private fun loadSkipTimesForEpisode() {
     val episode = episodeNumber
     skipTimesJob?.cancel()
@@ -934,17 +1017,24 @@ class PlayerActivity : ComponentActivity() {
 
   private suspend fun resolveMalId(): Int? {
     resolvedMalId?.let { return it }
+    // 1.0.10 (U1): a failed lookup stays failed for this activity — the
+    // flag is set whether the details had no idMal, Jikan found no
+    // match, or the network failed, so the Jikan search is not re-run
+    // on every episode change.
+    if (malIdLookupDone) return null
     val detailsResult = animeRepository.getAnimeDetails(animeId, forceRefresh = false)
     val anime = (detailsResult as? NetworkResult.Success)?.data
     anime?.idMal?.let {
       resolvedMalId = it
+      malIdLookupDone = true
       return it
     }
-    // AniList gave no idMal (e.g. the 1.0.4 Filmjoo metadata fallback
-    // built the details without one): fall back to a Jikan title search
-    // on the display title. A Persian title cannot match Jikan's Latin
-    // titles and yields null — still silent, still no button.
+    // The source details gave no idMal (source Anime rows carry
+    // idMal == null): fall back to a Jikan title search on the display
+    // title. A Persian title cannot match Jikan's Latin titles and
+    // yields null — still silent, still no button.
     val found = jikanApiClient.findMalId(animeTitle)
+    malIdLookupDone = true
     found?.let { resolvedMalId = it }
     return found
   }
@@ -980,18 +1070,16 @@ class PlayerActivity : ComponentActivity() {
   //   key, so VLC starts from the beginning instead (the user can seek
   //   there). One key cannot carry both types, and Int honours two of
   //   the three players.
-  // - Subtitles: NOT sent. MX Player and mpv-android take "subs"
+  // - Subtitles: sent when the selected quality carries a subtitle URL
+  //   (1.0.10, #10 — WIRED now). MX Player and mpv-android take "subs"
   //   (Uri[]) + "subs.enable" (Uri[], the ones shown immediately) +
   //   "subs.name" (String[]); VLC takes "subtitles_location" (String,
-  //   path of the subtitle file). The branch that sent them was dead
-  //   and was removed in 1.0.6 — it could never run, because no
-  //   subtitle URL reaches the player layer: Filmjoo parses one
-  //   (FilmjooEpisodeEntry.subtitleUrl) but toStreamLinks drops it and
-  //   StreamLink has no subtitleUrl field, so PlayerQualityOption can
-  //   never carry one either. Plumbing it needs StreamLink.subtitleUrl
-  //   + the providers (the unified-model round), then a subtitleUrl on
-  //   PlayerQualityOption and an argument here; until then the external
-  //   player plays without subtitles.
+  //   path of the subtitle file). The URL arrives on
+  //   PlayerQualityOption.subtitleUrl from StreamLink.subtitleUrl
+  //   (Filmjoo links carry subtitle_url); Animex/Bolbol links pass null
+  //   and this branch stays skipped, as before. Before 1.0.10 the
+  //   branch was dead and was removed in 1.0.6 — it could never run,
+  //   because no subtitle URL reached the player layer.
   // - Headers are NOT sent: no documented extra carries Referer /
   //   User-Agent to MX Player, VLC or mpv-android. Links that only
   //   work with the in-app headers may therefore fail outside — the
@@ -999,7 +1087,7 @@ class PlayerActivity : ComponentActivity() {
   // - MIME type: HLS playlists go as "application/x-mpegURL", .mkv as
   //   "video/x-matroska", everything else as "video/*" (the chooser
   //   then offers every video app, not just the ones above).
-  private fun openWithExternalPlayer() {
+  private fun openWithExternalPlayer(subtitleUrl: String? = null) {
     val option = qualityOptions.getOrNull(selectedQualityIndexState) ?: return
     val videoUri = Uri.parse(option.url)
     val mimeType =
@@ -1015,6 +1103,15 @@ class PlayerActivity : ComponentActivity() {
         setDataAndType(videoUri, mimeType)
         putExtra("title", "$animeTitle - $episodeTitle")
         putExtra("position", positionMs.toInt())
+        // 1.0.10 (#10): subtitles, only when the selected quality carries
+        // a URL (Filmjoo); null (Animex/Bolbol/local file) skips this.
+        if (!subtitleUrl.isNullOrBlank()) {
+          val subtitleUri = Uri.parse(subtitleUrl)
+          putExtra("subs", arrayOf(subtitleUri))
+          putExtra("subs.enable", arrayOf(subtitleUri))
+          putExtra("subs.name", arrayOf("$animeTitle - $episodeTitle"))
+          putExtra("subtitles_location", subtitleUrl)
+        }
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
       }
     try {
@@ -1118,6 +1215,12 @@ class PlayerActivity : ComponentActivity() {
       return
     }
     if (!isBufferingState || errorMessageState != null) return
+    // 1.0.10: a source-level re-resolve is already running — give it
+    // another window instead of acting on the stale (exhausted) qualities.
+    if (sourceFallbackJob?.isActive == true) {
+      restartBufferingWatchdog()
+      return
+    }
     // Stop the clock first: the fallback load restarts it for the new quality.
     resetBufferingWatchdog()
     if (tryFallbackToNextQuality()) {
@@ -1129,9 +1232,12 @@ class PlayerActivity : ComponentActivity() {
         Toast.LENGTH_SHORT,
       ).show()
     } else {
-      // Every quality stalled or failed: the existing error card stays,
-      // with its retry button (onRetry clears the failed set and reloads).
-      errorMessageState = getString(R.string.player_buffering_timeout)
+      // 1.0.10: every quality stalled or failed — re-resolve the same
+      // episode with the failed source excluded. The existing
+      // buffering-timeout UI stays up while retrying; the error card
+      // (player_buffering_timeout) only shows if the re-resolve runs
+      // out of sources too.
+      startSourceLevelFallback(R.string.player_buffering_timeout)
     }
   }
 
@@ -1150,6 +1256,161 @@ class PlayerActivity : ComponentActivity() {
     selectedQualityIndexState = nextIndex
     loadQualityAtIndex(nextIndex, startPositionMs = resumePos)
     return true
+  }
+
+  // ---- Source-level fallback (1.0.10, DESIGN.md Section 6) --------------
+  // The 1.0.8 gap: when every quality of the current source stalls or
+  // errors, the player used to stop at the error card even though another
+  // source might serve the same episode. The chain is now quality
+  // fallback first, then ONE re-resolve per remaining source with the
+  // failed source excluded. No new user-visible source names anywhere:
+  // the retry shows the existing buffering UI and the error card only
+  // appears when no source is left.
+
+  /**
+   * The [StreamingSource] for an internal (never displayed) Persian
+   * source name — the reverse of [StreamingSource.persianName]. Only the
+   * three live sources map; anything else (including a blank name, which
+   * is what the details screen currently passes) yields null.
+   */
+  private fun sourceFromPersianName(name: String): StreamingSource? =
+    when (name) {
+      StreamingSource.FILMJOO.persianName -> StreamingSource.FILMJOO
+      StreamingSource.BOLBOL_JAN.persianName -> StreamingSource.BOLBOL_JAN
+      StreamingSource.ANIMEX.persianName -> StreamingSource.ANIMEX
+      else -> null
+    }
+
+  /**
+   * Best-effort source guess from a stream URL's host, used only when
+   * the launch intent carried no source identity (DetailsScreen passes
+   * an empty sourceName today). The authoritative path is the intent
+   * extra — this only keeps the first episode's fallback working until
+   * that is wired (see REPORT.md). Hosts are the ones the sources
+   * stream from: Filmjoo serves from its own domain, Animex from its
+   * file hosts, Bolbol Jan from its upload/file hosts.
+   */
+  private fun sourceFromStreamUrl(url: String?): StreamingSource? {
+    val host =
+      runCatching { Uri.parse(url.orEmpty()).host.orEmpty().lowercase() }.getOrDefault("")
+    if (host.isBlank()) return null
+    return when {
+      "filmjo" in host -> StreamingSource.FILMJOO
+      "animex" in host || "hollowofthealley" in host -> StreamingSource.ANIMEX
+      "uuploadi" in host || "tcenteri" in host -> StreamingSource.BOLBOL_JAN
+      else -> null
+    }
+  }
+
+  /**
+   * Last resort when every quality of the current source stalled or
+   * errored: re-resolve the SAME episode with the failed source excluded
+   * and play whatever another source returns, resuming from the current
+   * position. One retry per remaining source — [excludedSources] grows
+   * by one source per attempt, so each source is excluded at most once
+   * and the chain ends when no source is left. While retrying, the
+   * existing buffering UI stays up (isBufferingState = true, no error
+   * card); the watchdog is re-armed for the re-resolve itself, and the
+   * watchdog-timeout and player-error paths ignore the old stream while
+   * a re-resolve is in flight. [fallbackErrorRes] is the error
+   * card shown only when the re-resolve also fails
+   * (player_error_default for a playback error,
+   * player_buffering_timeout for a watchdog timeout).
+   */
+  private fun startSourceLevelFallback(@StringRes fallbackErrorRes: Int) {
+    if (sourceFallbackJob?.isActive == true) return
+    val failedSource = currentSource
+    if (failedSource == null || failedSource in excludedSources) {
+      errorMessageState = getString(fallbackErrorRes)
+      return
+    }
+    // The existing buffering-timeout UI state while retrying: the
+    // spinner pill stays up, no error card yet.
+    isBufferingState = true
+    errorMessageState = null
+    // Re-arm (not just reset) the watchdog for the re-resolve itself: a
+    // plain reset would leave no clock running while the old stream sits
+    // in BUFFERING, so a hung re-resolve would spin forever. If the
+    // re-resolve outlasts the 30s window, the timeout sees the job in
+    // flight and re-arms instead of acting (see above).
+    restartBufferingWatchdog()
+    sourceFallbackJob =
+      lifecycleScope.launch {
+        excludedSources += failedSource
+        val ok = reResolveExcludingFailedSource()
+        if (!ok) {
+          errorMessageState = getString(fallbackErrorRes)
+        }
+      }
+  }
+
+  /**
+   * Re-resolves the current episode with [excludedSources] excluded and
+   * loads the result. Returns false when the re-resolve failed, returned
+   * no direct link, or (defensively) returned an excluded source again.
+   * Same-episode state is kept: skip windows are NOT re-fetched and the
+   * position resumes where playback stalled. The watchdog is restarted
+   * by [loadQualityAtIndex] for the new stream.
+   */
+  private suspend fun reResolveExcludingFailedSource(): Boolean {
+    val detailsResult = animeRepository.getAnimeDetails(animeId, forceRefresh = false)
+    val anime = (detailsResult as? NetworkResult.Success)?.data ?: return false
+    val streamResult =
+      animeRepository.resolveEpisodeStreams(
+        anime = anime,
+        episodeNumber = episodeNumber,
+        audioType = audioType,
+        seasonNumber = seasonNumber,
+        excludedSources = excludedSources.toSet(),
+      )
+    val resolved = (streamResult as? NetworkResult.Success)?.data ?: return false
+    // Defensive: the resolver must never hand back an excluded source.
+    if (resolved.activeSource in excludedSources) return false
+    val directLinks = resolved.links.filter { it.isDirectHlsOrVideo }
+    if (directLinks.isNotEmpty()) {
+      val resumePos =
+        if (::exoPlayer.isInitialized) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
+      val options =
+        directLinks.map { link ->
+          PlayerQualityOption(
+            url = link.url,
+            qualityLabel = link.qualityLabel,
+            referer = link.headers["Referer"].orEmpty(),
+            userAgent =
+              link.headers["User-Agent"].orEmpty().ifBlank {
+                JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT
+              },
+            subtitleUrl = link.subtitleUrl,
+          )
+        }
+      sourceName = resolved.activeSource.persianName
+      currentSource = resolved.activeSource
+      qualityOptions = options
+      selectedQualityIndexState =
+        selectPreferredQualityIndex(
+          options = options,
+          preferredLabel = preferredQualityLabel,
+          dataSaver = dataSaverEnabled,
+        )
+      failedQualityIndices.clear()
+      loadQualityAtIndex(selectedQualityIndexState, startPositionMs = resumePos)
+      return true
+    }
+    val embedLink = resolved.links.firstOrNull()
+    if (embedLink != null) {
+      startActivity(
+        WebViewPlayerActivity.createIntent(
+          context = this@PlayerActivity,
+          url = embedLink.url,
+          title = "$animeTitle - $episodeTitle",
+          sourceName = resolved.activeSource.persianName,
+          referer = embedLink.headers["Referer"].orEmpty(),
+        )
+      )
+      finish()
+      return true
+    }
+    return false
   }
 
   private fun loadQualityAtIndex(index: Int, startPositionMs: Long) {
@@ -1410,6 +1671,7 @@ class PlayerActivity : ComponentActivity() {
   override fun onDestroy() {
     upNextCountdownJob?.cancel()
     resolveNextJob?.cancel()
+    sourceFallbackJob?.cancel()
     bufferingWatchdogJob?.cancel()
     skipTimesJob?.cancel()
     // M-P7: the last progress write runs synchronously, then the scope is cancelled
@@ -1450,6 +1712,8 @@ class PlayerActivity : ComponentActivity() {
     private const val EXTRA_QUALITY_LABELS = "extra_quality_labels"
     private const val EXTRA_QUALITY_REFERERS = "extra_quality_referers"
     private const val EXTRA_QUALITY_USER_AGENTS = "extra_quality_user_agents"
+    // 1.0.10 (#10): subtitle URL per quality, parallel to the lists above.
+    private const val EXTRA_QUALITY_SUBTITLE_URLS = "extra_quality_subtitle_urls"
     private const val KEY_SAVED_POSITION_MS = "saved_position_ms"
     private const val KEY_SAVED_EPISODE_NUMBER = "saved_episode_number"
     private const val KEY_SAVED_EPISODE_TITLE = "saved_episode_title"
@@ -1502,6 +1766,12 @@ class PlayerActivity : ComponentActivity() {
         putStringArrayListExtra(
           EXTRA_QUALITY_USER_AGENTS,
           ArrayList(qualityOptions.map { it.userAgent }),
+        )
+        // 1.0.10 (#10): subtitle URLs ride with the quality list so the
+        // external player can send them (see extractArgs).
+        putStringArrayListExtra(
+          EXTRA_QUALITY_SUBTITLE_URLS,
+          ArrayList(qualityOptions.map { it.subtitleUrl.orEmpty() }),
         )
       }
   }
