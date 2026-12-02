@@ -25,6 +25,7 @@ import com.example.domain.repository.AnimeRepository
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 class AnimeRepositoryImpl(
   private val remoteDataSource: AniListRemoteDataSource,
@@ -46,18 +47,6 @@ class AnimeRepositoryImpl(
   private val animexApiClient: AnimexApiClient? = null,
   private val bolbolJanClient: BolbolJanClient? = null,
 ) : AnimeRepository {
-
-  // 1.0.4: ids whose details were served from the Filmjoo fallback (see
-  // buildFallbackDetails). Internal only — the Anime model has no fallback
-  // flag yet (that needs a field on Anime itself, in domain/model/Anime.kt);
-  // until that field exists this set is the record of which details came
-  // from the fallback, so a later UI badge can read it via
-  // isFallbackDetails(). Memory-only: nothing is persisted to disk.
-  private val fallbackDetailIds = mutableSetOf<Int>()
-
-  /** Internal only: true when this anime's details last came from the fallback. */
-  internal fun isFallbackDetails(animeId: Int): Boolean =
-    synchronized(fallbackDetailIds) { animeId in fallbackDetailIds }
 
   override suspend fun getTrendingAnime(
     page: Int,
@@ -283,33 +272,46 @@ class AnimeRepositoryImpl(
     }
     val aniListTitles = aniListItems.flatMap { it.titleCandidates }
     // Parallel, failure-isolated: one dead source must not fail the search.
+    // 1.0.6: each source is also time-boxed — without a cap, a stuck source
+    // (Bolbol Jan's first call downloads + parses a 28 MB index) held the
+    // whole search up to the client's 60 s call timeout while the AniList
+    // results were already ready. A timeout counts exactly like any other
+    // failure: "that source contributed nothing".
     val hits: List<SourceHit> =
       coroutineScope {
         val filmjoo =
           async {
-            runCatching { filmjooApiClient?.search(rawQuery) }
-              .getOrNull()
-              .orEmpty()
-              .map { SourceHit(listOf(it.titleEn, it.titleFa).filter { t -> t.isNotBlank() }) }
+            withTimeoutOrNull(SOURCE_SEARCH_TIMEOUT_MS) {
+              runCatching { filmjooApiClient?.search(rawQuery) }
+                .getOrNull()
+                .orEmpty()
+                .map { SourceHit(listOf(it.titleEn, it.titleFa).filter { t -> t.isNotBlank() }) }
+            }.orEmpty()
           }
         val animex =
           async {
-            runCatching { animexApiClient?.search(rawQuery) }
-              .getOrNull()
-              .orEmpty()
-              .map { SourceHit(listOf(it.title, it.titleFa).filter { t -> t.isNotBlank() }) }
+            withTimeoutOrNull(SOURCE_SEARCH_TIMEOUT_MS) {
+              runCatching { animexApiClient?.search(rawQuery) }
+                .getOrNull()
+                .orEmpty()
+                .map { SourceHit(listOf(it.title, it.titleFa).filter { t -> t.isNotBlank() }) }
+            }.orEmpty()
           }
         val bolbol =
           async {
-            runCatching { bolbolJanClient?.searchIndex(rawQuery) }
-              .getOrNull()
-              .orEmpty()
-              .map {
-                SourceHit(
-                  listOf(it.title, it.faTitle, it.normalizedTitle)
-                    .filter { t -> t.isNotBlank() }
-                )
-              }
+            // Bolbol Jan's first search downloads the 28 MB index, so it
+            // gets the longer cap; later searches hit the disk cache.
+            withTimeoutOrNull(BOLBOL_SEARCH_TIMEOUT_MS) {
+              runCatching { bolbolJanClient?.searchIndex(rawQuery) }
+                .getOrNull()
+                .orEmpty()
+                .map {
+                  SourceHit(
+                    listOf(it.title, it.faTitle, it.normalizedTitle)
+                      .filter { t -> t.isNotBlank() }
+                  )
+                }
+            }.orEmpty()
           }
         filmjoo.await() + animex.await() + bolbol.await()
       }
@@ -351,27 +353,32 @@ class AnimeRepositoryImpl(
    * when that entry still matches the user's own query (raw, or its Latin
    * [serverQuery] for Persian queries), so a same-name wrong anime can
    * never sneak in. Null when AniList finds nothing usable.
+   *
+   * 1.0.6: the whole resolve is time-boxed ([RESOLVE_HIT_TIMEOUT_MS]) —
+   * it used to run up to 5 sequential AniList searches with no cap at all,
+   * each one rate-limited, while the search page waited.
    */
   private suspend fun resolveHitToAniList(
     latinTitle: String,
     rawQuery: String,
     serverQuery: String,
-  ): Anime? {
-    val page =
-      runCatching { remoteDataSource.searchAnime(query = latinTitle, page = 1) }
-        .getOrNull() ?: return null
-    val paged =
-      (page as? NetworkResult.Success)?.data?.let(AniListMapper::toPagedDomain)
-        ?: return null
-    return paged.items
-      .filter { anime ->
-        matchesAnyTitle(anime, rawQuery, emptyList()) ||
-          (serverQuery != rawQuery && matchesAnyTitle(anime, serverQuery, emptyList()))
-      }
-      .maxByOrNull { anime ->
-        anime.titleCandidates.maxOfOrNull { TitleMatcher.similarity(it, latinTitle) } ?: 0.0
-      }
-  }
+  ): Anime? =
+    withTimeoutOrNull(RESOLVE_HIT_TIMEOUT_MS) {
+      val page =
+        runCatching { remoteDataSource.searchAnime(query = latinTitle, page = 1) }
+          .getOrNull() ?: return@withTimeoutOrNull null
+      val paged =
+        (page as? NetworkResult.Success)?.data?.let(AniListMapper::toPagedDomain)
+          ?: return@withTimeoutOrNull null
+      paged.items
+        .filter { anime ->
+          matchesAnyTitle(anime, rawQuery, emptyList()) ||
+            (serverQuery != rawQuery && matchesAnyTitle(anime, serverQuery, emptyList()))
+        }
+        .maxByOrNull { anime ->
+          anime.titleCandidates.maxOfOrNull { TitleMatcher.similarity(it, latinTitle) } ?: 0.0
+        }
+    }
 
   /**
    * 1.0.2: true when the (normalised) [query] matches any of the anime's
@@ -553,8 +560,7 @@ class AnimeRepositoryImpl(
     val titleEn = hit.titleEn.takeIf { it.isNotBlank() }
     val titleFa = hit.titleFa.takeIf { it.isNotBlank() }
     val displayTitle = titleEn ?: titleFa ?: return null
-    val fallback =
-      Anime(
+    return Anime(
         id = animeId,
         // romajiTitle is non-null, so the best available title stands in
         // when there is no Latin title (Persian-only hit).
@@ -568,8 +574,6 @@ class AnimeRepositoryImpl(
         description = hit.synopsis,
         coverImageUrl = hit.posterUrl,
       )
-    synchronized(fallbackDetailIds) { fallbackDetailIds += animeId }
-    return fallback
   }
 
   /** 1.0.4: only network/timeout failures may trigger the metadata fallback. */
@@ -649,6 +653,13 @@ class AnimeRepositoryImpl(
 
   private companion object {
     const val SEARCH_MATCH_SIMILARITY = 0.80
+    // 1.0.6: per-source caps for the multi-source search merge (see
+    // searchSourcesForExtras). A timeout is "that source contributed
+    // nothing", never a search failure.
+    const val SOURCE_SEARCH_TIMEOUT_MS = 10_000L
+    const val BOLBOL_SEARCH_TIMEOUT_MS = 15_000L
+    // 1.0.6: overall cap for one source-hit -> AniList resolve.
+    const val RESOLVE_HIT_TIMEOUT_MS = 10_000L
     // 1.0.5 (group F): at most this many source-only hits are resolved to
     // AniList entries and appended per search — each one costs an extra
     // AniList search, and AniList is rate-limited (30 req/min).
