@@ -3,6 +3,7 @@ package com.example.ui.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
 import com.example.domain.model.Anime
 import com.example.domain.repository.AnimeRepository
@@ -20,6 +21,10 @@ import kotlinx.coroutines.launch
 class HomeViewModel(
   private val animeRepository: AnimeRepository,
   private val libraryRepository: LibraryRepository,
+  // 1.0.9: true when the device itself is online (MainShell wires the
+  // real check). Only used to phrase the empty-home error honestly:
+  // "no internet" is shown only when the device really is offline.
+  private val isDeviceOnline: () -> Boolean = { true },
 ) : ViewModel() {
 
   private val _uiState = MutableStateFlow(HomeUiState())
@@ -122,34 +127,68 @@ class HomeViewModel(
               ?.failure
               ?.persianMessage
 
+          // Section lists, keeping the previously loaded items on failure.
+          // Read once here (feed lists are only written by this loader, so
+          // this matches what the update below would have seen as `state`).
+          val previous = _uiState.value
+          var trending =
+            (trendingResult as? NetworkResult.Success)?.data?.items?.distinctBy { it.id }
+              ?: previous.trendingItems
+          var latest =
+            (latestResult as? NetworkResult.Success)?.data?.items?.distinctBy { it.id }
+              ?: previous.latestItems
+          var topRated =
+            (topRatedResult as? NetworkResult.Success)?.data?.items?.distinctBy { it.id }
+              ?: previous.topRatedItems
+          val weekly =
+            (weeklyResult as? NetworkResult.Success)?.data?.items?.distinctBy { it.id }
+              ?: previous.weeklyReleaseItems
+          val airing =
+            (airingResult as? NetworkResult.Success)?.data?.items?.distinctBy { it.id }
+              ?: previous.airingItems
+          val completed =
+            (completedResult as? NetworkResult.Success)?.data?.items?.distinctBy { it.id }
+              ?: previous.completedItems
+
+          var feedErrorMessage: String? = null
+          var effectiveFailedSections = failedSections
+          val hasAnyContent =
+            trending.isNotEmpty() ||
+              latest.isNotEmpty() ||
+              topRated.isNotEmpty() ||
+              weekly.isNotEmpty() ||
+              airing.isNotEmpty() ||
+              completed.isNotEmpty()
+          if (!hasAnyContent) {
+            // 1.0.9: AniList gave us nothing at all — rebuild the home
+            // lists from the streaming sources instead of showing
+            // "no internet" on a phone that is online. Only the three
+            // sections the source feed has are filled; the rest keep
+            // their per-section retry.
+            when (val fallback = animeRepository.getSourceHomeFeeds()) {
+              is NetworkResult.Success -> {
+                trending = fallback.data.trending
+                latest = fallback.data.latest
+                topRated = fallback.data.topRated
+                effectiveFailedSections =
+                  failedSections - setOf("trending", "latest", "top_rated")
+              }
+              is NetworkResult.Error -> {
+                // Both AniList and the sources failed: the device is
+                // probably offline — but say so only when it really is.
+                // When the device is online, the info server is the
+                // problem, not the user's connection.
+                feedErrorMessage =
+                  if (isDeviceOnline()) {
+                    NetworkFailure.InfoServerUnreachable().persianMessage
+                  } else {
+                    firstError
+                  }
+              }
+            }
+          }
+
           _uiState.update { state ->
-            val trending =
-              (trendingResult as? NetworkResult.Success)?.data?.items?.distinctBy { it.id }
-                ?: state.trendingItems
-            val latest =
-              (latestResult as? NetworkResult.Success)?.data?.items?.distinctBy { it.id }
-                ?: state.latestItems
-            val topRated =
-              (topRatedResult as? NetworkResult.Success)?.data?.items?.distinctBy { it.id }
-                ?: state.topRatedItems
-            val weekly =
-              (weeklyResult as? NetworkResult.Success)?.data?.items?.distinctBy { it.id }
-                ?: state.weeklyReleaseItems
-            val airing =
-              (airingResult as? NetworkResult.Success)?.data?.items?.distinctBy { it.id }
-                ?: state.airingItems
-            val completed =
-              (completedResult as? NetworkResult.Success)?.data?.items?.distinctBy { it.id }
-                ?: state.completedItems
-
-            val hasAnyContent =
-              trending.isNotEmpty() ||
-                latest.isNotEmpty() ||
-                topRated.isNotEmpty() ||
-                weekly.isNotEmpty() ||
-                airing.isNotEmpty() ||
-                completed.isNotEmpty()
-
             val newHeroItems = trending.take(6)
             // 1.0.5: feed items carry episode counts too — merge them
             // into the "next up" source of truth, then rebuild the row
@@ -173,8 +212,8 @@ class HomeViewModel(
               weeklyReleaseItems = weekly,
               airingItems = airing,
               completedItems = completed,
-              failedSections = failedSections,
-              feedErrorMessage = if (!hasAnyContent) firstError else null,
+              failedSections = effectiveFailedSections,
+              feedErrorMessage = feedErrorMessage,
               nextUpItems = buildNextUpItems(state.continueWatching, episodesCountByAnimeId),
             )
           }
@@ -259,11 +298,12 @@ class HomeViewModel(
   class Factory(
     private val animeRepository: AnimeRepository,
     private val libraryRepository: LibraryRepository,
+    private val isDeviceOnline: () -> Boolean = { true },
   ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
       if (modelClass.isAssignableFrom(HomeViewModel::class.java)) {
-        return HomeViewModel(animeRepository, libraryRepository) as T
+        return HomeViewModel(animeRepository, libraryRepository, isDeviceOnline) as T
       }
       throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }
