@@ -68,9 +68,18 @@ fun MehrAnimeTheme(
       AppThemeMode.EMERALD_CINEMA -> EmeraldCinemaDarkColorScheme
       AppThemeMode.VIOLET_NIGHT -> VioletNightDarkColorScheme
       AppThemeMode.OCEAN_CALM -> OceanCalmDarkColorScheme
+      // 1.0.13 (Phase 3): the four sample directions.
+      AppThemeMode.ROYAL_CINEMA -> RoyalCinemaDarkColorScheme
+      AppThemeMode.NEON_TOKYO -> NeonTokyoDarkColorScheme
+      AppThemeMode.GLASS_LIGHT -> GlassLightDarkColorScheme
+      AppThemeMode.MANGA -> MangaDarkColorScheme
     }
 
   val extendedColors = remember(themeMode) { extendedColorsFor(themeMode) }
+  // 1.0.13: the theme's structural style (hero frame, episode-card
+  // shape, nav shape, texture, display font) — components read it
+  // from LocalMehrThemeStyle.
+  val themeStyle = remember(themeMode) { themeStyleFor(themeMode) }
   // Keyed on BOTH font and theme: the typography now depends on both
   // (per-font metrics + Crimson's extra-bold headings), so changing either
   // rebuilds it. Previously it was keyed on font only.
@@ -93,6 +102,7 @@ fun MehrAnimeTheme(
   CompositionLocalProvider(
     LocalLayoutDirection provides layoutDirection,
     LocalMehrColors provides extendedColors,
+    LocalMehrThemeStyle provides themeStyle,
     LocalMehrFontFamily provides fontFamily,
     LocalNumberFormatMode provides numberFormatMode,
   ) {
