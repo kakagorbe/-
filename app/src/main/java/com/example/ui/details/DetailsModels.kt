@@ -5,6 +5,7 @@ import com.example.domain.model.Anime
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.model.DownloadItem
 import com.example.domain.model.Episode
+import com.example.domain.model.WatchlistStatus
 import com.example.domain.repository.EpisodeProgress
 
 data class SeasonTabOption(
@@ -98,6 +99,10 @@ sealed interface DetailsUiState {
   data class Success(
     val anime: Anime,
     val isInWatchlist: Boolean = false,
+    // 1.0.5: library status of this anime's watchlist row (null when
+    // the row does not exist / has not loaded yet — the UI falls back
+    // to PLANNING for display). Local only, never synced.
+    val watchlistStatus: WatchlistStatus? = null,
     val continueProgress: ContinueWatchingProgress? = null,
     val seasonTabs: List<SeasonTabOption> = emptyList(),
     val selectedSeasonAnimeId: Int = anime.id,
