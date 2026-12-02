@@ -39,11 +39,10 @@ data class BrowseUiState(
   // reloads on every toggle — see BrowseViewModel.toggleGenre.
   val selectedGenres: Set<AnimeGenreOption> = emptySet(),
   // 1.0.5 (group F): full browse filters. Excluded genres are applied
-  // client-side (see BrowseViewModel): the AniList feed query has no
-  // $genreNotIn variable yet, so the server cannot exclude them — the
-  // filter drops matching items after the fetch, the same way the status
-  // chip already filters client-side. Format / season / year go to the
-  // server like the other browse parameters.
+  // BOTH server-side (FEED_QUERY $genreNotIn — see BrowseViewModel)
+  // AND client-side (applyClientFilter, as a safety net for any item
+  // the server still returns). Format / season / year go to the server
+  // like the other browse parameters.
   val excludedGenres: Set<AnimeGenreOption> = emptySet(),
   val selectedFormat: SearchFormatFilter = SearchFormatFilter.ALL,
   val selectedSeason: BrowseSeasonOption = BrowseSeasonOption.ALL,
