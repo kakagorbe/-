@@ -208,6 +208,11 @@
     <string name="settings_quality_720">۷۲۰ پی</string>
     <string name="settings_quality_1080">۱۰۸۰ پی</string>
 
+    <string name="settings_label_audio_language">زبان صدا</string>
+    <string name="settings_audio_japanese">ژاپنی</string>
+    <string name="settings_audio_english">انگلیسی</string>
+    <string name="settings_audio_language_desc">زبان صدای اصلی انیمه؛ برای فایل‌هایی که چند صدا دارند (معمولاً ژاپنی و انگلیسی). اگر زبان انتخاب‌شده نباشد، صدای موجود پخش می‌شود.</string>
+
     <string name="settings_autoplay_next">پخش خودکار قسمت بعد</string>
     <string name="settings_autoplay_next_desc">شروع خودکار قسمت بعدی پس از پایان پخش</string>
     <string name="settings_enable_subtitles">فعال‌سازی خودکار زیرنویس</string>
@@ -373,6 +378,9 @@
 
     <string name="audio_raw">نسخه اصلی</string>
     <string name="player_audio_label">صدا</string>
+    <string name="player_audio_auto">خودکار</string>
+    <string name="player_audio_unknown">نامشخص</string>
+    <string name="audio_language_original">زبان اصلی</string>
     <string name="anime_untitled">بدون عنوان</string>
 
     <string name="err_no_internet">اتصال اینترنت برقرار نیست. لطفاً شبکه خود را بررسی کنید.</string>
