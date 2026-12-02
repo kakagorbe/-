@@ -63,6 +63,11 @@ fun MehrAnimeTheme(
       AppThemeMode.EMERALD -> EmeraldDarkColorScheme
       AppThemeMode.CRIMSON -> CrimsonDarkColorScheme
       AppThemeMode.BLEND -> BlendDarkColorScheme
+      // 1.0.12: four new themes (Amin picked all four from the samples).
+      AppThemeMode.GOLD -> GoldWarmDarkColorScheme
+      AppThemeMode.EMERALD_CINEMA -> EmeraldCinemaDarkColorScheme
+      AppThemeMode.VIOLET_NIGHT -> VioletNightDarkColorScheme
+      AppThemeMode.OCEAN_CALM -> OceanCalmDarkColorScheme
     }
 
   val extendedColors = remember(themeMode) { extendedColorsFor(themeMode) }
