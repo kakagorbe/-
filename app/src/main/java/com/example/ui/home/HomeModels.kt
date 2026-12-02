@@ -6,36 +6,52 @@ import com.example.domain.model.Anime
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.repository.EpisodeProgress
 
+/**
+ * One genre chip.
+ *
+ * 1.0.10: [genreName] is the genre name as the source catalogue spells it
+ * (Persian, e.g. "اکشن") — it is what goes into the server-side `genre=`
+ * filter, so it must match the source, not an AniList enum. [labelRes] is
+ * the built-in label for the static list; server-fetched genres carry no
+ * string resource and use [customLabel] instead (see
+ * BrowseViewModel.loadGenres).
+ */
 data class AnimeGenreOption(
-  val aniListGenre: String?,
-  @StringRes val labelRes: Int,
+  val genreName: String?,
+  @StringRes val labelRes: Int? = null,
+  val customLabel: String? = null,
 ) {
   companion object {
     // 1.0.2: the 7 genre strings below (genre_ecchi / genre_mecha /
     // genre_music / genre_psychological / genre_slice_of_life /
     // genre_supernatural / genre_mahou_shoujo) now exist in strings.xml,
     // so the labels below are real, not placeholders.
+    // 1.0.10: the server names are the Persian labels themselves
+    // (strings.xml genre_*); the source catalogue is keyed by the same
+    // Persian words (e.g. genre=اکشن). The fetched genre list (Browse)
+    // is authoritative where it is loaded; this static list stays as
+    // the home row and as the fallback until the fetch lands.
     val defaultGenres: List<AnimeGenreOption> =
       listOf(
-        AnimeGenreOption(aniListGenre = null, labelRes = R.string.genre_all),
-        AnimeGenreOption(aniListGenre = "Action", labelRes = R.string.genre_action),
-        AnimeGenreOption(aniListGenre = "Romance", labelRes = R.string.genre_romance),
-        AnimeGenreOption(aniListGenre = "Fantasy", labelRes = R.string.genre_fantasy),
-        AnimeGenreOption(aniListGenre = "Adventure", labelRes = R.string.genre_adventure),
-        AnimeGenreOption(aniListGenre = "Drama", labelRes = R.string.genre_drama),
-        AnimeGenreOption(aniListGenre = "Comedy", labelRes = R.string.genre_comedy),
-        AnimeGenreOption(aniListGenre = "Sci-Fi", labelRes = R.string.genre_scifi),
-        AnimeGenreOption(aniListGenre = "Horror", labelRes = R.string.genre_horror),
-        AnimeGenreOption(aniListGenre = "Mystery", labelRes = R.string.genre_mystery),
-        AnimeGenreOption(aniListGenre = "Sports", labelRes = R.string.genre_sports),
-        AnimeGenreOption(aniListGenre = "Thriller", labelRes = R.string.genre_thriller),
-        AnimeGenreOption(aniListGenre = "Ecchi", labelRes = R.string.genre_ecchi),
-        AnimeGenreOption(aniListGenre = "Mecha", labelRes = R.string.genre_mecha),
-        AnimeGenreOption(aniListGenre = "Music", labelRes = R.string.genre_music),
-        AnimeGenreOption(aniListGenre = "Psychological", labelRes = R.string.genre_psychological),
-        AnimeGenreOption(aniListGenre = "Slice of Life", labelRes = R.string.genre_slice_of_life),
-        AnimeGenreOption(aniListGenre = "Supernatural", labelRes = R.string.genre_supernatural),
-        AnimeGenreOption(aniListGenre = "Mahou Shoujo", labelRes = R.string.genre_mahou_shoujo),
+        AnimeGenreOption(genreName = null, labelRes = R.string.genre_all),
+        AnimeGenreOption(genreName = "اکشن", labelRes = R.string.genre_action),
+        AnimeGenreOption(genreName = "عاشقانه", labelRes = R.string.genre_romance),
+        AnimeGenreOption(genreName = "فانتزی", labelRes = R.string.genre_fantasy),
+        AnimeGenreOption(genreName = "ماجراجویی", labelRes = R.string.genre_adventure),
+        AnimeGenreOption(genreName = "درام", labelRes = R.string.genre_drama),
+        AnimeGenreOption(genreName = "کمدی", labelRes = R.string.genre_comedy),
+        AnimeGenreOption(genreName = "علمی‌تخیلی", labelRes = R.string.genre_scifi),
+        AnimeGenreOption(genreName = "ترسناک", labelRes = R.string.genre_horror),
+        AnimeGenreOption(genreName = "معمایی", labelRes = R.string.genre_mystery),
+        AnimeGenreOption(genreName = "ورزشی", labelRes = R.string.genre_sports),
+        AnimeGenreOption(genreName = "هیجان‌انگیز", labelRes = R.string.genre_thriller),
+        AnimeGenreOption(genreName = "اچی", labelRes = R.string.genre_ecchi),
+        AnimeGenreOption(genreName = "مکا", labelRes = R.string.genre_mecha),
+        AnimeGenreOption(genreName = "موسیقی", labelRes = R.string.genre_music),
+        AnimeGenreOption(genreName = "روان‌شناختی", labelRes = R.string.genre_psychological),
+        AnimeGenreOption(genreName = "برشی از زندگی", labelRes = R.string.genre_slice_of_life),
+        AnimeGenreOption(genreName = "ماوراءالطبیعه", labelRes = R.string.genre_supernatural),
+        AnimeGenreOption(genreName = "دختر جادویی", labelRes = R.string.genre_mahou_shoujo),
       )
   }
 }
