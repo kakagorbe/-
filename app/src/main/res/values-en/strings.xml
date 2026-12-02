@@ -199,6 +199,10 @@
     <string name="settings_theme_emerald_cinema">Cinematic Emerald</string>
     <string name="settings_theme_violet">Night Violet</string>
     <string name="settings_theme_ocean">Calm Ocean</string>
+    <string name="settings_theme_royal_cinema">Royal Cinema</string>
+    <string name="settings_theme_neon_tokyo">Neon Tokyo</string>
+    <string name="settings_theme_glass_light">Glass &amp; Light</string>
+    <string name="settings_theme_manga">Manga</string>
 
     <string name="settings_label_font">Interface font</string>
     <string name="settings_label_language">Language</string>
