@@ -210,6 +210,11 @@
     <string name="settings_quality_720">720p</string>
     <string name="settings_quality_1080">1080p</string>
 
+    <string name="settings_label_audio_language">Audio language</string>
+    <string name="settings_audio_japanese">Japanese</string>
+    <string name="settings_audio_english">English</string>
+    <string name="settings_audio_language_desc">Language of the original audio; applies to files with several audio tracks (usually Japanese and English). If the chosen language is not available, the available audio plays.</string>
+
     <string name="settings_autoplay_next">Autoplay next episode</string>
     <string name="settings_autoplay_next_desc">Start the next episode automatically when playback ends</string>
     <string name="settings_enable_subtitles">Auto-enable subtitles</string>
@@ -372,6 +377,9 @@
 
     <string name="audio_raw">Original version</string>
     <string name="player_audio_label">Audio</string>
+    <string name="player_audio_auto">Auto</string>
+    <string name="player_audio_unknown">Unknown</string>
+    <string name="audio_language_original">Original audio</string>
     <string name="anime_untitled">Untitled</string>
 
     <string name="err_no_internet">No internet connection. Please check your network.</string>
