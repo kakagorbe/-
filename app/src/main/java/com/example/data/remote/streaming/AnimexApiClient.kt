@@ -1,6 +1,7 @@
 package com.example.data.remote.streaming
 
 import com.example.data.remote.common.NetworkResult
+import com.example.data.remote.common.SourceHostRegistry
 import com.example.data.remote.common.fetchTextCancellable
 import com.example.data.remote.common.safeNetworkCall
 import com.example.domain.model.Anime
@@ -758,17 +759,27 @@ class AnimexApiClient(
     return groupIndex
   }
 
-  private suspend fun fetchText(url: String): String {
-    val request =
-      Request.Builder()
-        .url(url)
-        .header("User-Agent", JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT)
-        .header("Accept", "application/json, text/html, */*;q=0.8")
-        .header("Accept-Language", "fa-IR,fa;q=0.9,en-US;q=0.8,en;q=0.7")
-        .header("Referer", "$ANIMEX_BASE/")
-        .build()
-    return okHttpClient.fetchTextCancellable(request)
-  }
+  /**
+   * 1.0.14: every request goes through host rotation — the URL's host is
+   * swapped for the next candidate when the current one fails with a
+   * retryable error (network / HTTP 5xx). Call sites keep passing full
+   * URLs built on [ANIMEX_BASE]; the prefix is rewritten per attempt
+   * and the Referer follows the host that actually answers. A
+   * non-primary host must answer real JSON (see the rotator's jsonOnly
+   * gate) before it can become the active host.
+   */
+  private suspend fun fetchText(url: String): String =
+    SourceHostRegistry.animex.fetchText { base ->
+      val request =
+        Request.Builder()
+          .url(url.replacePrefix(ANIMEX_BASE, base))
+          .header("User-Agent", JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT)
+          .header("Accept", "application/json, text/html, */*;q=0.8")
+          .header("Accept-Language", "fa-IR,fa;q=0.9,en-US;q=0.8,en;q=0.7")
+          .header("Referer", "$base/")
+          .build()
+      okHttpClient.fetchTextCancellable(request)
+    }
 
   companion object {
     const val ANIMEX_BASE = "https://animex.pro"
@@ -813,7 +824,9 @@ fun List<AnimexEpisodeEntry>.toStreamLinks(
 ): List<StreamLink> {
   val headers =
     mapOf(
-      "Referer" to "${AnimexApiClient.ANIMEX_BASE}/",
+      // 1.0.14: file URLs come from the API response of the host that
+      // answered — the rotator's active host.
+      "Referer" to "${SourceHostRegistry.animex.activeHost()}/",
       "User-Agent" to JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT,
     )
   // Deduplicate by URL: the same file can appear under several labels.
