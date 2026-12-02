@@ -5,7 +5,12 @@ import java.util.Locale
 enum class AppThemeMode(val storageKey: String) {
   EMERALD("emerald"),
   CRIMSON("crimson"),
-  BLEND("blend");
+  BLEND("blend"),
+  // 1.0.12: four new themes (Amin picked all four from the samples).
+  GOLD("gold"),
+  EMERALD_CINEMA("emerald_cinema"),
+  VIOLET_NIGHT("violet_night"),
+  OCEAN_CALM("ocean_calm");
 
   companion object {
     fun fromStorageKey(value: String?): AppThemeMode =
