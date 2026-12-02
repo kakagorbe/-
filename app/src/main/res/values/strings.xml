@@ -188,6 +188,8 @@
     <string name="settings_connectivity_err_unknown">خطای نامشخص</string>
     <string name="settings_connectivity_code">کد %1$s</string>
     <string name="settings_connectivity_duration">%1$s میلی‌ثانیه</string>
+    <string name="settings_connectivity_host">هاست: %1$s</string>
+    <string name="settings_connectivity_failover">جایگزین فعال</string>
 
     <string name="settings_label_theme">تم برنامه</string>
     <string name="settings_theme_emerald">زمردی</string>
