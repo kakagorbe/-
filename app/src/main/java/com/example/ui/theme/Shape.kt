@@ -47,10 +47,26 @@ fun shapesForTheme(themeMode: AppThemeMode): Shapes =
         large = RoundedCornerShape(28.dp),
         extraLarge = RoundedCornerShape(40.dp),
       )
-    // 1.0.12: the four new themes reuse the existing shape families —
-    // soft for the warm/calm ones, mixed for violet, sharp for ocean.
-    AppThemeMode.GOLD -> MehrShapes
-    AppThemeMode.EMERALD_CINEMA -> MehrShapes
+    // 1.0.13: every theme now has its own radii. Gold is warmer and
+    // rounder than Emerald; Emerald Cinema takes the Royal radii
+    // (13/9 from the samples); Violet keeps its mixed set; Ocean
+    // keeps its sharp set.
+    AppThemeMode.GOLD ->
+      Shapes(
+        extraSmall = RoundedCornerShape(8.dp),
+        small = RoundedCornerShape(14.dp),
+        medium = RoundedCornerShape(20.dp),
+        large = RoundedCornerShape(28.dp),
+        extraLarge = RoundedCornerShape(38.dp),
+      )
+    AppThemeMode.EMERALD_CINEMA ->
+      Shapes(
+        extraSmall = RoundedCornerShape(9.dp),
+        small = RoundedCornerShape(13.dp),
+        medium = RoundedCornerShape(20.dp),
+        large = RoundedCornerShape(28.dp),
+        extraLarge = RoundedCornerShape(36.dp),
+      )
     AppThemeMode.VIOLET_NIGHT ->
       Shapes(
         extraSmall = RoundedCornerShape(2.dp),
@@ -66,5 +82,39 @@ fun shapesForTheme(themeMode: AppThemeMode): Shapes =
         medium = RoundedCornerShape(8.dp),
         large = RoundedCornerShape(12.dp),
         extraLarge = RoundedCornerShape(16.dp),
+      )
+    // 1.0.13: the four new directions use the samples' exact radii
+    // (card / small): Royal 13/9, Neon 5/4, Glass 20/14, Manga 3/2.
+    AppThemeMode.ROYAL_CINEMA ->
+      Shapes(
+        extraSmall = RoundedCornerShape(9.dp),
+        small = RoundedCornerShape(13.dp),
+        medium = RoundedCornerShape(18.dp),
+        large = RoundedCornerShape(26.dp),
+        extraLarge = RoundedCornerShape(34.dp),
+      )
+    AppThemeMode.NEON_TOKYO ->
+      Shapes(
+        extraSmall = RoundedCornerShape(4.dp),
+        small = RoundedCornerShape(5.dp),
+        medium = RoundedCornerShape(8.dp),
+        large = RoundedCornerShape(12.dp),
+        extraLarge = RoundedCornerShape(16.dp),
+      )
+    AppThemeMode.GLASS_LIGHT ->
+      Shapes(
+        extraSmall = RoundedCornerShape(14.dp),
+        small = RoundedCornerShape(20.dp),
+        medium = RoundedCornerShape(26.dp),
+        large = RoundedCornerShape(32.dp),
+        extraLarge = RoundedCornerShape(40.dp),
+      )
+    AppThemeMode.MANGA ->
+      Shapes(
+        extraSmall = RoundedCornerShape(2.dp),
+        small = RoundedCornerShape(3.dp),
+        medium = RoundedCornerShape(5.dp),
+        large = RoundedCornerShape(8.dp),
+        extraLarge = RoundedCornerShape(12.dp),
       )
   }
