@@ -100,6 +100,8 @@ sealed class NetworkFailure(
  * by the NoInternet branch below.
  */
 class HttpStatusException(val code: Int) : Exception("HTTP $code")
+
+inline fun <T, R> NetworkResult<T>.map(transform: (T) -> R): NetworkResult<R> =
   when (this) {
     is NetworkResult.Success -> NetworkResult.Success(transform(data), fromCache)
     is NetworkResult.Error -> this
