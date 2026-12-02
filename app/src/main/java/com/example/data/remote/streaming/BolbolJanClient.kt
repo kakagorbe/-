@@ -344,9 +344,11 @@ class BolbolJanClient(
                 }
                 // 1.0.6: cancelled mid-copy (or right after) must not parse.
                 currentCoroutineContext().ensureActive()
-                parseIndex(tmpFile.inputStream().buffered()).also { indexEntries = it }
+                val parsed =
+                  parseIndex(tmpFile.inputStream().buffered()).also { indexEntries = it }
                 // Publish atomically; the temp file is gone either way.
                 if (!tmpFile.renameTo(diskFile)) tmpFile.delete()
+                parsed
               } catch (e: Exception) {
                 // A half-written temp file must never be left behind to be
                 // mistaken for a cache file later (and never be parsed).
