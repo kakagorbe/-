@@ -55,6 +55,19 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/download_file_paths" />
         </provider>
+
+        <!-- 1.0.8: WorkManager's SystemForegroundService MUST declare its
+             foreground service type here. The work-runtime AAR (2.10.0)
+             declares the service WITHOUT any foregroundServiceType, so on
+             Android 14+ (strictly enforced on Android 16) starting it with
+             DATA_SYNC throws IllegalArgumentException: the app crashes when
+             a download starts, and again on every launch while that download
+             work is still enqueued (crash loop). The FOREGROUND_SERVICE and
+             FOREGROUND_SERVICE_DATA_SYNC permissions are already declared. -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
     </application>
 
 </manifest>
