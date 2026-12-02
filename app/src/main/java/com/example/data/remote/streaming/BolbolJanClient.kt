@@ -170,7 +170,7 @@ class BolbolJanClient(
               normalizedQuery = normalizedQuery,
               normalizedTitle = normalizedField,
               rawQuery = trimmed,
-              rawField = rawField,
+              rawTitle = rawField,
             )
           if (score > best) best = score
         }
