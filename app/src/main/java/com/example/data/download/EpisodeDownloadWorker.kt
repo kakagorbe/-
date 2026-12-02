@@ -18,6 +18,8 @@ import androidx.work.workDataOf
 import com.example.R
 import com.example.data.local.db.MehrAnimeDatabase
 import com.example.data.remote.anilist.NetworkModule
+import com.example.data.remote.common.executeCancellable
+import com.example.data.remote.common.fetchTextCancellable
 import com.example.data.remote.streaming.JsoupStreamingScraper
 import com.example.domain.model.DownloadStatus
 import java.io.File
@@ -44,15 +46,19 @@ class EpisodeDownloadWorker(
   // each of which would be paced, so downloads crawled. The streaming
   // client has no interceptor. Two timeouts are kept from the old setup:
   // readTimeout 90s (a slow segment fetch that is still making progress
-  // must not die), and NO call timeout — the streaming client carries a
-  // 60s call timeout, which would newly kill a large segment fetch on a
-  // slow connection, while the AniList client this worker used to share
-  // had no call timeout at all. callTimeout(0) disables it.
+  // must not die), and a call timeout of 300s (was 0 = disabled in 1.0.4,
+  // so a trickling connection that never went 90s without a byte could
+  // stall a fetch forever). 300s still lets a large segment finish on a
+  // slow connection, but bounds every fetch — and cancellation no longer
+  // depends on the timeout at all: fetchText/fetchBytes/downloadDirectVideo
+  // now run through fetchTextCancellable/executeCancellable, so stopping
+  // (pause/delete) cancels the in-flight call immediately, and the
+  // isStopped checks in the download loops still guard the body reads.
   private val okHttpClient: OkHttpClient =
     NetworkModule.provideStreamingOkHttpClient()
       .newBuilder()
       .readTimeout(90, TimeUnit.SECONDS)
-      .callTimeout(0, TimeUnit.SECONDS)
+      .callTimeout(300, TimeUnit.SECONDS)
       .build()
 
   override suspend fun doWork(): Result =
@@ -227,7 +233,11 @@ class EpisodeDownloadWorker(
             if (startOffset > 0L) header("Range", "bytes=$startOffset-")
           }
 
-      okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
+      // 1.0.6: cancellable execution — stopping the download (pause /
+      // delete) cancels the in-flight call instead of waiting for the
+      // read/call timeout; the isStopped check in the read loop below
+      // still guards the body copy itself.
+      okHttpClient.executeCancellable(requestBuilder.build()).use { response ->
         if (response.code == 416 && !retriedAfter416) {
           retriedAfter416 = true
           outputFile.delete()
@@ -476,7 +486,7 @@ class EpisodeDownloadWorker(
    * together with its text. A playlist without #EXT-X-STREAM-INF is returned
    * as-is (it already is a media playlist).
    */
-  private fun resolveMediaPlaylist(
+  private suspend fun resolveMediaPlaylist(
     playlistUrl: String,
     referer: String,
     userAgent: String,
@@ -597,22 +607,29 @@ class EpisodeDownloadWorker(
     return "bytes=$start-${start + length - 1}"
   }
 
-  private fun fetchText(url: String, referer: String, userAgent: String): String {
+  /**
+   * 1.0.6: cancellable fetch — the call is cancelled with the worker
+   * (pause/delete) instead of blocking until the read/call timeout.
+   * Non-2xx throws HttpStatusException from the shared helper (its
+   * catch in doWork turns any failure into a FAILED download row).
+   */
+  private suspend fun fetchText(url: String, referer: String, userAgent: String): String {
     val req =
       Request.Builder()
         .url(url)
         .header("User-Agent", userAgent)
         .apply { if (referer.isNotBlank()) header("Referer", referer) }
         .build()
-    okHttpClient.newCall(req).execute().use { resp ->
-      if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-      val text = resp.body?.string().orEmpty()
-      if (text.isBlank()) throw IllegalStateException("پاسخ خالی از سرور پخش دریافت شد.")
-      return text
-    }
+    // Blank body is rejected by fetchTextCancellable itself (its
+    // "Empty response body" error carries the HTTP code).
+    return okHttpClient.fetchTextCancellable(req)
   }
 
-  private fun fetchBytes(
+  /**
+   * 1.0.6: cancellable fetch, same as [fetchText] — a stopped worker
+   * cancels the in-flight segment/init-segment call at once.
+   */
+  private suspend fun fetchBytes(
     url: String,
     referer: String,
     userAgent: String,
@@ -627,7 +644,7 @@ class EpisodeDownloadWorker(
           if (!range.isNullOrBlank()) header("Range", range)
         }
         .build()
-    okHttpClient.newCall(req).execute().use { resp ->
+    okHttpClient.executeCancellable(req).use { resp ->
       if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
       return resp.body?.bytes() ?: ByteArray(0)
     }
