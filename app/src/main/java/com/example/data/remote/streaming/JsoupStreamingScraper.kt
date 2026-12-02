@@ -19,9 +19,15 @@ data class SourceScraperSelectors(
 )
 
 /**
- * Real Jsoup + Regex HTML scraper for Iranian anime streaming websites (Delfan, Bolbol Jan, FilmJoo).
+ * Real Jsoup + Regex HTML scraper for Iranian anime streaming websites (Bolbol Jan, FilmJoo).
  * Searches using TitleMatcher across candidate titles, locates the matching episode link,
  * and extracts direct .m3u8/.mp4 streams or embedded iframe URLs with required HTTP headers.
+ *
+ * 1.0.10: no live provider uses this scraper any more (all three sources
+ * have dedicated API clients); it is kept only because its
+ * [DEFAULT_BROWSER_USER_AGENT] is shared by the clients, the connectivity
+ * probe and the download worker. Delete it together with the constant's
+ * move if a later round centralises the user agent elsewhere.
  *
  * Link acceptance is strict on purpose: a candidate is only kept when the
  * episode number AND the requested audio type are both evidenced in the
