@@ -40,6 +40,14 @@ import org.jsoup.Jsoup
  * the caller times out (the old blocking execute() had no suspension point,
  * so the 45 s resolve cap could never fire mid-request).
  */
+/**
+ * 1.0.6: [searchTokens] / [normalizedSearchFields] are precomputed once
+ * in [BolbolJanClient.parseIndex] — [TitleNormalizer.normalizeSearchText]
+ * per entry, per field, per query used to run ~117k normalizations for
+ * every search over this 39k-entry index. The search loop now only
+ * compares the ready tokens / normalized fields (see
+ * [BolbolJanClient.searchIndex]).
+ */
 data class BolbolIndexEntry(
   val postId: Long,
   val type: String,
@@ -49,6 +57,10 @@ data class BolbolIndexEntry(
   val link: String,
   val hasDubbed: Boolean,
   val hasSubtitle: Boolean,
+  /** Significant (>= 3 chars) tokens of the normalized titles, for the search gate. */
+  val searchTokens: Set<String> = emptySet(),
+  /** [TitleNormalizer.normalizeSearchText] of title / faTitle / normalizedTitle (same order as the raw fields; blanks included, for zip alignment). */
+  val normalizedSearchFields: List<String> = emptyList(),
 )
 
 class BolbolJanClient(
@@ -133,8 +145,9 @@ class BolbolJanClient(
       val trimmed = query.trim()
       if (trimmed.isBlank()) return@withContext emptyList()
       val index = runCatching { ensureIndex() }.getOrNull() ?: return@withContext emptyList()
+      val normalizedQuery = TitleNormalizer.normalizeSearchText(trimmed)
       val queryTokens =
-        TitleNormalizer.normalizeSearchText(trimmed)
+        normalizedQuery
           .split(' ')
           .filter { it.length >= 3 }
           .toSet()
@@ -142,25 +155,23 @@ class BolbolJanClient(
 
       val scored = ArrayList<Pair<BolbolIndexEntry, Double>>()
       for (entry in index) {
-        val fields =
-          listOf(entry.title, entry.faTitle, entry.normalizedTitle)
-            .filter { it.isNotBlank() }
-        // Cheap token gate first: at least one significant token shared
-        // with the query, on the normalised form.
-        val sharesToken =
-          fields.any { field ->
-            TitleNormalizer.normalizeSearchText(field)
-              .split(' ')
-              .filter { it.length >= 3 }
-              .toSet()
-              .intersect(queryTokens)
-              .isNotEmpty()
-          }
-        if (!sharesToken) continue
+        // 1.0.6: the token gate and the score both run on the forms
+        // precomputed in parseIndex — no normalizeSearchText call per
+        // entry/field any more.
+        if (entry.searchTokens.intersect(queryTokens).isEmpty()) continue
 
         var best = 0.0
-        for (field in fields) {
-          val score = TitleNormalizer.score(trimmed, field)
+        for ((normalizedField, rawField) in entry.normalizedSearchFields.zip(
+          listOf(entry.title, entry.faTitle, entry.normalizedTitle)
+            .filter { it.isNotBlank() }
+        )) {
+          val score =
+            TitleNormalizer.scoreNormalized(
+              normalizedQuery = normalizedQuery,
+              normalizedTitle = normalizedField,
+              rawQuery = trimmed,
+              rawField = rawField,
+            )
           if (score > best) best = score
         }
         if (best >= SEARCH_MATCH_SCORE) scored.add(entry to best)
@@ -185,6 +196,10 @@ class BolbolJanClient(
       if (diskFile != null && diskFile.exists() &&
         System.currentTimeMillis() - diskFile.lastModified() < INDEX_CACHE_TTL_MS
       ) {
+        // 1.0.6: check cancellation before the (CPU-heavy) parse of the
+        // fresh disk copy — a resolve that already timed out must abort
+        // here instead of parsing 39k entries for nobody.
+        currentCoroutineContext().ensureActive()
         parseIndex(diskFile.inputStream().buffered()).also { indexEntries = it }
       } else {
         val request =
@@ -201,16 +216,30 @@ class BolbolJanClient(
             val body = response.body ?: throw IllegalStateException("Empty response body")
             if (diskFile != null) {
               diskFile.parentFile?.mkdirs()
-              diskFile.outputStream().use { out -> body.byteStream().copyTo(out) }
+              // 1.0.6: chunked copy with a cancellation check between
+              // chunks — the old blocking copyTo of the 28 MB index had
+              // no suspension point, so a timed-out resolve kept copying
+              // (and then parsing) for nobody.
+              body.byteStream().buffered().use { input ->
+                diskFile.outputStream().use { out ->
+                  val buffer = ByteArray(INDEX_COPY_BUFFER_SIZE)
+                  while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val read = input.read(buffer)
+                    if (read == -1) break
+                    out.write(buffer, 0, read)
+                  }
+                  out.flush()
+                }
+              }
+              // 1.0.6: cancelled mid-copy (or right after) must not parse.
+              currentCoroutineContext().ensureActive()
               parseIndex(diskFile.inputStream().buffered()).also { indexEntries = it }
             } else {
+              currentCoroutineContext().ensureActive()
               parseIndex(body.byteStream().buffered()).also { indexEntries = it }
             }
           }
-          // 1.0.4: the streaming copy above is blocking — check cancellation
-          // before the (CPU-heavy) parse, so a resolve that already timed
-          // out aborts here instead of parsing 39k entries for nobody.
-          currentCoroutineContext().ensureActive()
         } catch (e: CancellationException) {
           // 1.0.4: never swallow cancellation as a "failed refresh" — the
           // stale-disk fallback below is only for real network failures.
@@ -218,6 +247,9 @@ class BolbolJanClient(
         } catch (e: Exception) {
           // A failed refresh must not kill search when a stale disk copy exists.
           if (diskFile != null && diskFile.exists()) {
+            // 1.0.6: same cancellation check as the fresh-disk branch —
+            // the fallback parse is the same 39k-entry work.
+            currentCoroutineContext().ensureActive()
             parseIndex(diskFile.inputStream().buffered()).also { indexEntries = it }
           } else {
             throw e
@@ -262,6 +294,15 @@ class BolbolJanClient(
         }
         reader.endObject()
         if (postId != 0L && link.isNotBlank()) {
+          // 1.0.6: precompute the search forms once, here — the search
+          // loop must never normalize 39k entries per query again.
+          // normalizedSearchFields keeps one entry per raw field (same
+          // order, blanks included) so it stays aligned with the raw
+          // fields searchIndex zips it with; a blank normalizes to a
+          // 0.0 score, exactly as before.
+          val rawFields =
+            listOf(title, faTitle, normalizedTitle).filter { it.isNotBlank() }
+          val normalizedFields = rawFields.map { TitleNormalizer.normalizeSearchText(it) }
           entries.add(
             BolbolIndexEntry(
               postId = postId,
@@ -272,6 +313,12 @@ class BolbolJanClient(
               link = link,
               hasDubbed = hasDubbed,
               hasSubtitle = hasSubtitle,
+              searchTokens =
+                normalizedFields
+                  .flatMap { it.split(' ') }
+                  .filter { it.length >= 3 }
+                  .toSet(),
+              normalizedSearchFields = normalizedFields,
             )
           )
         }
@@ -490,6 +537,8 @@ class BolbolJanClient(
     const val BOLBOL_BASE = "https://uuploadi.ir"
     private const val INDEX_CACHE_FILE = "bolbol_search_index.json"
     private const val INDEX_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000L
+    // 1.0.6: chunk size for the cancellable index download copy.
+    private const val INDEX_COPY_BUFFER_SIZE = 8192
     private const val POST_CACHE_TTL_MS = 5 * 60 * 1000L
     private const val MAX_CACHE_ENTRIES = 32
     private const val MAX_ENTRIES_TO_TRY = 3
