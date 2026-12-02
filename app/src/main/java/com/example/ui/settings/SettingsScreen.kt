@@ -1092,6 +1092,10 @@ private fun connectivityResultDetail(result: ConnectivityProbeResult): String {
       result.resolvedIp?.let { add("IP: $it") }
       result.httpCode?.let { add(stringResource(R.string.settings_connectivity_code, toPersianDigitsString(it.toString()))) }
       add(stringResource(R.string.settings_connectivity_duration, toPersianDigitsString(result.durationMs.toString())))
+      // 1.0.14: the host the app actually uses for this server, and a
+      // marker when it is a failover host rather than the primary.
+      result.activeHost?.let { add(stringResource(R.string.settings_connectivity_host, it)) }
+      if (result.failoverActive) add(stringResource(R.string.settings_connectivity_failover))
     }
   return parts.joinToString(" • ")
 }
