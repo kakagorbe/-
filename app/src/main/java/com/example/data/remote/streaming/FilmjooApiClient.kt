@@ -11,6 +11,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import org.jsoup.Jsoup
 
 /**
  * Filmjoo (https://filmjo.my) JSON API client — verified live 2026-12-01.
@@ -42,6 +43,17 @@ data class FilmjooSearchResult(
   val ratingMal: Double?,
   val synopsis: String?,
   val url: String,
+)
+
+/**
+ * 1.0.11: the titles of a Filmjoo media page, parsed from its HTML
+ * (see [FilmjooApiClient.fetchMediaTitle]). Either side may be null
+ * when the page does not carry it — the caller requires at least the
+ * Persian title and treats the English one as nice-to-have.
+ */
+data class FilmjooMediaTitle(
+  val persianTitle: String?,
+  val englishTitle: String?,
 )
 
 data class FilmjooEpisodeEntry(
@@ -270,6 +282,47 @@ class FilmjooApiClient(
     }
 
   /**
+   * 1.0.11: the media page's titles for [slug], used by the details
+   * slug fallback (see AnimeRepositoryImpl.filmjooDetailsFromSlug) when
+   * there is no cached search hit and no saved title. The page carries
+   * the Persian title in `h1.ag-main-fa-title` and the English title
+   * inside `<title>` — the wrapper is stripped best-effort (see
+   * MEDIA_TITLE_PREFIXES / MEDIA_TITLE_SUFFIXES). Never throws: null
+   * on any failure, so the caller falls back to NotFound.
+   */
+  suspend fun fetchMediaTitle(slug: String): FilmjooMediaTitle? =
+    withContext(Dispatchers.IO) {
+      try {
+        val html = fetchText("$FILMJOO_BASE/media/$slug")
+        val doc = Jsoup.parse(html)
+        val persianTitle =
+          doc.selectFirst("h1.ag-main-fa-title")?.text()?.trim()?.takeIf { it.isNotBlank() }
+        val englishTitle =
+          doc.title().trim().let { raw ->
+            var title = raw
+            for (prefix in MEDIA_TITLE_PREFIXES) {
+              if (title.startsWith(prefix)) {
+                title = title.removePrefix(prefix)
+                break
+              }
+            }
+            for (suffix in MEDIA_TITLE_SUFFIXES) {
+              if (title.endsWith(suffix)) {
+                title = title.removeSuffix(suffix)
+                break
+              }
+            }
+            title.trim().takeIf { it.isNotBlank() }
+          }
+        FilmjooMediaTitle(persianTitle = persianTitle, englishTitle = englishTitle)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        null
+      }
+    }
+
+  /**
    * 1.0.10: ALL episode entries of ONE season of one media
    * (`GET /api/media/{mediaId}/episodes?season=&page=&per_page=20`),
    * every page, best first by quality order as returned. The repository
@@ -472,6 +525,15 @@ class FilmjooApiClient(
     private const val MAX_SEASONS_TO_PROBE = 10
 
     private val MEDIA_ID_REGEX = Regex("""const\s+mediaId\s*=\s*(\d+)""")
+
+    // 1.0.11: the <title> wrapper around the English title on a media
+    // page ("دانلود انیمه سینمایی <English> با هاردساب فارسی اختصاصی").
+    // Stripped best-effort in fetchMediaTitle; an unmatched wrapper
+    // leaves the English title null rather than guessed.
+    private val MEDIA_TITLE_PREFIXES =
+      listOf("دانلود انیمه سینمایی ", "دانلود انیمه ", "دانلود سریال ")
+    private val MEDIA_TITLE_SUFFIXES =
+      listOf(" با هاردساب فارسی اختصاصی", " با هاردساب فارسی", " با زیرنویس فارسی")
   }
 }
 
