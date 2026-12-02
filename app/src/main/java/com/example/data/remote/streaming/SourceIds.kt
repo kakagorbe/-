@@ -1,0 +1,61 @@
+package com.example.data.remote.streaming
+
+/**
+ * 1.0.10: the source id scheme (DESIGN.md §1). All source items carry
+ * NEGATIVE domain ids, so they can never collide with legacy AniList
+ * ids (positive, kept only for old watchlist/history rows — see
+ * [kindOf]).
+ *
+ * Ranges are disjoint and decodable from the id alone — no extra column
+ * is needed to know where an id came from:
+ * - Animex: plain negation (kept from 1.0.9, so any 1.0.9 fallback rows
+ *   stay valid): domain id -N is Animex item N.
+ * - Filmjoo: -(1_000_000 + mediaId).
+ * - Bolbol Jan: -(2_000_000 + postId).
+ *
+ * Note the deliberate gap at -1_000_000: it belongs to no range (a
+ * Filmjoo mediaId of 0 never occurs), so [kindOf] returns null for it.
+ */
+object SourceIds {
+  const val FILMJOO_BASE = 1_000_000
+  const val BOLBOL_BASE = 2_000_000
+
+  fun filmjooDomainId(mediaId: Int): Int = -(FILMJOO_BASE + mediaId)
+
+  fun bolbolDomainId(postId: Int): Int = -(BOLBOL_BASE + postId)
+
+  fun animexDomainId(animexId: Int): Int = -animexId
+
+  /** Inverse of [filmjooDomainId], or null when [domainId] is not a Filmjoo id. */
+  fun filmjooMediaId(domainId: Int): Int? =
+    if (domainId in -1_999_999..-1_000_001) -domainId - FILMJOO_BASE else null
+
+  /** Inverse of [bolbolDomainId], or null when [domainId] is not a Bolbol Jan id. */
+  fun bolbolPostId(domainId: Int): Int? =
+    if (domainId in -2_999_999..-2_000_001) -domainId - BOLBOL_BASE else null
+
+  /** Inverse of [animexDomainId], or null when [domainId] is not an Animex id. */
+  fun animexId(domainId: Int): Int? =
+    if (domainId in -999_999..-1) -domainId else null
+
+  enum class SourceKind {
+    FILMJOO,
+    BOLBOL_JAN,
+    ANIMEX,
+    LEGACY_ANILIST,
+  }
+
+  /**
+   * Which source a domain id belongs to. Positive ids are legacy AniList
+   * ids (old watchlist/history rows); 0 and ids outside every range
+   * (e.g. -1_000_000) return null — unknown, never guessed.
+   */
+  fun kindOf(domainId: Int): SourceKind? =
+    when {
+      domainId > 0 -> SourceKind.LEGACY_ANILIST
+      filmjooMediaId(domainId) != null -> SourceKind.FILMJOO
+      bolbolPostId(domainId) != null -> SourceKind.BOLBOL_JAN
+      animexId(domainId) != null -> SourceKind.ANIMEX
+      else -> null
+    }
+}
