@@ -90,6 +90,7 @@
     <string name="genre_results_prefix">انیمه‌های ژانر</string>
     <string name="home_empty_title">موردی یافت نشد</string>
     <string name="continue_episode_label">قسمت %1$s</string>
+    <string name="continue_watched_percent">%1$s٪ تماشاشده</string>
 
     <!-- Phase 6 Search Screen -->
     <string name="search_placeholder">جستجوی نام انیمه (انگلیسی، روماجی یا فارسی)...</string>
@@ -442,6 +443,7 @@
 
     <string name="details_last_watched_episode_short">آخرین قسمت: %1$s</string>
     <string name="details_episode_not_watched">دیده نشده</string>
+    <string name="details_episode_watched">دیده شده</string>
     <string name="details_episode_watched_state">✓ دیده شده</string>
     <string name="details_episode_watching_state">در حال تماشا — %1$s٪</string>
     <string name="details_episode_size_mb">حجم %1$s مگ</string>
