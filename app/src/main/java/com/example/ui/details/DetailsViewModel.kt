@@ -192,8 +192,15 @@ class DetailsViewModel(
     val current = _uiState.value as? DetailsUiState.Success ?: return
     if (!current.isInWatchlist) return
     viewModelScope.launch {
-      libraryRepository.setWatchlistStatus(current.anime.id, status)
-      _watchlistStatusChanged.emit(status)
+      // 1.0.6 (U5): a DAO write failure must not crash the scope — same
+      // try/catch pattern as reportBrokenLink below. On failure nothing
+      // is emitted, so no toast claims a status that was never stored.
+      try {
+        libraryRepository.setWatchlistStatus(current.anime.id, status)
+        _watchlistStatusChanged.emit(status)
+      } catch (_: Exception) {
+        // No toast: the status was not stored, so nothing is claimed.
+      }
     }
   }
 
