@@ -453,10 +453,15 @@ fun DetailsScreen(
               DetailsTrailerCard(
                 trailer = trailer,
                 onWatchTrailer = { url ->
+                  // 1.0.6 (#20): a failed trailer intent must not fail
+                  // silently — the generic error string already exists
+                  // (err_unknown, fa + en), so no new string is needed.
                   runCatching {
                     context.startActivity(
                       Intent(Intent.ACTION_VIEW, Uri.parse(url))
                     )
+                  }.onFailure {
+                    toastState.show(context.getString(R.string.err_unknown), isError = true)
                   }
                 },
               )
@@ -633,7 +638,11 @@ fun DetailsScreen(
         currentStatus = successState?.watchlistStatus ?: WatchlistStatus.PLANNING,
         onConfirm = { status ->
           statusDialogOpen = false
-          viewModel.setWatchlistStatus(status)
+          // 1.0.6 (#18): confirming the already-current status must not
+          // re-save it or re-toast "status changed to X".
+          if (status != (successState?.watchlistStatus ?: WatchlistStatus.PLANNING)) {
+            viewModel.setWatchlistStatus(status)
+          }
         },
         onDismiss = { statusDialogOpen = false },
       )
