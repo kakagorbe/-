@@ -31,6 +31,7 @@ import com.example.domain.repository.AnimeRepository
 import com.example.domain.repository.AnimeRepository.SourceHomeFeeds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
