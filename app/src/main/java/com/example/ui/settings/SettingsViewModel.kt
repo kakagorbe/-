@@ -22,8 +22,6 @@ import com.example.domain.repository.LibraryRepository
 import com.example.domain.repository.SettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -157,14 +155,12 @@ class SettingsViewModel(
       _isRefreshingIndex.value = true
       try {
         // M-P17: a failed list (or a throw) must report failure, not success.
-        val results =
-          listOf(
-              async { animeRepository.getTrendingAnime(page = 1, forceRefresh = true) },
-              async { animeRepository.getLatestUpdatingAnime(page = 1, forceRefresh = true) },
-              async { animeRepository.getTopRatedAnime(page = 1, forceRefresh = true) },
-            )
-            .awaitAll()
-        if (results.all { it is NetworkResult.Success }) {
+        // 1.0.10: the home feeds are one source call now — refreshing the
+        // index re-fetches them. (DESIGN §2: getSourceHomeFeeds takes
+        // forceRefresh; the repo's 5-min cache is bypassed for a manual
+        // refresh.)
+        val result = animeRepository.getSourceHomeFeeds(forceRefresh = true)
+        if (result is NetworkResult.Success) {
           _events.emit(appContext.getString(R.string.settings_msg_index_refreshed))
         } else {
           _events.emit(appContext.getString(R.string.settings_msg_index_refresh_failed))
