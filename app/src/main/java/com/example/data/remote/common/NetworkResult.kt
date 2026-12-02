@@ -39,6 +39,20 @@ sealed class NetworkFailure(
       cause,
     )
 
+  /**
+   * 1.0.9: the info server (AniList) is unreachable, but the device is
+   * online — the fallback sources answered, or the connectivity check
+   * says so. Shown instead of [NoInternet] so the user is never told
+   * they have no internet when they do: the problem is the server on
+   * this network, not their connection.
+   */
+  class InfoServerUnreachable(cause: Throwable? = null) :
+    NetworkFailure(
+      "سرور اطلاعات از این اینترنت در دسترس نیست. با فیلترشکن دوباره تلاش کنید.",
+      R.string.err_info_server_unavailable,
+      cause,
+    )
+
   class Timeout(cause: Throwable? = null) :
     NetworkFailure(
       "زمان پاسخ‌گویی سرور به پایان رسید. دوباره تلاش کنید.",
