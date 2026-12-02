@@ -23,11 +23,19 @@ interface SettingsRepository {
 
   suspend fun updateAutoPlayNextEpisode(enabled: Boolean)
 
+  // 1.0.5 (group E): auto-skip openings/endings in the player.
+  suspend fun updateAutoSkipOpenings(enabled: Boolean)
+
+  // 1.0.5 (group H): per-source playback toggles (generic, no brand names).
+  suspend fun updatePlaybackSource1Enabled(enabled: Boolean)
+
+  suspend fun updatePlaybackSource2Enabled(enabled: Boolean)
+
+  suspend fun updatePlaybackSource3Enabled(enabled: Boolean)
+
   suspend fun updateEnableSubtitlesByDefault(enabled: Boolean)
 
   suspend fun updateDataSaverEnabled(enabled: Boolean)
-
-  suspend fun updateNotificationsEnabled(enabled: Boolean)
 
   suspend fun updateSubtitleFontSize(sizeSp: Float)
 
