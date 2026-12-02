@@ -39,6 +39,16 @@ val YekanFontFamily =
     Font(R.font.shabnam, FontWeight.ExtraBold),
   )
 
+// 1.0.13 (Phase 3): Lalezar display face for the Royal / Manga
+// titles. Single Regular weight (the family has no Bold); headings
+// using it stay Normal weight. Shipped like the other fonts: the
+// .ttf is base64 text (lalezar.ttf.b64.part1..4) decoded by Gradle
+// into res/font at configuration time.
+val LalezarFontFamily =
+  FontFamily(
+    Font(R.font.lalezar, FontWeight.Normal),
+  )
+
 fun AppFontStyle.toFontFamily(): FontFamily =
   when (this) {
     AppFontStyle.VAZIRMATN -> VazirmatnFontFamily
@@ -97,18 +107,41 @@ fun createMehrTypography(
 ): Typography {
   val family = fontStyle.toFontFamily()
   val metrics = metricsFor(fontStyle)
+  // 1.0.13: the display face is per-theme now. Royal, Emerald Cinema
+  // and Manga set their big titles in Lalezar (the samples' display
+  // font); body text always stays in the user's picked font.
+  val displayFamily =
+    when (themeMode) {
+      AppThemeMode.ROYAL_CINEMA,
+      AppThemeMode.EMERALD_CINEMA,
+      AppThemeMode.MANGA -> LalezarFontFamily
+      else -> family
+    }
   // Crimson is the aggressive theme: its headings are always extra-bold,
-  // whatever font is picked. Other themes keep the font's own heading weight.
+  // whatever font is picked. Neon and Glass use the same extra-bold
+  // (Vazirmatn Black in the samples — the bundled Vazirmatn is one
+  // file, so ExtraBold is the closest real weight). Other themes keep
+  // the font's own heading weight.
   val headingWeight =
-    if (themeMode == AppThemeMode.CRIMSON) FontWeight.ExtraBold else metrics.headingWeight
+    when (themeMode) {
+      AppThemeMode.CRIMSON,
+      AppThemeMode.NEON_TOKYO,
+      AppThemeMode.GLASS_LIGHT -> FontWeight.ExtraBold
+      else -> metrics.headingWeight
+    }
   val titleWeight =
-    if (themeMode == AppThemeMode.CRIMSON) FontWeight.ExtraBold else FontWeight.Bold
+    when (themeMode) {
+      AppThemeMode.CRIMSON,
+      AppThemeMode.NEON_TOKYO,
+      AppThemeMode.GLASS_LIGHT -> FontWeight.ExtraBold
+      else -> FontWeight.Bold
+    }
   fun lh(baseSp: Float) = (baseSp * metrics.lineHeightFactor).sp
 
   return Typography(
     displayLarge =
       TextStyle(
-        fontFamily = family,
+        fontFamily = displayFamily,
         fontWeight = headingWeight,
         fontSize = 34.sp,
         lineHeight = lh(46f),
@@ -116,7 +149,7 @@ fun createMehrTypography(
       ),
     displayMedium =
       TextStyle(
-        fontFamily = family,
+        fontFamily = displayFamily,
         fontWeight = headingWeight,
         fontSize = 28.sp,
         lineHeight = lh(38f),
@@ -124,7 +157,7 @@ fun createMehrTypography(
       ),
     headlineLarge =
       TextStyle(
-        fontFamily = family,
+        fontFamily = displayFamily,
         fontWeight = headingWeight,
         fontSize = 24.sp,
         lineHeight = lh(34f),
@@ -132,7 +165,7 @@ fun createMehrTypography(
       ),
     headlineMedium =
       TextStyle(
-        fontFamily = family,
+        fontFamily = displayFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 20.sp,
         lineHeight = lh(30f),
@@ -146,7 +179,7 @@ fun createMehrTypography(
       ),
     titleLarge =
       TextStyle(
-        fontFamily = family,
+        fontFamily = displayFamily,
         fontWeight = titleWeight,
         fontSize = 17.sp,
         lineHeight = lh(26f),
