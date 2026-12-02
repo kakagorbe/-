@@ -8,6 +8,19 @@ import com.example.domain.model.PagedAnimeResult
 
 interface AnimeRepository {
 
+  /**
+   * 1.0.9: home lists built from the streaming sources, used ONLY when
+   * AniList fails (see [getSourceHomeFeeds]). The three sections map to
+   * the Home feed's trending / latest / top-rated rows; the other rows
+   * (weekly, airing, completed) have no source equivalent and stay
+   * failed with their per-section retry.
+   */
+  data class SourceHomeFeeds(
+    val trending: List<Anime>,
+    val latest: List<Anime>,
+    val topRated: List<Anime>,
+  )
+
   suspend fun getTrendingAnime(
     page: Int = 1,
     forceRefresh: Boolean = false,
@@ -81,6 +94,19 @@ interface AnimeRepository {
     animeId: Int,
     forceRefresh: Boolean = false,
   ): NetworkResult<Anime>
+
+  /**
+   * 1.0.9: Home fallback — the home lists rebuilt from the streaming
+   * sources (today: the Animex home feed) for when AniList is
+   * unreachable from the user's network. The AniList path stays primary;
+   * callers try this only when every AniList home feed failed, so a
+   * phone that is online never shows "no internet" for an unreachable
+   * info server. The returned items carry negative ids (see
+   * `AnimexHomeItem.toDomainAnime`); tapping one rebuilds its details
+   * from the same source via [getAnimeDetails]. Never throws: any
+   * failure is a [NetworkResult.Error].
+   */
+  suspend fun getSourceHomeFeeds(): NetworkResult<SourceHomeFeeds>
 
   /**
    * Resolves playable (Persian-subtitled) links for one episode.
