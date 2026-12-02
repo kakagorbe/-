@@ -143,6 +143,12 @@ interface AnimeRepository {
     // relations), when the caller knows it — sources with per-season
     // catalogues (Bolbol Jan) filter on it. Null means "unknown".
     seasonNumber: Int? = null,
+    /**
+     * 1.0.11: preferred audio language (BCP 47, "ja" / "en"). Links
+     * whose audio language matches it are ordered first; unknown
+     * language links keep their order and are never dropped.
+     */
+    preferredAudioLanguage: String? = null,
     excludedSources: Set<StreamingSource> = emptySet(),
   ): NetworkResult<ResolvedStreamsResult>
 
