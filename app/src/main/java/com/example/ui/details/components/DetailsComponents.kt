@@ -43,7 +43,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -71,7 +70,6 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.domain.model.AnimeCharacter
-import com.example.domain.model.AnimeTrailer
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.model.DownloadItem
 import com.example.domain.model.DownloadStatus
@@ -385,13 +383,18 @@ fun DetailsEpisodeCard(
   /** Effective season of this row, for a unique report test tag. 1.0.2. */
   rowSeasonNumber: Int? = null,
   durationMinutes: Int?,
+  /**
+   * 1.0.12: the anime poster/backdrop, used as the thumbnail of every
+   * row — no source sends per-episode stills (Episode.thumbnailUrl is
+   * never filled by any data mapper), so no per-episode image is
+   * invented.
+   */
+  coverImageUrl: String? = null,
   downloadItem: DownloadItem? = null,
   /** Per-episode progress (null = never played). 1.0.2. */
   progress: EpisodeProgress? = null,
   /** True while this episode's links are resolving — small inline spinner, no modal. 1.0.2. */
   isResolving: Boolean = false,
-  /** True when this is the highest episode watched so far. 1.0.2. */
-  isHighestWatched: Boolean = false,
   /** True after this episode's broken link was already reported. 1.0.2. */
   isReportDisabled: Boolean = false,
   onPlayEpisode: () -> Unit,
@@ -401,6 +404,11 @@ fun DetailsEpisodeCard(
 ) {
   val mehrColors = LocalMehrColors.current
   val cardShape = RoundedCornerShape(18.dp)
+  // 1.0.2: "ادامه پخش + X٪" / "دیده شده" for this episode. Completed
+  // = >= 85% (EpisodeProgress.WATCHED_THRESHOLD_PERCENT, 1.0.5 —
+  // read-time only, the stored position is never rewritten).
+  val progressFraction = progress?.progressFraction ?: 0f
+  val posterPlaceholder = rememberPosterPlaceholderPainter()
 
   Surface(
     modifier =
@@ -409,7 +417,8 @@ fun DetailsEpisodeCard(
         .padding(horizontal = 16.dp)
         .minimumInteractiveComponentSize()
         .clip(cardShape)
-        // M-P4: un-aired episodes are not tappable at all.
+        // M-P4: un-aired episodes are not tappable at all. Row tap =
+        // play (no per-row play button any more, 1.0.12).
         .clickable(enabled = episode.isAired && !isResolving, onClick = onPlayEpisode)
         .testTag("episode_card_${episode.episodeNumber}"),
     shape = cardShape,
@@ -421,23 +430,81 @@ fun DetailsEpisodeCard(
       horizontalArrangement = Arrangement.spacedBy(12.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      // Episode Number Pill
-      Surface(
-        modifier = Modifier.size(44.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+      // 1.0.12: visual list — a 104x60 thumbnail (the anime poster, no
+      // per-episode stills exist) with the duration badge overlaid and
+      // a 4px gold progress strip on an episode with progress.
+      Box(
+        modifier =
+          Modifier.size(width = 104.dp, height = 60.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow),
+        contentAlignment = Alignment.Center,
       ) {
-        Box(contentAlignment = Alignment.Center) {
-          Text(
-            text = toPersianNumber(episode.episodeNumber),
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.primary,
-          )
+        AsyncImage(
+          model = episode.thumbnailUrl ?: coverImageUrl,
+          contentDescription = null,
+          contentScale = ContentScale.Crop,
+          placeholder = posterPlaceholder,
+          error = posterPlaceholder,
+          fallback = posterPlaceholder,
+          modifier = Modifier.fillMaxSize(),
+        )
+        if (isResolving) {
+          // 1.0.2: while resolving, a small spinner overlays the
+          // thumbnail (the old full-screen "resolving" modal is gone,
+          // and there is no per-row play button to replace any more).
+          Box(
+            modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)),
+            contentAlignment = Alignment.Center,
+          ) {
+            CircularProgressIndicator(
+              modifier =
+                Modifier.size(24.dp)
+                  .testTag("episode_resolving_${episode.episodeNumber}"),
+              strokeWidth = 2.5.dp,
+              color = Color.White,
+            )
+          }
+        } else {
+          // Duration badge (white on translucent black), above the
+          // progress strip. Whole minutes only — the sources never
+          // send seconds, so the seconds are honestly ":۰۰".
+          if (durationMinutes != null) {
+            Surface(
+              shape = RoundedCornerShape(6.dp),
+              color = Color.Black.copy(alpha = 0.65f),
+              modifier = Modifier.align(Alignment.BottomStart).padding(start = 4.dp, bottom = 8.dp),
+            ) {
+              Text(
+                text = toPersianDigitsString("$durationMinutes:00"),
+                style =
+                  MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+              )
+            }
+          }
+          // Gold progress strip (4px) at the thumbnail's bottom edge.
+          if (progressFraction > 0f) {
+            Box(
+              modifier =
+                Modifier.align(Alignment.BottomCenter)
+                  .fillMaxWidth()
+                  .height(4.dp)
+                  .background(Color.Black.copy(alpha = 0.35f)),
+            ) {
+              Box(
+                modifier =
+                  Modifier.fillMaxWidth(progressFraction.coerceIn(0f, 1f))
+                    .height(4.dp)
+                    .background(mehrColors.goldAccent),
+              )
+            }
+          }
         }
       }
 
-      // Episode Title + Duration + Per-episode progress
+      // Episode name + size + watch state.
       val resolvedEpisodeTitle =
         episode.title.ifBlank {
           stringResource(R.string.episode_fallback_title, toPersianNumber(episode.episodeNumber))
@@ -453,236 +520,301 @@ fun DetailsEpisodeCard(
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
-
-        // 1.0.2: "ادامه پخش + X٪" / "دیده شده" for this episode, inside
-        // this anime's details screen. Completed = >= 85%
-        // (EpisodeProgress.WATCHED_THRESHOLD_PERCENT, 1.0.5 — read-time
-        // only, the stored position is never rewritten). The bar below
-        // is the per-episode progress bar: it is always drawn when a
-        // position exists, at 0% it simply draws empty.
-        val progressFraction = progress?.progressFraction ?: 0f
-        if (progress != null && progressFraction > 0f) {
-          val percent = (progressFraction * 100f).roundToInt()
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            LinearProgressIndicator(
-              progress = { progressFraction },
-              modifier =
-                Modifier.weight(1f)
-                  .height(4.dp)
-                  .clip(RoundedCornerShape(100.dp)),
-              color = MaterialTheme.colorScheme.primary,
-              trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            )
-            Text(
-              text =
-                if (progress.isCompleted) {
-                  stringResource(R.string.details_episode_watched)
-                } else {
-                  stringResource(R.string.details_continue_playback) +
-                    " • " +
-                    stringResource(
-                      R.string.continue_watched_percent,
-                      toPersianNumber(percent),
-                    )
-                },
-              style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-              color = MaterialTheme.colorScheme.primary,
-              maxLines = 1,
-            )
-          }
+        // File size when the source reports one (Animex + Filmjoo);
+        // Bolbol Jan reports none — the line is hidden, never guessed.
+        episode.fileSizeBytes?.takeIf { it > 0L }?.let { bytes ->
+          Text(
+            text = formatFileSize(bytes),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+          )
         }
-
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          // m-P4: no duration row when the anime has no duration (was: magic 24).
-          if (durationMinutes != null) {
-            val durationText =
+        // Watch state: watched / watching / not watched / coming soon.
+        // 1.0.12: the "last watched episode" chip is gone from this row
+        // (it lives as the badge above the title now) and the
+        // "زبان اصلی" chip is gone too — the audio language is shown in
+        // the player once the file's own audio tracks are known (1.0.11).
+        val (stateText, stateColor) =
+          when {
+            !episode.isAired ->
+              stringResource(R.string.details_not_aired) to
+                MaterialTheme.colorScheme.onSurfaceVariant
+            progress == null || progressFraction <= 0f ->
+              stringResource(R.string.details_episode_not_watched) to
+                MaterialTheme.colorScheme.onSurfaceVariant
+            progress.isCompleted ->
+              stringResource(R.string.details_episode_watched_state) to
+                MaterialTheme.colorScheme.primary
+            else ->
               stringResource(
-                R.string.details_duration_minutes,
-                toPersianNumber(durationMinutes),
-              )
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Schedule,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(13.dp),
-              )
-              Text(
-                text = durationText,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
+                R.string.details_episode_watching_state,
+                toPersianNumber((progressFraction * 100f).roundToInt()),
+              ) to mehrColors.goldAccent
           }
-
-          // 1.0.11: audio language of this episode's streams — every
-          // resolved link is original audio + Persian subtitle (dub was
-          // removed in 1.0.2 and is never offered), so the honest
-          // pre-playback label is "زبان اصلی". The actual language
-          // (ژاپنی / انگلیسی / …) is shown in the player once the file's
-          // own audio tracks are known.
-          Surface(
-            shape = RoundedCornerShape(100.dp),
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-          ) {
-            Text(
-              text = stringResource(R.string.audio_language_original),
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-            )
-          }
-
-          if (!episode.isAired) {
-            Surface(
-              shape = RoundedCornerShape(100.dp),
-              color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            ) {
-              Text(
-                text = stringResource(R.string.details_not_aired),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-              )
-            }
-          }
-
-          // 1.0.2: marks the highest episode watched so far.
-          if (isHighestWatched && episode.isAired) {
-            Surface(
-              shape = RoundedCornerShape(100.dp),
-              color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-            ) {
-              Text(
-                text = stringResource(R.string.details_last_watched_episode),
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-              )
-            }
-          }
-        }
+        Text(
+          text = stateText,
+          style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+          color = stateColor,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
       }
 
-      // Report + Download Status + Play Icon Actions
+      // Download + report actions (36dp, same style). The report flag
+      // keeps the broken-link feature reachable — the sample has no
+      // per-row report button, but the feature must not disappear.
       Row(
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         // 1.0.2: report a broken link for episodes that will not play.
         // No source name is shown; it is only stored internally.
-        IconButton(
-          onClick = onReportBrokenLink,
-          enabled = episode.isAired && !isReportDisabled,
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = Color.Transparent,
           modifier =
-            Modifier.minimumInteractiveComponentSize()
-              .testTag("episode_report_s${rowSeasonNumber ?: episode.seasonNumber ?: 0}_ep_${episode.episodeNumber}"),
+            Modifier.size(36.dp)
+              .clip(RoundedCornerShape(10.dp))
+              .clickable(
+                enabled = episode.isAired && !isReportDisabled,
+                onClick = onReportBrokenLink,
+              )
+              .testTag(
+                "episode_report_s${rowSeasonNumber ?: episode.seasonNumber ?: 0}_ep_${episode.episodeNumber}"
+              ),
         ) {
-          Icon(
-            // 1.0.3: after a report the flag becomes a full-tint check, so
-            // the user can see the report went through (the toast alone
-            // was too easy to miss).
-            imageVector =
-              if (isReportDisabled) Icons.Rounded.CheckCircle else Icons.Rounded.Flag,
-            contentDescription = stringResource(R.string.details_report_broken_link),
-            tint =
-              if (isReportDisabled) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.onSurfaceVariant,
-          )
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              // 1.0.3: after a report the flag becomes a full-tint check,
+              // so the user can see the report went through (the toast
+              // alone was too easy to miss).
+              imageVector =
+                if (isReportDisabled) Icons.Rounded.CheckCircle else Icons.Rounded.Flag,
+              contentDescription = stringResource(R.string.details_report_broken_link),
+              tint =
+                if (isReportDisabled) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(20.dp),
+            )
+          }
         }
 
-        IconButton(
-          onClick = onDownloadEpisode,
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color =
+            if (downloadItem?.status == DownloadStatus.COMPLETED)
+              MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+            else Color.Transparent,
           modifier =
-            Modifier.minimumInteractiveComponentSize()
+            Modifier.size(36.dp)
+              .clip(RoundedCornerShape(10.dp))
+              .clickable(onClick = onDownloadEpisode)
               .testTag("episode_download_${episode.episodeNumber}"),
         ) {
-          when (downloadItem?.status) {
-            DownloadStatus.COMPLETED -> {
-              Icon(
-                imageVector = Icons.Rounded.CheckCircle,
-                contentDescription = stringResource(R.string.cd_episode_downloaded),
-                tint = MaterialTheme.colorScheme.primary,
-              )
-            }
-            DownloadStatus.DOWNLOADING -> {
-              Box(contentAlignment = Alignment.Center, modifier = Modifier.size(26.dp)) {
-                CircularProgressIndicator(
-                  progress = { (downloadItem.progressPercent.coerceIn(0, 100) / 100f) },
-                  modifier = Modifier.size(24.dp),
-                  strokeWidth = 2.5.dp,
-                  color = MaterialTheme.colorScheme.primary,
-                  trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+          Box(contentAlignment = Alignment.Center) {
+            when (downloadItem?.status) {
+              DownloadStatus.COMPLETED -> {
+                Icon(
+                  imageVector = Icons.Rounded.CheckCircle,
+                  contentDescription = stringResource(R.string.cd_episode_downloaded),
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+              DownloadStatus.DOWNLOADING -> {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(20.dp)) {
+                  CircularProgressIndicator(
+                    progress = { (downloadItem.progressPercent.coerceIn(0, 100) / 100f) },
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                  )
+                }
+              }
+              DownloadStatus.PAUSED -> {
+                Icon(
+                  imageVector = Icons.Rounded.PauseCircle,
+                  contentDescription = stringResource(R.string.cd_episode_download_paused),
+                  tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+              DownloadStatus.FAILED -> {
+                Icon(
+                  imageVector = Icons.Rounded.ErrorOutline,
+                  contentDescription = stringResource(R.string.downloads_status_failed),
+                  tint = MaterialTheme.colorScheme.error,
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+              null -> {
+                Icon(
+                  imageVector = Icons.Outlined.FileDownload,
+                  contentDescription = stringResource(R.string.cd_download_episode),
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.size(20.dp),
                 )
               }
             }
-            DownloadStatus.PAUSED -> {
-              Icon(
-                imageVector = Icons.Rounded.PauseCircle,
-                contentDescription = stringResource(R.string.cd_episode_download_paused),
-                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-              )
-            }
-            DownloadStatus.FAILED -> {
-              Icon(
-                imageVector = Icons.Rounded.ErrorOutline,
-                contentDescription = stringResource(R.string.downloads_status_failed),
-                tint = MaterialTheme.colorScheme.error,
-              )
-            }
-            null -> {
-              Icon(
-                imageVector = Icons.Outlined.FileDownload,
-                contentDescription = stringResource(R.string.cd_download_episode),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
           }
         }
+      }
+    }
+  }
+}
 
-        // 1.0.2: while resolving, a small spinner replaces the play button
-        // (the old full-screen "resolving" modal is gone).
-        if (isResolving) {
-          Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.size(48.dp).testTag("episode_resolving_${episode.episodeNumber}"),
-          ) {
-            CircularProgressIndicator(
-              modifier = Modifier.size(24.dp),
-              strokeWidth = 2.5.dp,
-              color = MaterialTheme.colorScheme.primary,
+/**
+ * 1.0.12: file size as "حجم N مگ" / "N گیگ" for the episode row. One
+ * decimal, Persian digits with "٫" as the decimal separator. The caller
+ * only shows the line when the size is known (> 0), so this assumes a
+ * positive size.
+ */
+@Composable
+private fun formatFileSize(bytes: Long): String {
+  val oneDecimal: (Double) -> String = { value ->
+    toPersianDigitsString(
+      String.format(java.util.Locale.US, "%.1f", value).replace('.', '٫')
+    )
+  }
+  return when {
+    bytes >= 1024L * 1024L * 1024L ->
+      stringResource(
+        R.string.details_episode_size_gb,
+        oneDecimal(bytes.toDouble() / (1024.0 * 1024.0 * 1024.0)),
+      )
+    bytes >= 1024L * 1024L ->
+      stringResource(
+        R.string.details_episode_size_mb,
+        oneDecimal(bytes.toDouble() / (1024.0 * 1024.0)),
+      )
+    bytes >= 1024L ->
+      stringResource(
+        R.string.details_episode_size_kb,
+        oneDecimal(bytes.toDouble() / 1024.0),
+      )
+    else -> stringResource(R.string.details_episode_size_b, toPersianNumber(bytes.toInt()))
+  }
+}
+
+/**
+ * 1.0.12: "continue watching" banner above the episode list (Sample 1).
+ * Shown only while this anime has an episode in progress — the caller
+ * hides it otherwise. Tapping resumes that episode.
+ */
+@Composable
+fun DetailsContinueBanner(
+  continueProgress: ContinueWatchingProgress,
+  durationMinutes: Int?,
+  onContinueClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val mehrColors = LocalMehrColors.current
+  val progressFraction = continueProgress.progressFraction.coerceIn(0f, 1f)
+  val percent = (progressFraction * 100f).roundToInt()
+  // Remaining minutes: from the saved position when the player stored
+  // real durations, else from the anime's per-episode minutes.
+  val remainingMinutes: Int? =
+    when {
+      continueProgress.durationMs > 0L && continueProgress.positionMs >= 0L ->
+        ((continueProgress.durationMs - continueProgress.positionMs)
+            .coerceAtLeast(0L) / 60_000L)
+          .toInt()
+      durationMinutes != null ->
+        (durationMinutes * (1f - progressFraction)).roundToInt().coerceAtLeast(0)
+      else -> null
+    }
+  val subtitle =
+    if (remainingMinutes != null) {
+      stringResource(
+        R.string.details_continue_banner_subtitle,
+        toPersianNumber(percent),
+        toPersianNumber(remainingMinutes),
+      )
+    } else {
+      stringResource(
+        R.string.details_continue_banner_subtitle_percent,
+        toPersianNumber(percent),
+      )
+    }
+  // Colours are the sample's exact gradient (dark green → gold-brown);
+  // the play button and the progress bar use the theme accent / gold.
+  Box(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp)
+        .clip(RoundedCornerShape(16.dp))
+        .background(
+          Brush.horizontalGradient(
+            listOf(
+              Color(0xFF0E3527),
+              Color(0xFF123C2A),
+              Color(0xFF3D2C10),
+            )
+          )
+        )
+        .clickable(onClick = onContinueClick)
+        .testTag("details_continue_banner"),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Surface(
+          shape = CircleShape,
+          color = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(40.dp),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = Icons.Rounded.PlayArrow,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onPrimary,
+              modifier = Modifier.size(22.dp),
             )
           }
-        } else {
-          Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primary,
-          ) {
-            IconButton(
-              // M-P4: the inner play button is disabled for un-aired episodes too.
-              onClick = onPlayEpisode,
-              enabled = episode.isAired,
-              modifier =
-                Modifier.minimumInteractiveComponentSize()
-                  .testTag("episode_play_${episode.episodeNumber}"),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.PlayArrow,
-                contentDescription = stringResource(R.string.cd_play_episode),
-                tint = MaterialTheme.colorScheme.onPrimary,
-              )
-            }
-          }
         }
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+          Text(
+            text =
+              stringResource(
+                R.string.details_continue_banner_title,
+                toPersianNumber(continueProgress.episodeNumber),
+              ),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            color = Color.White,
+          )
+          Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.White.copy(alpha = 0.8f),
+          )
+        }
+      }
+      // 5px gold progress bar.
+      Box(
+        modifier =
+          Modifier.fillMaxWidth()
+            .height(5.dp)
+            .clip(RoundedCornerShape(100.dp))
+            .background(Color.White.copy(alpha = 0.15f)),
+      ) {
+        Box(
+          modifier =
+            Modifier.fillMaxWidth(progressFraction)
+              .height(5.dp)
+              .clip(RoundedCornerShape(100.dp))
+              .background(mehrColors.goldAccent),
+        )
       }
     }
   }
@@ -1042,123 +1174,6 @@ private fun formatCountdownDuration(timeUntilSec: Long): String {
       stringResource(R.string.details_countdown_hours_only, toPersianNumber(hours))
     else ->
       stringResource(R.string.details_countdown_minutes_only, toPersianNumber(minutes))
-  }
-}
-
-/**
- * 1.0.5: trailer card. Shown only when [trailer] has a watch URL —
- * [AnimeTrailer.watchUrl] is null for sites the app cannot open, and
- * the caller hides the card then. Tapping opens the video in the
- * YouTube app / browser (an external intent, never an in-app player).
- */
-@Composable
-fun DetailsTrailerCard(
-  trailer: AnimeTrailer,
-  onWatchTrailer: (String) -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val watchUrl = trailer.watchUrl ?: return
-  val mehrColors = LocalMehrColors.current
-  Column(
-    modifier = modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(10.dp),
-  ) {
-    HomeSectionHeader(
-      title = stringResource(R.string.details_trailer_title),
-      showSeeAll = false,
-    )
-    Surface(
-      modifier =
-        Modifier.fillMaxWidth()
-          .padding(horizontal = 16.dp)
-          .clip(RoundedCornerShape(20.dp))
-          .clickable { onWatchTrailer(watchUrl) }
-          .testTag("details_trailer_card"),
-      shape = RoundedCornerShape(20.dp),
-      color = mehrColors.glassSurface,
-      border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.4f)),
-    ) {
-      Box(
-        modifier = Modifier.fillMaxWidth().height(180.dp),
-        contentAlignment = Alignment.Center,
-      ) {
-        val posterPlaceholder = rememberPosterPlaceholderPainter()
-        AsyncImage(
-          model = trailer.thumbnailUrl,
-          contentDescription = stringResource(R.string.details_trailer_title),
-          contentScale = ContentScale.Crop,
-          placeholder = posterPlaceholder,
-          error = posterPlaceholder,
-          fallback = posterPlaceholder,
-          modifier = Modifier.fillMaxSize(),
-        )
-        Surface(
-          modifier = Modifier.size(56.dp),
-          shape = CircleShape,
-          color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
-        ) {
-          Box(contentAlignment = Alignment.Center) {
-            Icon(
-              imageVector = Icons.Rounded.PlayArrow,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.onPrimary,
-              modifier = Modifier.size(32.dp),
-            )
-          }
-        }
-        Surface(
-          modifier = Modifier.align(Alignment.BottomStart).padding(12.dp),
-          shape = RoundedCornerShape(100.dp),
-          color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-        ) {
-          Text(
-            text = stringResource(R.string.details_trailer_watch),
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-          )
-        }
-      }
-    }
-  }
-}
-
-/**
- * 1.0.5: studio row — the animation studio the source reports for this
- * anime ([Anime.studioName], already mapped from the details query).
- * Hidden when unknown.
- */
-@Composable
-fun DetailsStudioRow(
-  studioName: String,
-  modifier: Modifier = Modifier,
-) {
-  if (studioName.isBlank()) return
-  val mehrColors = LocalMehrColors.current
-  Surface(
-    modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
-    shape = RoundedCornerShape(20.dp),
-    color = mehrColors.glassSurface,
-    border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.4f)),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Text(
-        text = stringResource(R.string.details_studio_label),
-        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-        color = MaterialTheme.colorScheme.onSurface,
-      )
-      Text(
-        text = studioName,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
   }
 }
 
