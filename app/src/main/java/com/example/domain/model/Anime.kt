@@ -83,6 +83,44 @@ data class RelatedAnime(
   val seasonYear: Int?,
 )
 
+/**
+ * 1.0.5: trailer of an anime, from AniList `Media.trailer`
+ * (fetched by the separate extras query — see
+ * [com.example.data.remote.anilist.AniListExtrasQueries]; the details
+ * query does not carry it). [videoId] is the site's own id
+ * (e.g. the YouTube video id); [watchUrl] is null for sites the app
+ * does not know how to open — the trailer card is hidden then.
+ */
+data class AnimeTrailer(
+  val site: String,
+  val videoId: String,
+  val thumbnailUrl: String? = null,
+) {
+  val watchUrl: String?
+    get() =
+      when (site.lowercase()) {
+        "youtube" -> "https://www.youtube.com/watch?v=$videoId"
+        "dailymotion" -> "https://www.dailymotion.com/video/$videoId"
+        else -> null
+      }
+}
+
+/**
+ * 1.0.5: one character of an anime, from AniList
+ * `Media.characters` (same separate extras query as the trailer).
+ * [role] is the AniList edge role ("MAIN", "SUPPORTING",
+ * "BACKGROUND"); [voiceActorName] is the Japanese voice actor when
+ * AniList knows one, otherwise null.
+ */
+data class AnimeCharacter(
+  val id: Int,
+  val name: String,
+  val nativeName: String? = null,
+  val role: String = "SUPPORTING",
+  val imageUrl: String? = null,
+  val voiceActorName: String? = null,
+)
+
 data class Anime(
   val id: Int,
   val idMal: Int? = null,
@@ -108,6 +146,12 @@ data class Anime(
   val studioName: String? = null,
   val episodes: List<Episode> = emptyList(),
   val relations: List<RelatedAnime> = emptyList(),
+  // 1.0.5: trailer + characters — null / empty until the extras query
+  // fills them in (see AniListExtrasQueries). The details UI hides
+  // both sections while they are absent, so an anime without them
+  // still renders exactly as before.
+  val trailer: AnimeTrailer? = null,
+  val characters: List<AnimeCharacter> = emptyList(),
 ) {
   val titleCandidates: List<String>
     get() =
