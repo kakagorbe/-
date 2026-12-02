@@ -1066,7 +1066,7 @@ class PlayerActivity : ComponentActivity() {
   // ---- Buffer watchdog (1.0.4) -------------------------------------------
   // ExoPlayer can sit in STATE_BUFFERING forever without ever raising
   // onPlayerError (stalled network, dead HLS playlist); before 1.0.4 the
-  // spinner just spun. The watchdog fires after 12s of *continuous*
+  // spinner just spun. The watchdog fires after 30s of *continuous*
   // buffering and reuses the exact onPlayerError fallback: try another
   // quality that has not failed yet, and only when none is left show the
   // existing error card (with its retry button) via errorMessageState.
@@ -1106,7 +1106,7 @@ class PlayerActivity : ComponentActivity() {
   private fun onBufferingWatchdogTimeout() {
     if (!::exoPlayer.isInitialized) return
     // The job can fire a little early if BUFFERING was re-entered without
-    // an exit event: only act once 12s of continuous buffering really passed.
+    // an exit event: only act once 30s of continuous buffering really passed.
     val startedAt = bufferingStartedAtMs ?: return
     val elapsedMs = SystemClock.elapsedRealtime() - startedAt
     if (elapsedMs < BUFFERING_WATCHDOG_TIMEOUT_MS) {
@@ -1425,7 +1425,10 @@ class PlayerActivity : ComponentActivity() {
 
   companion object {
     // 1.0.4: continuous BUFFERING longer than this trips the watchdog.
-    private const val BUFFERING_WATCHDOG_TIMEOUT_MS = 12_000L
+    // 1.0.8: raised 12s -> 30s. On slow networks (Iran + VPN) even a tiny
+    // base-URL response measured 12s in the connection test, so a 12s
+    // watchdog killed streams that were merely slow, not dead.
+    private const val BUFFERING_WATCHDOG_TIMEOUT_MS = 30_000L
 
     private const val EXTRA_ANIME_ID = "extra_anime_id"
     private const val EXTRA_ANIME_TITLE = "extra_anime_title"
