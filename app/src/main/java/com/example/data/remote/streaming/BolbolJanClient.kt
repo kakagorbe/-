@@ -113,6 +113,62 @@ class BolbolJanClient(
     }
 
   /**
+   * 1.0.5 (group F) — client-side search over the downloaded index, for
+   * the multi-source search. The same [ensureIndex] as episode resolve is
+   * used, so the first call downloads the 28 MB index (disk-cached 7
+   * days) and every later call — including offline, from the stale disk
+   * copy — searches it without any network. Matching is
+   * [TitleNormalizer]-based (kind prefixes and dub/sub qualifiers are
+   * stripped, Arabic letter forms unified), with the same cheap token
+   * gate as [rankIndexEntries] before any full score: 39k entries x a
+   * full similarity would take far too long. Never throws: any failure
+   * (no index yet and no network) returns an empty list and the caller
+   * falls back to the other sources. Results are best-match first.
+   */
+  suspend fun searchIndex(
+    query: String,
+    maxResults: Int = DEFAULT_SEARCH_RESULTS,
+  ): List<BolbolIndexEntry> =
+    withContext(Dispatchers.IO) {
+      val trimmed = query.trim()
+      if (trimmed.isBlank()) return@withContext emptyList()
+      val index = runCatching { ensureIndex() }.getOrNull() ?: return@withContext emptyList()
+      val queryTokens =
+        TitleNormalizer.normalizeSearchText(trimmed)
+          .split(' ')
+          .filter { it.length >= 3 }
+          .toSet()
+      if (queryTokens.isEmpty()) return@withContext emptyList()
+
+      val scored = ArrayList<Pair<BolbolIndexEntry, Double>>()
+      for (entry in index) {
+        val fields =
+          listOf(entry.title, entry.faTitle, entry.normalizedTitle)
+            .filter { it.isNotBlank() }
+        // Cheap token gate first: at least one significant token shared
+        // with the query, on the normalised form.
+        val sharesToken =
+          fields.any { field ->
+            TitleNormalizer.normalizeSearchText(field)
+              .split(' ')
+              .filter { it.length >= 3 }
+              .toSet()
+              .intersect(queryTokens)
+              .isNotEmpty()
+          }
+        if (!sharesToken) continue
+
+        var best = 0.0
+        for (field in fields) {
+          val score = TitleNormalizer.score(trimmed, field)
+          if (score > best) best = score
+        }
+        if (best >= SEARCH_MATCH_SCORE) scored.add(entry to best)
+      }
+      scored.sortedByDescending { it.second }.take(maxResults).map { it.first }
+    }
+
+  /**
    * Downloads the search index once (disk-cached 7 days when [cacheDir] is
    * available, memory-cached otherwise) and parses it with a streaming
    * [JsonReader] — the file is 28 MB, so it must never be loaded into a
@@ -439,6 +495,11 @@ class BolbolJanClient(
     private const val MAX_ENTRIES_TO_TRY = 3
     private const val MIN_MATCH_SCORE = 0.80
     private const val MIN_TOKEN_SIMILARITY = 0.5
+    // 1.0.5 (group F): client-side index search — at most this many
+    // entries per query, best-match first; same 0.80 threshold as the
+    // streaming matchers.
+    private const val DEFAULT_SEARCH_RESULTS = 10
+    private const val SEARCH_MATCH_SCORE = 0.80
 
     private val SEASON_EPISODE_REGEX =
       Regex("""[sS](\d+)[eE](\d+)""")
