@@ -118,13 +118,8 @@ data class HomeUiState(
   // Section keys ("trending", "latest", "top_rated", "weekly_release",
   // "airing", "completed") whose feed failed while other sections loaded.
   val failedSections: Set<String> = emptySet(),
-  // 1.0.2: playability probe results, keyed by Anime.id. Only entries that
-  // the probe answered `false` hide an item (see HomeScreen.onlyPlayable):
-  // an item whose probe has not run (or failed) stays visible, so a slow
-  // or failed probe never blanks the feed. Entries are kept while the home
-  // list is on screen and across feed reloads — the repository itself
-  // caches each answer for 6 hours (AnimeRepository.PLAYABILITY_CACHE_TTL_HOURS).
-  val playability: Map<Int, Boolean> = emptyMap(),
+  // 1.0.6: the dead `playability` map (1.0.2 probe results) was removed
+  // here — the probe was deleted in 1.0.4 and nothing read or wrote it.
 ) {
   val activeHeroAnime: Anime?
     get() = heroItems.getOrNull(activeHeroIndex) ?: heroItems.firstOrNull()
