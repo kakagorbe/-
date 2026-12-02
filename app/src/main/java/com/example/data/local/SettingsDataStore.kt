@@ -32,9 +32,15 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
     val NUMBER_FORMAT = stringPreferencesKey("number_format_mode")
     val DEFAULT_QUALITY = stringPreferencesKey("default_stream_quality")
     val AUTO_PLAY_NEXT = booleanPreferencesKey("auto_play_next_episode")
+    // 1.0.5 (group E): auto-skip openings/endings. Only the field is
+    // added here — the Settings screen toggle is group H's.
+    val AUTO_SKIP_OPENINGS = booleanPreferencesKey("auto_skip_openings")
     val ENABLE_SUBTITLES_BY_DEFAULT = booleanPreferencesKey("enable_subtitles_by_default")
     val DATA_SAVER = booleanPreferencesKey("data_saver_enabled")
-    val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+    // 1.0.5 (group H): per-source playback toggles (generic, no brand names).
+    val PLAYBACK_SOURCE_1_ENABLED = booleanPreferencesKey("playback_source_1_enabled")
+    val PLAYBACK_SOURCE_2_ENABLED = booleanPreferencesKey("playback_source_2_enabled")
+    val PLAYBACK_SOURCE_3_ENABLED = booleanPreferencesKey("playback_source_3_enabled")
     val SUBTITLE_FONT_SIZE = floatPreferencesKey("subtitle_font_size")
     val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
     val SUBTITLE_TEXT_COLOR = stringPreferencesKey("subtitle_text_color")
@@ -56,9 +62,12 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
           numberFormatMode = NumberFormatMode.fromStorageKey(prefs[Keys.NUMBER_FORMAT]),
           defaultQuality = DefaultStreamQuality.fromStorageKey(prefs[Keys.DEFAULT_QUALITY]),
           autoPlayNextEpisode = prefs[Keys.AUTO_PLAY_NEXT] ?: true,
+          autoSkipOpenings = prefs[Keys.AUTO_SKIP_OPENINGS] ?: false,
           enableSubtitlesByDefault = prefs[Keys.ENABLE_SUBTITLES_BY_DEFAULT] ?: true,
           dataSaverEnabled = prefs[Keys.DATA_SAVER] ?: false,
-          notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
+          playbackSource1Enabled = prefs[Keys.PLAYBACK_SOURCE_1_ENABLED] ?: true,
+          playbackSource2Enabled = prefs[Keys.PLAYBACK_SOURCE_2_ENABLED] ?: true,
+          playbackSource3Enabled = prefs[Keys.PLAYBACK_SOURCE_3_ENABLED] ?: true,
           // m-P12: clamp the persisted font size into the supported range on load.
           subtitleFontSizeSp = (prefs[Keys.SUBTITLE_FONT_SIZE] ?: 18f).coerceIn(14f, 28f),
           playbackSpeed = (prefs[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.0f),
@@ -91,16 +100,30 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
     context.settingsDataStore.edit { prefs -> prefs[Keys.AUTO_PLAY_NEXT] = enabled }
   }
 
+  // 1.0.5 (group E): auto-skip openings/endings in the player.
+  override suspend fun updateAutoSkipOpenings(enabled: Boolean) {
+    context.settingsDataStore.edit { prefs -> prefs[Keys.AUTO_SKIP_OPENINGS] = enabled }
+  }
+
+  // 1.0.5 (group H): per-source playback toggles.
+  override suspend fun updatePlaybackSource1Enabled(enabled: Boolean) {
+    context.settingsDataStore.edit { prefs -> prefs[Keys.PLAYBACK_SOURCE_1_ENABLED] = enabled }
+  }
+
+  override suspend fun updatePlaybackSource2Enabled(enabled: Boolean) {
+    context.settingsDataStore.edit { prefs -> prefs[Keys.PLAYBACK_SOURCE_2_ENABLED] = enabled }
+  }
+
+  override suspend fun updatePlaybackSource3Enabled(enabled: Boolean) {
+    context.settingsDataStore.edit { prefs -> prefs[Keys.PLAYBACK_SOURCE_3_ENABLED] = enabled }
+  }
+
   override suspend fun updateEnableSubtitlesByDefault(enabled: Boolean) {
     context.settingsDataStore.edit { prefs -> prefs[Keys.ENABLE_SUBTITLES_BY_DEFAULT] = enabled }
   }
 
   override suspend fun updateDataSaverEnabled(enabled: Boolean) {
     context.settingsDataStore.edit { prefs -> prefs[Keys.DATA_SAVER] = enabled }
-  }
-
-  override suspend fun updateNotificationsEnabled(enabled: Boolean) {
-    context.settingsDataStore.edit { prefs -> prefs[Keys.NOTIFICATIONS_ENABLED] = enabled }
   }
 
   override suspend fun updateSubtitleFontSize(sizeSp: Float) {
