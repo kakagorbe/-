@@ -20,18 +20,24 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -83,6 +89,17 @@ fun SearchScreen(
   modifier: Modifier = Modifier,
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  // 1.0.5 (group F): live suggestions (top 8 of the current search) and
+  // search history, read from their own flows (see SearchViewModel).
+  val suggestions by viewModel.suggestions.collectAsStateWithLifecycle()
+  val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
+
+  // 1.0.5 (group F): opening a result records the query that led to it,
+  // so history fills from real searches, not from half-typed prefixes.
+  val openDetails: (Anime, String) -> Unit = { anime, sharedKey ->
+    viewModel.recordCurrentQueryAsHistory()
+    onOpenAnimeDetails(anime, sharedKey)
+  }
 
   Column(modifier = modifier.fillMaxSize()) {
     GlassSearchTopBar(
@@ -96,6 +113,27 @@ fun SearchScreen(
       isFiltersExpanded = uiState.isAdvancedFiltersExpanded,
       onToggleFilters = viewModel::toggleAdvancedFilters,
     )
+
+    // 1.0.5 (group F): while a query is typed, the top 8 live suggestions
+    // sit right under the field; with an empty field the recent searches
+    // take the same place. Either box replaces the other, never both.
+    if (uiState.query.isNotBlank() && suggestions.isNotEmpty()) {
+      SearchSuggestionsBox(
+        suggestions = suggestions,
+        onSuggestionClick = { anime ->
+          openDetails(anime, "search_suggestion_poster_${anime.id}")
+        },
+        modifier = Modifier.padding(bottom = 8.dp),
+      )
+    } else if (uiState.query.isBlank() && searchHistory.isNotEmpty()) {
+      SearchHistoryBox(
+        history = searchHistory,
+        onHistoryItemClick = viewModel::onHistoryItemClick,
+        onRemoveItem = viewModel::removeHistoryItem,
+        onClearAll = viewModel::clearSearchHistory,
+        modifier = Modifier.padding(bottom = 8.dp),
+      )
+    }
 
     SearchFilterChipsRow(
       selectedFilter = uiState.selectedFilter,
@@ -272,7 +310,7 @@ fun SearchScreen(
                         sharedTransitionScope = sharedTransitionScope,
                         animatedVisibilityScope = animatedVisibilityScope,
                         parallaxOffset = parallaxOffset,
-                        onClick = { onOpenAnimeDetails(anime, sharedKey) },
+                        onClick = { openDetails(anime, sharedKey) },
                         modifier = Modifier.weight(1f),
                       )
                     }
@@ -292,7 +330,7 @@ fun SearchScreen(
                     sharedKey = sharedKey,
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope,
-                    onClick = { onOpenAnimeDetails(anime, sharedKey) },
+                    onClick = { openDetails(anime, sharedKey) },
                   )
                 }
               }
@@ -313,6 +351,191 @@ fun SearchScreen(
                 }
               }
             }
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * 1.0.5 (group F) — live suggestions under the search field: at most 8
+ * rows (capped in the ViewModel), each with the poster, title, format,
+ * year and status. Tapping a row opens details directly, without scrolling
+ * the results grid. The box scrolls internally past 400 dp so it can never
+ * push the filter chips off screen on a small phone.
+ */
+@Composable
+private fun SearchSuggestionsBox(
+  suggestions: List<Anime>,
+  onSuggestionClick: (Anime) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val mehrColors = LocalMehrColors.current
+  val posterPlaceholder = rememberPosterPlaceholderPainter()
+  Surface(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp)
+        .testTag("search_suggestions_box"),
+    shape = RoundedCornerShape(20.dp),
+    color = mehrColors.glassSurface,
+    border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.45f)),
+  ) {
+    Column(
+      modifier =
+        Modifier.fillMaxWidth()
+          .heightIn(max = 400.dp)
+          .verticalScroll(rememberScrollState())
+          .padding(vertical = 6.dp),
+    ) {
+      Text(
+        text = stringResource(R.string.search_suggestions_title),
+        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+      )
+      suggestions.forEach { anime ->
+        Row(
+          modifier =
+            Modifier.fillMaxWidth()
+              .minimumInteractiveComponentSize()
+              .clip(RoundedCornerShape(14.dp))
+              .clickable { onSuggestionClick(anime) }
+              .padding(horizontal = 14.dp, vertical = 6.dp)
+              .testTag("search_suggestion_${anime.id}"),
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          AsyncImage(
+            model = anime.coverImageUrl,
+            contentDescription = anime.displayTitle,
+            contentScale = ContentScale.Crop,
+            placeholder = posterPlaceholder,
+            error = posterPlaceholder,
+            fallback = posterPlaceholder,
+            modifier =
+              Modifier.size(width = 44.dp, height = 66.dp)
+                .clip(RoundedCornerShape(10.dp)),
+          )
+          Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+          ) {
+            Text(
+              text = anime.displayTitle,
+              style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            val meta =
+              buildList {
+                add(stringResource(anime.format.labelRes))
+                anime.seasonYear?.let { add(toPersianNumber(it)) }
+                add(stringResource(anime.status.labelRes))
+              }.joinToString(" • ")
+            Text(
+              text = meta,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * 1.0.5 (group F) — recent searches, shown in the suggestions box's place
+ * while the field is empty. Tapping a row re-runs that search; the X
+ * deletes one entry, "clear all" deletes the whole history.
+ */
+@Composable
+private fun SearchHistoryBox(
+  history: List<String>,
+  onHistoryItemClick: (String) -> Unit,
+  onRemoveItem: (String) -> Unit,
+  onClearAll: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val mehrColors = LocalMehrColors.current
+  Surface(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp)
+        .testTag("search_history_box"),
+    shape = RoundedCornerShape(20.dp),
+    color = mehrColors.glassSurface,
+    border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.45f)),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = stringResource(R.string.search_history_title),
+          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        TextButton(
+          onClick = onClearAll,
+          modifier = Modifier.minimumInteractiveComponentSize().testTag("search_history_clear_all"),
+        ) {
+          Text(
+            text = stringResource(R.string.search_history_clear_all),
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.primary,
+          )
+        }
+      }
+      history.forEachIndexed { index, query ->
+        Row(
+          modifier =
+            Modifier.fillMaxWidth()
+              .minimumInteractiveComponentSize()
+              .clip(RoundedCornerShape(14.dp))
+              .clickable { onHistoryItemClick(query) }
+              .padding(horizontal = 14.dp, vertical = 4.dp)
+              .testTag("search_history_item_$index"),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.History,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+          )
+          Text(
+            text = query,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+          )
+          IconButton(
+            onClick = { onRemoveItem(query) },
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("search_history_remove_$index"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Close,
+              contentDescription = stringResource(R.string.search_history_remove_one),
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(18.dp),
+            )
           }
         }
       }
