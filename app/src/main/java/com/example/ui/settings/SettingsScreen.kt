@@ -326,8 +326,8 @@ fun SettingsScreen(
       }
 
       // 3b. Playback sources (1.0.5): generic on/off per source, brand-free
-      // labels. These toggles only persist the choice; wiring them into
-      // probeProviders is wave 2.
+      // labels. 1.0.10: these toggles are wired into the playback
+      // resolver — turning one off removes that source from probing.
       item(key = "section_playback_sources") {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           HomeSectionHeader(
