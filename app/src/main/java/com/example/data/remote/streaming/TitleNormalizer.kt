@@ -77,9 +77,29 @@ object TitleNormalizer {
    * (returns 0.0) but never vetoes an exact/contains/token match, which
    * already carries the season token inside the compared text.
    */
-  fun score(query: String, title: String): Double {
-    val normalizedQuery = normalizeSearchText(query)
-    val normalizedTitle = normalizeSearchText(title)
+  fun score(query: String, title: String): Double =
+    scoreNormalized(
+      normalizedQuery = normalizeSearchText(query),
+      normalizedTitle = normalizeSearchText(title),
+      rawQuery = query,
+      rawTitle = title,
+    )
+
+  /**
+   * 1.0.6: [score] for already-normalized inputs — [normalizedQuery] and
+   * [normalizedTitle] must be [normalizeSearchText] outputs. Same legs
+   * as [score]; only the fuzzy leg still needs the raw strings, because
+   * [TitleMatcher.similarity] normalizes (script-level) itself and the
+   * season veto reads the raw titles. Lets a caller that precomputed the
+   * normalized forms once (e.g. [BolbolJanClient] over its 39k-entry
+   * index) score without re-normalizing every field on every query.
+   */
+  fun scoreNormalized(
+    normalizedQuery: String,
+    normalizedTitle: String,
+    rawQuery: String,
+    rawTitle: String,
+  ): Double {
     if (normalizedQuery.isBlank() || normalizedTitle.isBlank()) return 0.0
     if (normalizedTitle == normalizedQuery) return 1.0
     if (normalizedTitle.contains(normalizedQuery)) return 0.9
@@ -90,10 +110,10 @@ object TitleNormalizer {
     ) {
       return 0.85
     }
-    val seasonA = TitleMatcher.extractSeasonKey(query)
-    val seasonB = TitleMatcher.extractSeasonKey(title)
+    val seasonA = TitleMatcher.extractSeasonKey(rawQuery)
+    val seasonB = TitleMatcher.extractSeasonKey(rawTitle)
     if (seasonA != null && seasonB != null && seasonA != seasonB) return 0.0
-    return TitleMatcher.similarity(query, title)
+    return TitleMatcher.similarity(rawQuery, rawTitle)
   }
 
   /** True when [score] reaches the streaming matchers' threshold (0.80). */
