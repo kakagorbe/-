@@ -83,6 +83,7 @@ import com.example.ui.home.components.HomeSectionHeader
 import com.example.ui.home.components.toPersianDigitsString
 import com.example.ui.theme.LocalMehrColors
 import com.example.ui.theme.themePreviewAccent
+import com.example.ui.theme.themePreviewSecondary
 import com.example.ui.theme.toFontFamily
 
 private enum class SettingsLegalDialog {
@@ -139,6 +140,7 @@ fun SettingsScreen(
           SettingsGroupCard {
             // 1.0.12: seven themes now — a single segmented row would
             // squeeze each label to ~1/7 of the width, so themes use a
+            // 1.0.13: eleven themes now, same grid.
             // wrapping chip grid (each chip with its accent dot) instead.
             SettingsThemeGrid(
               title = stringResource(R.string.settings_label_theme),
@@ -151,6 +153,14 @@ fun SettingsScreen(
                   AppThemeMode.EMERALD_CINEMA to stringResource(R.string.settings_theme_emerald_cinema),
                   AppThemeMode.VIOLET_NIGHT to stringResource(R.string.settings_theme_violet),
                   AppThemeMode.OCEAN_CALM to stringResource(R.string.settings_theme_ocean),
+                  // 1.0.13 (Phase 3): the four sample directions.
+                  AppThemeMode.ROYAL_CINEMA to
+                    stringResource(R.string.settings_theme_royal_cinema),
+                  AppThemeMode.NEON_TOKYO to
+                    stringResource(R.string.settings_theme_neon_tokyo),
+                  AppThemeMode.GLASS_LIGHT to
+                    stringResource(R.string.settings_theme_glass_light),
+                  AppThemeMode.MANGA to stringResource(R.string.settings_theme_manga),
                 ),
               selected = settings.themeMode,
               onSelect = viewModel::setThemeMode,
@@ -750,8 +760,9 @@ private fun <T> SettingsSegmentedRow(
 
 /**
  * 1.0.12: theme picker as a wrapping chip grid (seven themes — a
- * segmented row would squeeze each label). Each chip shows the theme's
- * accent dot, so the choice is visible at a glance. Switching applies
+ * segmented row would squeeze each label). 1.0.13: eleven themes now,
+ * each chip shows the theme's accent + accent2 dots, so the choice is
+ * visible at a glance. Switching applies
  * app-wide immediately through the same ThemeViewModel/settings flow
  * as before (MainActivity reads `settings.themeMode`).
  */
@@ -813,12 +824,26 @@ private fun SettingsThemeGrid(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            Box(
-              modifier =
-                Modifier.size(10.dp)
-                  .clip(CircleShape)
-                  .background(themePreviewAccent(value)),
-            )
+            // 1.0.13: two dots — the theme's accent + its accent2 —
+            // so the choice reads at a glance (e.g. emerald + crimson
+            // for Royal, cyan + pink for Neon).
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+              Box(
+                modifier =
+                  Modifier.size(10.dp)
+                    .clip(CircleShape)
+                    .background(themePreviewAccent(value)),
+              )
+              Box(
+                modifier =
+                  Modifier.size(7.dp)
+                    .clip(CircleShape)
+                    .background(themePreviewSecondary(value)),
+              )
+            }
             Text(
               text = label,
               style =
