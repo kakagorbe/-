@@ -87,6 +87,7 @@ import com.example.ui.home.components.rememberPosterPlaceholderPainter
 import com.example.ui.home.components.rememberNeonPulseAlpha
 import com.example.ui.home.components.tilt3DCard
 import com.example.ui.home.components.toPersianNumber
+import com.example.ui.home.components.toPersianDigitsString
 import com.example.ui.theme.LocalMehrColors
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -1174,6 +1175,45 @@ private fun formatCountdownDuration(timeUntilSec: Long): String {
       stringResource(R.string.details_countdown_hours_only, toPersianNumber(hours))
     else ->
       stringResource(R.string.details_countdown_minutes_only, toPersianNumber(minutes))
+  }
+}
+
+/**
+ * 1.0.5: studio row — the animation studio the source reports for this
+ * anime ([Anime.studioName], already mapped from the details query).
+ * Hidden when unknown.
+ */
+@Composable
+fun DetailsStudioRow(
+  studioName: String,
+  modifier: Modifier = Modifier,
+) {
+  if (studioName.isBlank()) return
+  val mehrColors = LocalMehrColors.current
+  Surface(
+    modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    shape = RoundedCornerShape(20.dp),
+    color = mehrColors.glassSurface,
+    border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.4f)),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = stringResource(R.string.details_studio_label),
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+      Text(
+        text = studioName,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
   }
 }
 
