@@ -3,6 +3,10 @@ package com.example.data.remote.streaming
 import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.common.fetchTextCancellable
 import com.example.data.remote.common.safeNetworkCall
+import com.example.domain.model.Anime
+import com.example.domain.model.AnimeFormat
+import com.example.domain.model.AnimeStatus
+import com.example.domain.model.Episode
 import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -52,6 +56,16 @@ import org.json.JSONObject
  * so a stuck request is actually interrupted when the caller times out
  * (the old blocking execute() had no suspension point, so the 45 s resolve
  * cap could never fire mid-request).
+ *
+ * 1.0.9: home feed — the site's `/wp-json/app/v1/home` endpoint
+ * (verified live 2026-12-02) returns curated sections (featured,
+ * latest_episodes, popular_week, by_type) with the same item shape as
+ * search results. [fetchHome] is the Home fallback when AniList is
+ * unreachable from the user's network: its items map to domain [Anime]
+ * with negative ids (see [AnimexHomeItem.toDomainAnime]) so they can
+ * never collide with AniList ids, and [fetchItemDetails] rebuilds the
+ * details page for one such id. Only the three sections above are used;
+ * the other home keys (spotlight, schedule) are not read.
  */
 data class AnimexSearchResult(
   val id: Int,
@@ -62,6 +76,42 @@ data class AnimexSearchResult(
   val subStatus: String?,
   val episodesAired: Int?,
   val seasons: Int?,
+)
+
+/**
+ * 1.0.9: one item of the `/wp-json/app/v1/home` feed (or of
+ * `/wp-json/app/v1/items/{id}`). Same fields as a search result, plus
+ * the home-only ones ([malRate], [episodesTotal], [airingStatus],
+ * [backdrop], [synopsis], [latestEpisode]). `airing_status` is either
+ * the Persian "در حال پخش" or empty (verified live 2026-12-02);
+ * `episodes_total` is absent from list responses and only sometimes
+ * present on the single-item response.
+ */
+data class AnimexHomeItem(
+  val id: Int,
+  val type: String,
+  val slug: String?,
+  val title: String,
+  val titleFa: String,
+  val poster: String?,
+  val year: Int?,
+  val genres: List<String>,
+  val malRate: Double?,
+  val episodesAired: Int?,
+  val episodesTotal: Int?,
+  val seasons: Int?,
+  val airingStatus: String,
+  val subStatus: String?,
+  val backdrop: String?,
+  val synopsis: String?,
+  val latestEpisode: Int?,
+)
+
+/** 1.0.9: the three home sections the fallback uses (see [AnimexApiClient.fetchHome]). */
+data class AnimexHome(
+  val featured: List<AnimexHomeItem>,
+  val latestEpisodes: List<AnimexHomeItem>,
+  val popularWeek: List<AnimexHomeItem>,
 )
 
 data class AnimexEpisodeEntry(
@@ -246,6 +296,84 @@ class AnimexApiClient(
         }
       }
     }
+
+  /**
+   * 1.0.9: the curated home feed (`GET $ANIMEX_BASE/wp-json/app/v1/home`,
+   * verified live 2026-12-02). One small JSON with the same item shape as
+   * search results: `featured` (8), `latest_episodes` (20),
+   * `popular_week` (20), plus `by_type` (not read). Never throws:
+   * any failure is a [NetworkResult.Error] and the caller (Home
+   * fallback) treats it as "sources unreachable too".
+   */
+  suspend fun fetchHome(): NetworkResult<AnimexHome> =
+    withContext(Dispatchers.IO) {
+      safeNetworkCall {
+        val root = JSONObject(fetchText("$ANIMEX_BASE/wp-json/app/v1/home"))
+        val data = root.optJSONObject("data") ?: JSONObject()
+        AnimexHome(
+          featured = parseHomeItems(data.optJSONArray("featured")),
+          latestEpisodes = parseHomeItems(data.optJSONArray("latest_episodes")),
+          popularWeek = parseHomeItems(data.optJSONArray("popular_week")),
+        )
+      }
+    }
+
+  /**
+   * 1.0.9: full item for the details page of a fallback (negative-id)
+   * home item (`GET $ANIMEX_BASE/wp-json/app/v1/items/{id}`, verified
+   * live 2026-12-02). Same fields as a home item, plus `episodes_total`
+   * when the server sends it. Never throws: see [fetchHome].
+   */
+  suspend fun fetchItemDetails(itemId: Int): NetworkResult<AnimexHomeItem> =
+    withContext(Dispatchers.IO) {
+      safeNetworkCall {
+        val root = JSONObject(fetchText("$ANIMEX_BASE/wp-json/app/v1/items/$itemId"))
+        val data = root.optJSONObject("data") ?: JSONObject()
+        parseHomeItem(data)
+          ?: throw NoSuchElementException("Animex item $itemId not found.")
+      }
+    }
+
+  private fun parseHomeItems(array: JSONArray?): List<AnimexHomeItem> {
+    if (array == null) return emptyList()
+    return buildList {
+      for (i in 0 until array.length()) {
+        val item = array.optJSONObject(i)?.let(::parseHomeItem) ?: continue
+        add(item)
+      }
+    }
+  }
+
+  private fun parseHomeItem(obj: JSONObject): AnimexHomeItem? {
+    val id = obj.optInt("id", 0)
+    if (id == 0) return null
+    val genres = ArrayList<String>()
+    val genresArray = obj.optJSONArray("genres")
+    if (genresArray != null) {
+      for (i in 0 until genresArray.length()) {
+        genresArray.optString(i).takeIf { it.isNotBlank() }?.let(genres::add)
+      }
+    }
+    return AnimexHomeItem(
+      id = id,
+      type = obj.optString("type"),
+      slug = obj.optString("slug").takeIf { it.isNotBlank() },
+      title = obj.optString("title"),
+      titleFa = obj.optString("title_fa"),
+      poster = obj.optString("poster").takeIf { it.isNotBlank() },
+      year = obj.optInt("year").takeIf { it != 0 },
+      genres = genres,
+      malRate = if (obj.isNull("mal_rate")) null else obj.optDouble("mal_rate"),
+      episodesAired = obj.optInt("episodes_aired").takeIf { it != 0 },
+      episodesTotal = obj.optInt("episodes_total").takeIf { it != 0 },
+      seasons = obj.optInt("seasons").takeIf { it != 0 },
+      airingStatus = obj.optString("airing_status"),
+      subStatus = obj.optString("sub_status").takeIf { it.isNotBlank() },
+      backdrop = obj.optString("backdrop").takeIf { it.isNotBlank() },
+      synopsis = obj.optString("synopsis").takeIf { it.isNotBlank() },
+      latestEpisode = obj.optInt("latest_episode").takeIf { it != 0 },
+    )
+  }
 
   /**
    * Fetches all episode entries of one item. When [preferredSeason] is
@@ -449,3 +577,55 @@ private fun animexQualityRank(qualityLabel: String): Int =
     qualityLabel.contains("2160") || qualityLabel.contains("4k", ignoreCase = true) -> 0
     else -> 0
   }
+
+/**
+ * 1.0.9: maps a home-feed item to a domain [Anime] for the Home fallback.
+ *
+ * The id is NEGATED: Animex ids are positive WordPress ids that could
+ * collide with AniList ids, and a negative id can never be a real AniList
+ * id — the repository recognises it and rebuilds details from Animex
+ * instead of asking AniList. Nothing is guessed: [Anime.format] stays
+ * UNKNOWN (the feed does not say TV vs movie), [Anime.episodesCount] is
+ * the aired count when no total is known, and the episode list is exactly
+ * the aired episodes (all [Episode.isAired] — the feed only lists aired
+ * ones). The Persian title joins [Anime.synonyms] so episode resolve can
+ * match it against the Persian-titled sources. No dub: the feed's
+ * `is_dubbed` flag is ignored, like everywhere else (dub was removed
+ * in 1.0.2); only soft-sub entries are ever resolved at tap time.
+ */
+fun AnimexHomeItem.toDomainAnime(): Anime {
+  val aired = episodesAired ?: 0
+  val domainId = -id
+  val display = titleFa.takeIf { it.isNotBlank() } ?: title
+  return Anime(
+    id = domainId,
+    romajiTitle = title,
+    englishTitle = title.takeIf { it.isNotBlank() },
+    nativeTitle = null,
+    displayTitle = display,
+    synonyms =
+      listOf(titleFa).filter { it.isNotBlank() && it != title },
+    description = synopsis,
+    format = AnimeFormat.UNKNOWN,
+    status =
+      if (airingStatus.contains("در حال پخش")) AnimeStatus.RELEASING
+      else AnimeStatus.UNKNOWN,
+    episodesCount = episodesTotal ?: episodesAired,
+    seasonYear = year,
+    averageScore = malRate?.let { (it * 10).toInt().coerceIn(0, 100) },
+    genres = genres,
+    coverImageUrl = poster,
+    bannerImageUrl = backdrop,
+    episodes =
+      (1..aired).map { number ->
+        Episode(
+          animeId = domainId,
+          episodeNumber = number,
+          // Same as the AniList mapper: no per-episode title is known,
+          // so the title stays blank and the UI shows "قسمت N".
+          title = "",
+          isAired = true,
+        )
+      },
+  )
+}
