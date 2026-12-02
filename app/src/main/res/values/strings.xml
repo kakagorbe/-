@@ -197,6 +197,10 @@
     <string name="settings_theme_emerald_cinema">زمردی سینمایی</string>
     <string name="settings_theme_violet">بنفش شبانه</string>
     <string name="settings_theme_ocean">اقیانوس آرام</string>
+    <string name="settings_theme_royal_cinema">سینمای سلطنتی</string>
+    <string name="settings_theme_neon_tokyo">نئون توکیو</string>
+    <string name="settings_theme_glass_light">شیشه و نور</string>
+    <string name="settings_theme_manga">مانگا</string>
 
     <string name="settings_label_font">فونت رابط کاربری</string>
     <string name="settings_label_language">زبان</string>
