@@ -10,7 +10,16 @@ enum class AppThemeMode(val storageKey: String) {
   GOLD("gold"),
   EMERALD_CINEMA("emerald_cinema"),
   VIOLET_NIGHT("violet_night"),
-  OCEAN_CALM("ocean_calm");
+  OCEAN_CALM("ocean_calm"),
+  // 1.0.13 (Phase 3): the four sample directions as themes — Royal
+  // Cinema is the upgraded main-theme language; Neon Tokyo, Glass &
+  // Light and Black-White Manga are the other three directions.
+  // 11 themes total; storage keys are new, so no existing saved
+  // theme can collide with them.
+  ROYAL_CINEMA("royal_cinema"),
+  NEON_TOKYO("neon_tokyo"),
+  GLASS_LIGHT("glass_light"),
+  MANGA("manga");
 
   companion object {
     fun fromStorageKey(value: String?): AppThemeMode =
