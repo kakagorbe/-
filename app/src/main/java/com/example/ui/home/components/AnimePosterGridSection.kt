@@ -43,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
@@ -59,6 +60,8 @@ import com.example.R
 import com.example.domain.model.Anime
 import com.example.domain.model.AnimeStatus
 import com.example.ui.theme.LocalMehrColors
+import com.example.ui.theme.HeroFrame
+import com.example.ui.theme.LocalMehrThemeStyle
 
 /**
  * Shared poster placeholder/error/fallback painter: a flat surface tone shown
@@ -214,7 +217,27 @@ fun AnimePosterGridCard(
   onRemoveClick: (() -> Unit)? = null,
 ) {
   val mehrColors = LocalMehrColors.current
-  val posterShape = RoundedCornerShape(16.dp)
+  // 1.0.13 (Phase 3): poster frame per theme — gold (Royal /
+  // Emerald Cinema / Blend / Gold), glow (Crimson / Neon), glass
+  // white (Violet / Glass), thick white + red shadow (Manga).
+  val themeStyle = LocalMehrThemeStyle.current
+  val posterShape = themeStyle.posterShape
+  val posterBorder =
+    when (themeStyle.heroFrame) {
+      HeroFrame.DOUBLE_GOLD ->
+        BorderStroke(1.dp, mehrColors.goldAccent.copy(alpha = 0.6f))
+      HeroFrame.CLIPPED ->
+        BorderStroke(
+          1.dp,
+          (themeStyle.glowColor ?: MaterialTheme.colorScheme.primary).copy(alpha = 0.8f),
+        )
+      HeroFrame.GLASS ->
+        BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
+      HeroFrame.THICK_WHITE ->
+        BorderStroke(1.6.dp, Color.White)
+      HeroFrame.NONE ->
+        BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.36f))
+    }
   val interactionSource = remember { MutableInteractionSource() }
 
   Column(
@@ -243,10 +266,23 @@ fun AnimePosterGridCard(
             sharedKey = sharedKey,
             sharedTransitionScope = sharedTransitionScope,
             animatedVisibilityScope = animatedVisibilityScope,
+          )
+          // Manga sticker: red-tinted shadow under the poster.
+          .then(
+            if (themeStyle.heroFrame == HeroFrame.THICK_WHITE) {
+              Modifier.shadow(
+                elevation = 6.dp,
+                shape = posterShape,
+                spotColor = Color(0xFFE62E2E),
+                ambientColor = Color(0xFFE62E2E),
+              )
+            } else {
+              Modifier
+            }
           ),
       shape = posterShape,
       color = MaterialTheme.colorScheme.surfaceContainerLow,
-      border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.36f)),
+      border = posterBorder,
     ) {
       Box(modifier = Modifier.fillMaxSize()) {
         val posterPlaceholder = rememberPosterPlaceholderPainter()
