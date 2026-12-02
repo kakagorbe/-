@@ -233,6 +233,10 @@ fun DetailsScreen(
           PlayerQualityOption(
             url = link.url,
             qualityLabel = link.qualityLabel,
+            // 1.0.10: the per-quality subtitle file (Filmjoo) rides
+            // with the option so the player can hand it to an
+            // external player; null for Animex / Bolbol / local.
+            subtitleUrl = link.subtitleUrl,
             referer = link.headers["Referer"].orEmpty(),
             userAgent =
               link.headers["User-Agent"].orEmpty().ifBlank {
@@ -256,8 +260,9 @@ fun DetailsScreen(
           // 1.0.2: dub removed — playback is always Persian subtitle.
           audioType = StreamAudioType.PERSIAN_SUB,
           // 1.0.2: source names are never shown in the UI; the player keeps
-          // the value only as an internal extra (empty here).
-          sourceName = "",
+          // the value only as an internal extra (the active source of
+          // these links, so its source-level fallback can exclude it).
+          sourceName = resolved.result.activeSource.persianName,
           initialPositionMs = initialPositionMs,
           qualityOptions = qualityOptions,
           preferredQualityLabel = preferredQualityLabel,
@@ -286,8 +291,8 @@ fun DetailsScreen(
             context = context,
             url = embedLink.url,
             title = "${resolved.anime.displayTitle} - $resolvedEpisodeTitle",
-            // 1.0.2: no source name in the UI.
-            sourceName = "",
+            // 1.0.2: no source name in the UI (internal extra only).
+            sourceName = embedLink.source.persianName,
             referer = embedLink.headers["Referer"].orEmpty(),
           )
         )
@@ -394,8 +399,11 @@ fun DetailsScreen(
                 viewModel.toggleWatchlist()
               },
               onShareClick = {
-                val aniListUrl = "https://anilist.co/anime/${anime.id}"
-                val shareBody = context.getString(R.string.details_share_text, anime.displayTitle, aniListUrl)
+                // 1.0.10: no external catalogue link any more — source
+                // anime have negative ids, so an anilist.co/anime/<id>
+                // URL would be a dead link. The share is just the
+                // title + app name (details_share_text is 1-arg now).
+                val shareBody = context.getString(R.string.details_share_text, anime.displayTitle)
                 val sendIntent =
                   Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
@@ -593,8 +601,9 @@ fun DetailsScreen(
               failedState.anime.englishTitle?.takeIf { it.isNotBlank() }
                 ?: failedState.anime.romajiTitle
             )
-          // Filmjoo's site search — Delfan has no verified endpoint.
-          // The base URL is internal routing only; no source name is shown.
+          // The site search of the first playback source, as the
+          // ad-free fallback. The base URL is internal routing only;
+          // no source name is shown.
           val url = "${StreamingSource.FILMJOO.baseUrl}/?s=$query"
           viewModel.clearResolutionState()
           val failedEpTitle =
@@ -609,7 +618,9 @@ fun DetailsScreen(
               context = context,
               url = url,
               title = "${failedState.anime.displayTitle} - $failedEpTitle",
-              sourceName = "",
+              // 1.0.2: no source name in the UI (internal extra only;
+              // this fallback URL is the first source's own site search).
+              sourceName = StreamingSource.FILMJOO.persianName,
               referer = StreamingSource.FILMJOO.baseUrl,
             )
           )
