@@ -77,9 +77,18 @@ data class UserSettings(
   val numberFormatMode: NumberFormatMode = NumberFormatMode.AUTO,
   val defaultQuality: DefaultStreamQuality = DefaultStreamQuality.Q720P,
   val autoPlayNextEpisode: Boolean = true,
+  // 1.0.5 (group E): auto-skip openings/endings in the player. Off by
+  // default: skipping without asking would surprise users who watch the
+  // songs. Read by PlayerActivity; toggled from the player's more menu
+  // (Settings UI toggle is group H's, on the same field).
+  val autoSkipOpenings: Boolean = false,
   val enableSubtitlesByDefault: Boolean = true,
   val dataSaverEnabled: Boolean = false,
-  val notificationsEnabled: Boolean = true,
+  // 1.0.5 (group H): per-source playback toggles. Generic, no brand names;
+  // wired into probeProviders in wave 2 (group J).
+  val playbackSource1Enabled: Boolean = true,
+  val playbackSource2Enabled: Boolean = true,
+  val playbackSource3Enabled: Boolean = true,
   val subtitleFontSizeSp: Float = 18f,
   val playbackSpeed: Float = 1.0f,
   val subtitleTextColorName: String = "WHITE",
