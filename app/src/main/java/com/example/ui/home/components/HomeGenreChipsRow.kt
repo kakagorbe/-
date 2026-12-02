@@ -49,7 +49,7 @@ fun HomeGenreChipsRow(
 /**
  * 1.0.2 — multi-select variant for Browse: several genres can be selected
  * at once; tapping a selected genre again deselects it, and tapping the
- * "All" chip (aniListGenre == null) clears the whole selection. An empty
+ * "All" chip (genreName == null) clears the whole selection. An empty
  * set means "all genres". The single-select overload above is unchanged
  * and still used by the home genre row.
  */
@@ -87,7 +87,7 @@ private fun HomeGenreChipsRowContent(
     horizontalArrangement = Arrangement.spacedBy(8.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    items(items = genres, key = { it.aniListGenre ?: "all" }) { genre ->
+    items(items = genres, key = { it.genreName ?: "all" }) { genre ->
       val selected = isSelected(genre)
       val chipShape = RoundedCornerShape(100.dp)
 
@@ -128,7 +128,7 @@ private fun HomeGenreChipsRowContent(
               }
             )
             .clickable { onGenreClick(genre) }
-            .testTag("genre_chip_${genre.aniListGenre ?: "all"}"),
+            .testTag("genre_chip_${genre.genreName ?: "all"}"),
         shape = chipShape,
         color = containerColor,
         border =
@@ -140,7 +140,9 @@ private fun HomeGenreChipsRowContent(
           contentAlignment = Alignment.Center,
         ) {
           Text(
-            text = stringResource(genre.labelRes),
+            // Server-fetched genres carry the Persian name itself
+            // (customLabel); the static list uses its string resource.
+            text = genre.customLabel ?: genre.labelRes?.let { stringResource(it) }.orEmpty(),
             style =
               MaterialTheme.typography.labelLarge.copy(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
