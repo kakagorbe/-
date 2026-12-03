@@ -593,9 +593,11 @@
     <!-- 1.0.35: sex-video (18+ movies) -->
     <string name="sex_video_trending">Most viewed 18+ movies</string>
     <string name="sex_video_newest">Newest 18+ movies</string>
+    <string name="sex_video_full_video">full video 18+</string>
     <string name="adult_search_tab_hentai">Hentai</string>
     <string name="adult_search_tab_sex_video">18+ Movies</string>
     <string name="adult_search_filter_country">Country</string>
     <string name="adult_search_filter_country_search_hint">Search countries…</string>
+    <string name="adult_search_filter_source">Source</string>
     <string name="adult_search_no_countries">No country found</string>
 </resources>
