@@ -11,6 +11,8 @@ import com.example.data.remote.adult.HStreamApiClient
 import com.example.data.remote.adult.HanimeApiClient
 import com.example.data.remote.adult.HanimeWebSigner
 import com.example.data.remote.adult.HentaiMamaApiClient
+import com.example.data.remote.adult.SexVideoApiClient
+import com.example.data.remote.adult.SexVideoResolver
 import com.example.data.remote.adult.WatchHentaiApiClient
 import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
@@ -38,6 +40,7 @@ import com.example.domain.model.PagedAnimeResult
 import com.example.domain.repository.AnimeRepository
 import com.example.domain.repository.AnimeRepository.AdultHomeFeeds
 import com.example.domain.repository.AnimeRepository.SourceHomeFeeds
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -78,6 +81,11 @@ class AnimeRepositoryImpl(
   // chain simply skips those sources (see [adultResolver]).
   private val hentaiMamaApiClient: HentaiMamaApiClient? = null,
   private val hStreamApiClient: HStreamApiClient? = null,
+  // 1.0.35: sex-video sources (Pornhub -> RedTube -> Eporner ->
+  // XVideos -> XNXX -> xHamster). Same nullable-optional pattern;
+  // the cache dir backs the sex-video registry (see [adultResolver]).
+  private val sexVideoApiClient: SexVideoApiClient? = null,
+  private val streamingCacheDir: File? = null,
 ) : AnimeRepository {
 
   // 1.0.10: in-memory cache of the last successful home feeds (5 min).
@@ -95,7 +103,15 @@ class AnimeRepositoryImpl(
     val watchHentai = watchHentaiApiClient
     val signer = hanimeSigner
     if (hanime == null || watchHentai == null || signer == null) null
-    else AdultResolver(hanime, watchHentai, signer, hentaiMamaApiClient, hStreamApiClient)
+    else {
+      // 1.0.35: the sex-video resolver is built here too (same lazy,
+      // same null-safety): without its client or cache dir the adult
+      // resolver still works — only the sex-video functions degrade.
+      val sexVideoResolver =
+        if (sexVideoApiClient == null || streamingCacheDir == null) null
+        else SexVideoResolver(sexVideoApiClient, streamingCacheDir)
+      AdultResolver(hanime, watchHentai, signer, hentaiMamaApiClient, hStreamApiClient, sexVideoResolver)
+    }
   }
 
   // 1.0.10: Filmjoo search hits by mediaId, so [filmjooDetails] can build
@@ -626,16 +642,33 @@ class AnimeRepositoryImpl(
       ?: return NetworkResult.Error(
         NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
       )
-    return when (val result = resolver.fetchFeeds()) {
-      is NetworkResult.Success ->
-        NetworkResult.Success(
-          AdultHomeFeeds(
-            trending = result.data.trending,
-            newest = result.data.newest,
-          )
-        )
-      is NetworkResult.Error -> NetworkResult.Error(result.failure)
+    // 1.0.35: the Hanime feeds and the sex-video feeds load in
+    // parallel and merge here. Each side fails independently: a
+    // sex-video failure leaves the hentai rows intact (and vice
+    // versa) — only a failure on BOTH sides is an error.
+    val hanimeResult: NetworkResult<com.example.data.remote.adult.AdultFeeds>
+    val sexVideoResult: NetworkResult<com.example.data.remote.adult.SexVideoHomeFeeds>
+    coroutineScope {
+      val hanimeDeferred = async { resolver.fetchFeeds() }
+      val sexVideoDeferred = async { resolver.fetchSexVideoFeeds() }
+      hanimeResult = hanimeDeferred.await()
+      sexVideoResult = sexVideoDeferred.await()
     }
+    if (hanimeResult is NetworkResult.Error && sexVideoResult is NetworkResult.Error) {
+      return NetworkResult.Error(hanimeResult.failure)
+    }
+    val hanimeFeeds =
+      (hanimeResult as? NetworkResult.Success)?.data
+    val sexVideoFeeds =
+      (sexVideoResult as? NetworkResult.Success)?.data
+    return NetworkResult.Success(
+      AdultHomeFeeds(
+        trending = hanimeFeeds?.trending ?: emptyList(),
+        newest = hanimeFeeds?.newest ?: emptyList(),
+        sexVideoTrending = sexVideoFeeds?.trending ?: emptyList(),
+        sexVideoNewest = sexVideoFeeds?.newest ?: emptyList(),
+      ),
+    )
   }
 
   override suspend fun getAdultSectionFeeds(): NetworkResult<AdultHomeFeeds> {
@@ -643,16 +676,44 @@ class AnimeRepositoryImpl(
       ?: return NetworkResult.Error(
         NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
       )
-    return when (val result = resolver.fetchFullFeeds()) {
-      is NetworkResult.Success ->
-        NetworkResult.Success(
-          AdultHomeFeeds(
-            trending = result.data.trending,
-            newest = result.data.newest,
-          )
-        )
-      is NetworkResult.Error -> NetworkResult.Error(result.failure)
+    // 1.0.35: same merge as [getAdultFeeds] (the sex-video feeds are
+    // already the full 30-item lists; the section pages slice them
+    // client-side, exactly like the Hanime full feeds).
+    val hanimeResult: NetworkResult<com.example.data.remote.adult.AdultFeeds>
+    val sexVideoResult: NetworkResult<com.example.data.remote.adult.SexVideoHomeFeeds>
+    coroutineScope {
+      val hanimeDeferred = async { resolver.fetchFullFeeds() }
+      val sexVideoDeferred = async { resolver.fetchSexVideoFeeds() }
+      hanimeResult = hanimeDeferred.await()
+      sexVideoResult = sexVideoDeferred.await()
     }
+    if (hanimeResult is NetworkResult.Error && sexVideoResult is NetworkResult.Error) {
+      return NetworkResult.Error(hanimeResult.failure)
+    }
+    val hanimeFeeds =
+      (hanimeResult as? NetworkResult.Success)?.data
+    val sexVideoFeeds =
+      (sexVideoResult as? NetworkResult.Success)?.data
+    return NetworkResult.Success(
+      AdultHomeFeeds(
+        trending = hanimeFeeds?.trending ?: emptyList(),
+        newest = hanimeFeeds?.newest ?: emptyList(),
+        sexVideoTrending = sexVideoFeeds?.trending ?: emptyList(),
+        sexVideoNewest = sexVideoFeeds?.newest ?: emptyList(),
+      ),
+    )
+  }
+
+  override suspend fun searchSexVideoCatalog(
+    query: String,
+    genres: Set<String>,
+    countries: Set<String>,
+  ): NetworkResult<com.example.data.remote.adult.SexVideoSearchOutcome> {
+    val resolver = adultResolver
+      ?: return NetworkResult.Error(
+        NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
+      )
+    return resolver.searchSexVideo(query = query, genres = genres, countries = countries)
   }
 
   override suspend fun searchAdultCatalog(
@@ -684,6 +745,9 @@ class AnimeRepositoryImpl(
       SourceIds.SourceKind.HANIME ->
         adultResolver?.fetchDetails(animeId)
           ?: NetworkResult.Error(NetworkFailure.NotFound())
+      SourceIds.SourceKind.SEXVIDEO ->
+        adultResolver?.fetchSexVideoDetails(animeId)
+          ?: NetworkResult.Error(NetworkFailure.NotFound())
       SourceIds.SourceKind.LEGACY_ANILIST -> legacyDetails(animeId)
       null -> NetworkResult.Error(NetworkFailure.NotFound())
     }
@@ -696,7 +760,10 @@ class AnimeRepositoryImpl(
     // AniList is gone). Adult ids have no franchise search: the
     // Hanime catalog is grouped separately (AdultResolver) and its
     // titles must never be searched as normal anime.
-    if (SourceIds.kindOf(animeId) == SourceIds.SourceKind.HANIME) {
+    if (
+      SourceIds.kindOf(animeId) == SourceIds.SourceKind.HANIME ||
+        SourceIds.kindOf(animeId) == SourceIds.SourceKind.SEXVIDEO
+    ) {
       return NetworkResult.Success(emptyList())
     }
     // 1.0.30: a throw from the details lookup used to propagate out
@@ -784,7 +851,10 @@ class AnimeRepositoryImpl(
    * list: adult titles are never searched as normal anime.
    */
   override suspend fun getSimilarAnime(animeId: Int): NetworkResult<List<Anime>> {
-    if (SourceIds.kindOf(animeId) == SourceIds.SourceKind.HANIME) {
+    if (
+      SourceIds.kindOf(animeId) == SourceIds.SourceKind.HANIME ||
+        SourceIds.kindOf(animeId) == SourceIds.SourceKind.SEXVIDEO
+    ) {
       return NetworkResult.Success(emptyList())
     }
     val base =
@@ -1539,9 +1609,13 @@ class AnimeRepositoryImpl(
     excludedSources: Set<StreamingSource>,
   ): NetworkResult<ResolvedStreamsResult> {
     // 1.0.17: adult ids never go through the normal fallback resolver —
-    // the adult resolver (Hanime + WatchHentai fallback) owns them.
+    // the adult resolver (Hanime + WatchHentai fallback, and 1.0.35
+    // the sex-video resolver) owns them.
     val result: NetworkResult<ResolvedStreamsResult> =
-      if (SourceIds.kindOf(anime.id) == SourceIds.SourceKind.HANIME) {
+      if (
+        SourceIds.kindOf(anime.id) == SourceIds.SourceKind.HANIME ||
+          SourceIds.kindOf(anime.id) == SourceIds.SourceKind.SEXVIDEO
+      ) {
         // 1.0.22: forward the player's exclusion — the adult branch used
         // to drop it, so a failed Hanime re-resolve handed Hanime back
         // again and the player gave up with the error card.
