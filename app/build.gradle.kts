@@ -21,17 +21,20 @@ listOf("logo_header", "logo_splash").forEach { name ->
   }
 }
 
-// Release: the launcher icon is the Robin portrait (ic_launcher_robin.webp.b64,
-// 192px WebP) because the push route cannot store raw binary. It is installed
-// as a LEGACY mipmap icon (mipmap-xxxhdpi/ic_launcher.png +
-// ic_launcher_round.png) so the whole portrait fills the launcher shape
-// instead of being shrunk into a small circle by the adaptive-icon layers.
+// 1.0.27: the launcher icon is Amin's catgirl picture
+// (ic_launcher_catgirl.webp.b64, 192px WebP — the whole picture on a dark
+// purple background, with margins so the launcher's circle/squircle mask
+// never cuts the face or the ears) because the push route cannot store raw
+// binary. It is installed as a LEGACY mipmap icon
+// (mipmap-xxxhdpi/ic_launcher.png + ic_launcher_round.png) so the whole
+// picture fills the launcher shape instead of being shrunk into a small
+// circle by the adaptive-icon layers.
 // The adaptive-icon XMLs (mipmap-anydpi-v26) and the old template legacy
 // webp files are deleted at configuration time so the resource merger sees
 // exactly one ic_launcher / ic_launcher_round.
-val robinIconEncoded = file("ic_launcher_robin.webp.b64")
-if (robinIconEncoded.exists()) {
-  val iconBytes = Base64.getDecoder().decode(robinIconEncoded.readText().trim())
+val catgirlIconEncoded = file("ic_launcher_catgirl.webp.b64")
+if (catgirlIconEncoded.exists()) {
+  val iconBytes = Base64.getDecoder().decode(catgirlIconEncoded.readText().trim())
   val xxxhdpi = file("src/main/res/mipmap-xxxhdpi")
   xxxhdpi.mkdirs()
   File(xxxhdpi, "ic_launcher.png").writeBytes(iconBytes)
@@ -85,7 +88,7 @@ android {
     applicationId = "com.mehranime.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 27
+    versionCode = 28
     versionName = "1.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
