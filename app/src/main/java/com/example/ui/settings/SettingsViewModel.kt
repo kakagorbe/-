@@ -215,6 +215,12 @@ class SettingsViewModel(
     viewModelScope.launch { settingsRepository.updateBackupProxySelection(selection.trim()) }
   }
 
+  // 1.0.43: automatic VPN detection — MainShell picks the flip up
+  // into the holder (and clears the bypass when it turns OFF).
+  fun setAutoDetectVpn(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.updateAutoDetectVpn(enabled) }
+  }
+
   /**
    * 1.0.41: loads the picked country's backup list — the cached file
    * first (instant, offline), then a network refresh when asked or
