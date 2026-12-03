@@ -133,26 +133,22 @@ fun Modifier.tilt3DCard(
 }
 
 /**
- * Liquid Morph SharedElementTransition modifier when SharedTransitionScope & AnimatedVisibilityScope
- * are available, with stable semantic tagging fallback.
+ * 1.0.37 (crash fix): the poster morph is OFF. `Modifier.sharedElement()`
+ * on posters inside lazy lists under a `SharedTransitionLayout` crashes
+ * Compose UI 1.7.2 (BOM 2024.09.00) with `IllegalStateException:
+ * Placement happened before lookahead` (Google issue 336140982 — the
+ * LazyColumn case is fixed only in UI 1.8.0) whenever the list scrolls
+ * or appends items while a shared element is placed. The friend's phone
+ * hit it within a minute of first launch on 1.0.36. The signature is
+ * kept so all call sites compile unchanged; the scopes are now ignored
+ * and the poster is just the tagged plain modifier. Navigation still
+ * works — only the morph animation is gone.
  */
 fun Modifier.liquidMorphPoster(
   sharedKey: String,
   sharedTransitionScope: SharedTransitionScope? = null,
   animatedVisibilityScope: AnimatedVisibilityScope? = null,
-): Modifier = composed {
-  val tagged = this.semantics { testTag = "poster_shared_element_$sharedKey" }
-  if (sharedTransitionScope != null && animatedVisibilityScope != null) {
-    with(sharedTransitionScope) {
-      tagged.sharedElement(
-        state = rememberSharedContentState(key = sharedKey),
-        animatedVisibilityScope = animatedVisibilityScope,
-      )
-    }
-  } else {
-    tagged
-  }
-}
+): Modifier = this.semantics { testTag = "poster_shared_element_$sharedKey" }
 
 fun Modifier.liquidMorphPosterPlaceholder(animeId: Int): Modifier =
   this.semantics { testTag = "poster_shared_element_$animeId" }
