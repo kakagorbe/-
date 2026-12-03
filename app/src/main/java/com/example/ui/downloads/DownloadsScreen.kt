@@ -1,5 +1,6 @@
 package com.example.ui.downloads
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -24,6 +25,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
@@ -59,6 +62,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.download.detectContainerOf
 import com.example.domain.model.DownloadExportFailure
 import com.example.domain.model.DownloadExportResult
 import com.example.domain.model.DownloadItem
@@ -156,6 +160,58 @@ fun DownloadsScreen(
             )
           ),
       ).apply { addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+    )
+  }
+
+  // 1.0.32: play a finished download in an external player (MX Player
+  // / VLC / mpv-android, via the system chooser) — same intent pattern
+  // as PlayerActivity.openWithExternalPlayer for a local file: the
+  // container is sniffed from the file's own bytes, not its name, and
+  // the subtitle track is inside the file, so no "subs" extras. The
+  // private file is the source, so this works no matter where the
+  // export copy lives (public Downloads or the custom folder).
+  fun playWithExternalPlayer(item: DownloadItem) {
+    val file = item.localFilePath?.let(::File)?.takeIf { it.exists() }
+    if (file == null) {
+      missingFileItem = item
+      return
+    }
+    val uri =
+      FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val intent =
+      Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, detectContainerOf(file)?.mimeType ?: "video/*")
+        putExtra("title", "${item.animeTitle} - ${item.episodeTitle}")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+    try {
+      context.startActivity(
+        Intent.createChooser(intent, context.getString(R.string.player_external_player))
+      )
+    } catch (e: ActivityNotFoundException) {
+      toastState.show(context.getString(R.string.player_external_player_not_found))
+    }
+  }
+
+  // 1.0.32: share a finished download (video file) with any app — same
+  // private file as the external player, so the custom-folder choice
+  // does not matter here either.
+  fun shareDownloadedFile(item: DownloadItem) {
+    val file = item.localFilePath?.let(::File)?.takeIf { it.exists() }
+    if (file == null) {
+      missingFileItem = item
+      return
+    }
+    val uri =
+      FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val intent =
+      Intent(Intent.ACTION_SEND).apply {
+        type = detectContainerOf(file)?.mimeType ?: "video/*"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      }
+    context.startActivity(
+      Intent.createChooser(intent, context.getString(R.string.downloads_share_file))
     )
   }
 
@@ -278,6 +334,8 @@ fun DownloadsScreen(
               onResume = { viewModel.resumeDownload(item.id) },
               onDelete = { pendingDeleteItem = item },
               onPlayCompleted = { playDownloadedItem(item) },
+              onPlayExternal = { playWithExternalPlayer(item) },
+              onShareFile = { shareDownloadedFile(item) },
               onExport = { viewModel.exportDownload(item.id) },
               isExporting = item.id in exportingIds,
             )
@@ -298,6 +356,8 @@ fun DownloadsScreen(
               onResume = { viewModel.resumeDownload(item.id) },
               onDelete = { pendingDeleteItem = item },
               onPlayCompleted = { playDownloadedItem(item) },
+              onPlayExternal = { playWithExternalPlayer(item) },
+              onShareFile = { shareDownloadedFile(item) },
               onExport = { viewModel.exportDownload(item.id) },
               isExporting = item.id in exportingIds,
             )
@@ -318,6 +378,8 @@ fun DownloadsScreen(
               onResume = { viewModel.resumeDownload(item.id) },
               onDelete = { pendingDeleteItem = item },
               onPlayCompleted = { playDownloadedItem(item) },
+              onPlayExternal = { playWithExternalPlayer(item) },
+              onShareFile = { shareDownloadedFile(item) },
               onExport = { viewModel.exportDownload(item.id) },
               isExporting = item.id in exportingIds,
             )
@@ -338,6 +400,8 @@ fun DownloadsScreen(
               onResume = { viewModel.resumeDownload(item.id) },
               onDelete = { pendingDeleteItem = item },
               onPlayCompleted = { playDownloadedItem(item) },
+              onPlayExternal = { playWithExternalPlayer(item) },
+              onShareFile = { shareDownloadedFile(item) },
               onExport = { viewModel.exportDownload(item.id) },
               isExporting = item.id in exportingIds,
             )
@@ -521,6 +585,8 @@ private fun DownloadItemCard(
   onResume: () -> Unit,
   onDelete: () -> Unit,
   onPlayCompleted: () -> Unit,
+  onPlayExternal: () -> Unit,
+  onShareFile: () -> Unit,
   onExport: () -> Unit,
   isExporting: Boolean,
   modifier: Modifier = Modifier,
@@ -557,241 +623,292 @@ private fun DownloadItemCard(
           },
       ),
   ) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(12.dp),
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      // Poster thumbnail (2:3 ratio)
-      Surface(
-        modifier = Modifier.width(64.dp).aspectRatio(2f / 3f),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    Column(modifier = Modifier.fillMaxWidth()) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
       ) {
-        AsyncImage(
-          model = item.coverImageUrl,
-          contentDescription = item.animeTitle,
-          contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxSize(),
-        )
-      }
-
-      // Details + Progress Bar
-      Column(
-        modifier = Modifier.weight(1f),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        Text(
-          text = item.animeTitle,
-          style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-          color = MaterialTheme.colorScheme.onSurface,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-
-        val audioLabel = stringResource(item.audioType.labelRes)
-        val localizedQuality = localizeQualityLabel(item.qualityLabel)
-        val epTitleDisplay =
-          item.episodeTitle.ifBlank {
-            stringResource(R.string.episode_fallback_title, toPersianNumber(item.episodeNumber))
-          }
-        Text(
-          text = "$epTitleDisplay • $localizedQuality • $audioLabel",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-
-        // Unknown total (contentLength == -1): show an indeterminate bar and
-        // bytes-downloaded only — never a fake 0% that later jumps to 100%.
-        val hasKnownTotal = isCompleted || item.totalBytes > 0L
-        val progressFraction =
-          if (isCompleted) 1f else (item.progressPercent.coerceIn(0, 100) / 100f)
-
-        if (hasKnownTotal) {
-          LinearProgressIndicator(
-            progress = { progressFraction },
-            modifier =
-              Modifier.fillMaxWidth()
-                .height(6.dp)
-                .clip(RoundedCornerShape(100.dp)),
-            color =
-              if (item.status == DownloadStatus.FAILED) MaterialTheme.colorScheme.error
-              else MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-          )
-        } else {
-          LinearProgressIndicator(
-            modifier =
-              Modifier.fillMaxWidth()
-                .height(6.dp)
-                .clip(RoundedCornerShape(100.dp)),
-            color = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-          )
-        }
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
+        // Poster thumbnail (2:3 ratio)
+        Surface(
+          modifier = Modifier.width(64.dp).aspectRatio(2f / 3f),
+          shape = RoundedCornerShape(14.dp),
+          color = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
-          val unitMb = stringResource(R.string.unit_mb)
-          val sizeText =
-            if (item.totalBytes > 0L) {
-              "${formatMbPersian(item.downloadedBytes, unitMb)} / ${formatMbPersian(item.totalBytes, unitMb)}"
-            } else {
-              formatMbPersian(item.downloadedBytes, unitMb)
-            }
-          Text(
-            text = sizeText,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          Text(
-            text =
-              if (item.status == DownloadStatus.FAILED) {
-                stringResource(R.string.downloads_status_failed)
-              } else if (isCompleted) {
-                stringResource(R.string.percent_format, toPersianNumber(100))
-              } else if (hasKnownTotal) {
-                stringResource(
-                  R.string.percent_format,
-                  toPersianNumber(item.progressPercent),
-                )
-              } else {
-                ""
-              },
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-            color =
-              if (item.status == DownloadStatus.FAILED) MaterialTheme.colorScheme.error
-              else MaterialTheme.colorScheme.primary,
+          AsyncImage(
+            model = item.coverImageUrl,
+            contentDescription = item.animeTitle,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
           )
         }
 
-        // Failed cards show why: the stored error message, at most 2 lines.
-        if (item.status == DownloadStatus.FAILED && !item.errorMessage.isNullOrBlank()) {
+        // Details + Progress Bar
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
           Text(
-            text = item.errorMessage,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
-            maxLines = 2,
+            text = item.animeTitle,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
-        }
-      }
 
-      // Pause / Resume / Play + Delete Actions
-      Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-      ) {
-        when (item.status) {
-          DownloadStatus.DOWNLOADING -> {
+          val audioLabel = stringResource(item.audioType.labelRes)
+          val localizedQuality = localizeQualityLabel(item.qualityLabel)
+          val epTitleDisplay =
+            item.episodeTitle.ifBlank {
+              stringResource(R.string.episode_fallback_title, toPersianNumber(item.episodeNumber))
+            }
+          Text(
+            text = "$epTitleDisplay • $localizedQuality • $audioLabel",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+
+          // Unknown total (contentLength == -1): show an indeterminate bar and
+          // bytes-downloaded only — never a fake 0% that later jumps to 100%.
+          val hasKnownTotal = isCompleted || item.totalBytes > 0L
+          val progressFraction =
+            if (isCompleted) 1f else (item.progressPercent.coerceIn(0, 100) / 100f)
+
+          if (hasKnownTotal) {
+            LinearProgressIndicator(
+              progress = { progressFraction },
+              modifier =
+                Modifier.fillMaxWidth()
+                  .height(6.dp)
+                  .clip(RoundedCornerShape(100.dp)),
+              color =
+                if (item.status == DownloadStatus.FAILED) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.primary,
+              trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            )
+          } else {
+            LinearProgressIndicator(
+              modifier =
+                Modifier.fillMaxWidth()
+                  .height(6.dp)
+                  .clip(RoundedCornerShape(100.dp)),
+              color = MaterialTheme.colorScheme.primary,
+              trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            )
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            val unitMb = stringResource(R.string.unit_mb)
+            val sizeText =
+              if (item.totalBytes > 0L) {
+                "${formatMbPersian(item.downloadedBytes, unitMb)} / ${formatMbPersian(item.totalBytes, unitMb)}"
+              } else {
+                formatMbPersian(item.downloadedBytes, unitMb)
+              }
+            Text(
+              text = sizeText,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+              text =
+                if (item.status == DownloadStatus.FAILED) {
+                  stringResource(R.string.downloads_status_failed)
+                } else if (isCompleted) {
+                  stringResource(R.string.percent_format, toPersianNumber(100))
+                } else if (hasKnownTotal) {
+                  stringResource(
+                    R.string.percent_format,
+                    toPersianNumber(item.progressPercent),
+                  )
+                } else {
+                  ""
+                },
+              style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+              color =
+                if (item.status == DownloadStatus.FAILED) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.primary,
+            )
+          }
+
+          // Failed cards show why: the stored error message, at most 2 lines.
+          if (item.status == DownloadStatus.FAILED && !item.errorMessage.isNullOrBlank()) {
+            Text(
+              text = item.errorMessage,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.error,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+
+        // Pause / Resume / Play + Delete Actions
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          when (item.status) {
+            DownloadStatus.DOWNLOADING -> {
+              Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+              ) {
+                IconButton(
+                  onClick = onPause,
+                  modifier =
+                    Modifier.minimumInteractiveComponentSize()
+                      .testTag("download_pause_${item.id}"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Pause,
+                    contentDescription = stringResource(R.string.cd_pause_download),
+                    tint = MaterialTheme.colorScheme.primary,
+                  )
+                }
+              }
+            }
+            DownloadStatus.PAUSED,
+            DownloadStatus.FAILED -> {
+              Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+              ) {
+                IconButton(
+                  onClick = onResume,
+                  modifier =
+                    Modifier.minimumInteractiveComponentSize()
+                      .testTag("download_resume_${item.id}"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = stringResource(R.string.cd_resume_download),
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                  )
+                }
+              }
+            }
+            DownloadStatus.COMPLETED -> {
+              Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+              ) {
+                IconButton(
+                  onClick = onPlayCompleted,
+                  modifier =
+                    Modifier.minimumInteractiveComponentSize()
+                      .testTag("download_play_${item.id}"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = stringResource(R.string.cd_play_downloaded),
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                  )
+                }
+              }
+            }
+          }
+
+          // 1.0.18: "Save to phone" — copies the finished file to the public
+          // Downloads folder (local byte copy, never overwrites). Only on
+          // completed rows whose file is still there; while a copy runs the
+          // button shows a spinner and ignores taps.
+          if (isCompleted && !item.localFilePath.isNullOrBlank()) {
             Surface(
               shape = CircleShape,
               color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
             ) {
               IconButton(
-                onClick = onPause,
+                onClick = onExport,
+                enabled = !isExporting,
                 modifier =
                   Modifier.minimumInteractiveComponentSize()
-                    .testTag("download_pause_${item.id}"),
+                    .testTag("download_export_${item.id}"),
               ) {
-                Icon(
-                  imageVector = Icons.Rounded.Pause,
-                  contentDescription = stringResource(R.string.cd_pause_download),
-                  tint = MaterialTheme.colorScheme.primary,
-                )
+                if (isExporting) {
+                  CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                  )
+                } else {
+                  Icon(
+                    imageVector = Icons.Outlined.FileDownload,
+                    contentDescription = stringResource(R.string.downloads_export_save_to_phone),
+                    tint = MaterialTheme.colorScheme.primary,
+                  )
+                }
               }
             }
           }
-          DownloadStatus.PAUSED,
-          DownloadStatus.FAILED -> {
-            Surface(
-              shape = CircleShape,
-              color = MaterialTheme.colorScheme.primary,
-            ) {
-              IconButton(
-                onClick = onResume,
-                modifier =
-                  Modifier.minimumInteractiveComponentSize()
-                    .testTag("download_resume_${item.id}"),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.PlayArrow,
-                  contentDescription = stringResource(R.string.cd_resume_download),
-                  tint = MaterialTheme.colorScheme.onPrimary,
-                )
-              }
-            }
-          }
-          DownloadStatus.COMPLETED -> {
-            Surface(
-              shape = CircleShape,
-              color = MaterialTheme.colorScheme.primary,
-            ) {
-              IconButton(
-                onClick = onPlayCompleted,
-                modifier =
-                  Modifier.minimumInteractiveComponentSize()
-                    .testTag("download_play_${item.id}"),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.PlayArrow,
-                  contentDescription = stringResource(R.string.cd_play_downloaded),
-                  tint = MaterialTheme.colorScheme.onPrimary,
-                )
-              }
-            }
-          }
-        }
 
-        // 1.0.18: "Save to phone" — copies the finished file to the public
-        // Downloads folder (local byte copy, never overwrites). Only on
-        // completed rows whose file is still there; while a copy runs the
-        // button shows a spinner and ignores taps.
-        if (isCompleted && !item.localFilePath.isNullOrBlank()) {
-          Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+          IconButton(
+            onClick = onDelete,
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("download_delete_${item.id}"),
           ) {
-            IconButton(
-              onClick = onExport,
-              enabled = !isExporting,
-              modifier =
-                Modifier.minimumInteractiveComponentSize()
-                  .testTag("download_export_${item.id}"),
-            ) {
-              if (isExporting) {
-                CircularProgressIndicator(
-                  modifier = Modifier.size(18.dp),
-                  strokeWidth = 2.dp,
-                  color = MaterialTheme.colorScheme.primary,
-                )
-              } else {
-                Icon(
-                  imageVector = Icons.Outlined.FileDownload,
-                  contentDescription = stringResource(R.string.downloads_export_save_to_phone),
-                  tint = MaterialTheme.colorScheme.primary,
-                )
-              }
-            }
+            Icon(
+              imageVector = Icons.Outlined.Delete,
+              contentDescription = stringResource(R.string.cd_delete_download),
+              tint = MaterialTheme.colorScheme.error,
+            )
           }
         }
-
-        IconButton(
-          onClick = onDelete,
+      }
+      // 1.0.32: external player + share — only on completed rows whose
+      // file is still there. Same private file as the in-app player,
+      // so the export location does not matter.
+      if (isCompleted && !item.localFilePath.isNullOrBlank()) {
+        Row(
           modifier =
-            Modifier.minimumInteractiveComponentSize()
-              .testTag("download_delete_${item.id}"),
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          Icon(
-            imageVector = Icons.Outlined.Delete,
-            contentDescription = stringResource(R.string.cd_delete_download),
-            tint = MaterialTheme.colorScheme.error,
-          )
+          TextButton(
+            onClick = onPlayExternal,
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("download_play_external_${item.id}"),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.OpenInNew,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(18.dp),
+            )
+            Text(
+              text = stringResource(R.string.downloads_play_external),
+              style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+              color = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.padding(start = 6.dp),
+            )
+          }
+          TextButton(
+            onClick = onShareFile,
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("download_share_${item.id}"),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.Share,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(18.dp),
+            )
+            Text(
+              text = stringResource(R.string.downloads_share_file),
+              style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+              color = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.padding(start = 6.dp),
+            )
+          }
         }
       }
     }
