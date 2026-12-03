@@ -627,7 +627,7 @@ class BolbolJanClient(
           clean.contains("720") -> "720p"
           clean.contains("480") -> "480p"
           clean.contains("360") -> "360p"
-          else -> "standard"
+          else -> "" // 1.0.16: unknown — never a guessed label
         }
       // Audio: context first, then the post's own flags, then — only when the
       // post is known to carry both — the requested type (same rule the
