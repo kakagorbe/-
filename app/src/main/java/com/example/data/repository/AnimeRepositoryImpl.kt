@@ -6,6 +6,10 @@ import com.example.data.local.db.dao.TitleMappingDao
 import com.example.data.local.db.dao.WatchlistDao
 import com.example.data.local.db.entity.BrokenLinkReportEntity
 import com.example.data.local.db.entity.TitleMappingEntity
+import com.example.data.remote.adult.AdultResolver
+import com.example.data.remote.adult.HanimeApiClient
+import com.example.data.remote.adult.HanimeWebSigner
+import com.example.data.remote.adult.WatchHentaiApiClient
 import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.streaming.AnimexApiClient
@@ -29,6 +33,7 @@ import com.example.domain.model.Anime
 import com.example.domain.model.Episode
 import com.example.domain.model.PagedAnimeResult
 import com.example.domain.repository.AnimeRepository
+import com.example.domain.repository.AnimeRepository.AdultHomeFeeds
 import com.example.domain.repository.AnimeRepository.SourceHomeFeeds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -58,6 +63,13 @@ class AnimeRepositoryImpl(
   // mappings only, and to NotFound when there is no title anywhere.
   private val watchlistDao: WatchlistDao? = null,
   private val continueWatchingDao: ContinueWatchingDao? = null,
+  // 1.0.17: adults section. Same nullable-optional pattern as the
+  // other source clients: MainShell passes the real clients; without
+  // them the adult functions degrade (see [adultResolver]) instead of
+  // crashing.
+  private val hanimeApiClient: HanimeApiClient? = null,
+  private val watchHentaiApiClient: WatchHentaiApiClient? = null,
+  private val hanimeSigner: HanimeWebSigner? = null,
 ) : AnimeRepository {
 
   // 1.0.10: in-memory cache of the last successful home feeds (5 min).
@@ -65,6 +77,18 @@ class AnimeRepositoryImpl(
   // forceRefresh (pull-to-refresh / section retry) re-fetches.
   private var cachedHomeFeeds: SourceHomeFeeds? = null
   private var cachedHomeFeedsAtMs: Long = 0L
+
+  // 1.0.17: the adults resolver, built only when all three adult
+  // clients are wired. Null-safe by construction: any missing client
+  // means the adult functions below return SourceUnavailable/NotFound
+  // instead of crashing.
+  private val adultResolver: AdultResolver? by lazy {
+    val hanime = hanimeApiClient
+    val watchHentai = watchHentaiApiClient
+    val signer = hanimeSigner
+    if (hanime == null || watchHentai == null || signer == null) null
+    else AdultResolver(hanime, watchHentai, signer)
+  }
 
   // 1.0.10: Filmjoo search hits by mediaId, so [filmjooDetails] can build
   // metadata for a Filmjoo id without re-searching. The episodes API
@@ -584,6 +608,28 @@ class AnimeRepositoryImpl(
     )
   }
 
+  override suspend fun probeAdultReachability(): Boolean =
+    adultResolver?.probeReachability() ?: false
+
+  override suspend fun getAdultFeeds(
+    forceRefresh: Boolean,
+  ): NetworkResult<AdultHomeFeeds> {
+    val resolver = adultResolver
+      ?: return NetworkResult.Error(
+        NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
+      )
+    return when (val result = resolver.fetchFeeds()) {
+      is NetworkResult.Success ->
+        NetworkResult.Success(
+          AdultHomeFeeds(
+            trending = result.data.trending,
+            newest = result.data.newest,
+          )
+        )
+      is NetworkResult.Error -> NetworkResult.Error(result.failure)
+    }
+  }
+
   override suspend fun getAnimeDetails(
     animeId: Int,
     forceRefresh: Boolean,
@@ -599,6 +645,9 @@ class AnimeRepositoryImpl(
             ?: return NetworkResult.Error(NetworkFailure.NotFound())
         )
       SourceIds.SourceKind.BOLBOL_JAN -> bolbolDetails(animeId)
+      SourceIds.SourceKind.HANIME ->
+        adultResolver?.fetchDetails(animeId)
+          ?: NetworkResult.Error(NetworkFailure.NotFound())
       SourceIds.SourceKind.LEGACY_ANILIST -> legacyDetails(animeId)
       null -> NetworkResult.Error(NetworkFailure.NotFound())
     }
@@ -1053,6 +1102,14 @@ class AnimeRepositoryImpl(
     preferredAudioLanguage: String?,
     excludedSources: Set<StreamingSource>,
   ): NetworkResult<ResolvedStreamsResult> {
+    // 1.0.17: adult ids never go through the normal fallback resolver —
+    // the adult resolver (Hanime + WatchHentai fallback) owns them.
+    if (SourceIds.kindOf(anime.id) == SourceIds.SourceKind.HANIME) {
+      return adultResolver?.resolveStreams(anime, episodeNumber, seasonNumber)
+        ?: NetworkResult.Error(
+          NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
+        )
+    }
     // 1.0.2: dub removed — the audioType argument is accepted for binary
     // compatibility with existing callers and ignored; only Persian-subtitled
     // links are ever resolved (see StreamingFallbackResolver).
