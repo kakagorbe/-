@@ -122,7 +122,7 @@ class AdultSearchViewModel(
         draftCountries = emptySet(),
         genreSearchQuery = "",
         countrySearchQuery = "",
-        isFilterSheetOpen = false,
+        isFilterPopupOpen = false,
         results = emptyList(),
         hasMoreResults = false,
       )
@@ -164,23 +164,23 @@ class AdultSearchViewModel(
     }
   }
 
-  /** Open the genre filter bottom sheet (draft seeded from applied). */
-  fun openFilterSheet() {
+  /** 1.0.35b: open the filter popup (draft seeded from applied). */
+  fun openFilterPopup() {
     _uiState.update {
       it.copy(
-        isFilterSheetOpen = true,
+        isFilterPopupOpen = true,
         draftGenres = it.selectedGenres,
         draftCountries = it.selectedCountries,
       )
     }
   }
 
-  /** Close the sheet without applying (draft is discarded). */
-  fun closeFilterSheet() {
-    _uiState.update { it.copy(isFilterSheetOpen = false) }
+  /** Close the popup without applying (draft is discarded). */
+  fun closeFilterPopup() {
+    _uiState.update { it.copy(isFilterPopupOpen = false) }
   }
 
-  /** Toggle one genre in the sheet draft (multi-select). */
+  /** Toggle one genre in the popup draft (multi-select). */
   fun toggleDraftGenre(tag: String) {
     _uiState.update {
       it.copy(
@@ -191,7 +191,7 @@ class AdultSearchViewModel(
     }
   }
 
-  /** 1.0.35: toggle one country in the sheet draft (multi-select). */
+  /** 1.0.35: toggle one country in the popup draft (multi-select). */
   fun toggleDraftCountry(term: String) {
     _uiState.update {
       it.copy(
@@ -202,21 +202,21 @@ class AdultSearchViewModel(
     }
   }
 
-  /** The quick search field inside the sheet (finds a genre). */
+  /** The quick search field inside the popup (finds a genre). */
   fun setGenreSearchQuery(query: String) {
     _uiState.update { it.copy(genreSearchQuery = query) }
   }
 
-  /** 1.0.35: the quick search field inside the sheet (finds a country). */
+  /** 1.0.35: the quick search field inside the popup (finds a country). */
   fun setCountrySearchQuery(query: String) {
     _uiState.update { it.copy(countrySearchQuery = query) }
   }
 
   /** Apply — copy the draft to the applied set, close, re-search. */
-  fun applyFilterSheet() {
+  fun applyFilterPopup() {
     _uiState.update {
       it.copy(
-        isFilterSheetOpen = false,
+        isFilterPopupOpen = false,
         selectedGenres = it.draftGenres,
         selectedCountries = it.draftCountries,
         genreSearchQuery = "",
@@ -227,7 +227,7 @@ class AdultSearchViewModel(
   }
 
   /** Reset — clear the sheet draft only (Apply still needed). */
-  fun resetFilterSheet() {
+  fun resetFilterPopup() {
     _uiState.update { it.copy(draftGenres = emptySet(), draftCountries = emptySet()) }
   }
 
