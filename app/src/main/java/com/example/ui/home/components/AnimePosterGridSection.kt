@@ -8,6 +8,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -30,6 +31,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
@@ -40,8 +44,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -56,12 +71,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import com.example.R
 import com.example.domain.model.Anime
 import com.example.domain.model.AnimeStatus
@@ -158,6 +177,17 @@ fun ProgressRingBadge(
 /**
  * Adds a section header and a horizontal snap-scrolling carousel of 2:3 poster cards
  * with 3D tilt + neon edge highlight.
+ *
+ * 1.0.26 (Sample 2 — pull ring): optional trailing pull indicator
+ * ([endCardLabel] / [onEndCardClick]). Pulling past the end of the row
+ * fills a gold progress ring around an arrow; when the ring is complete
+ * the arrow turns gold, and releasing opens the section page
+ * ([onEndCardClick]). Releasing early springs the ring back to empty
+ * and opens nothing. The gesture only engages when the row is already
+ * at its end, so it never fights normal horizontal scrolling. The
+ * indicator appears only when both params are non-null; the label is a
+ * plain String resolved by the caller (this is a [LazyListScope]
+ * extension, not a @Composable, so it never calls stringResource).
  */
 fun LazyListScope.animePosterCarouselSection(
   sectionKey: String,
@@ -175,6 +205,11 @@ fun LazyListScope.animePosterCarouselSection(
   onItemVisible: ((Anime) -> Unit)? = null,
   onSeeAllClick: (() -> Unit)?,
   onAnimeClick: (Anime, String) -> Unit,
+  // 1.0.26 (Sample 2 — pull ring): optional trailing pull indicator;
+  // [onEndCardClick] fires when a full-ring pull is released (or the
+  // indicator is tapped) and opens the dedicated section page.
+  endCardLabel: String? = null,
+  onEndCardClick: (() -> Unit)? = null,
 ) {
   if (items.isEmpty()) return
 
@@ -184,8 +219,58 @@ fun LazyListScope.animePosterCarouselSection(
     val rowState = rememberLazyListState()
     val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = rowState)
 
+    // 1.0.26 (Sample 2 — pull ring): pull-to-open state. [pullPx] is the
+    // overscroll distance accumulated while the row is already at its
+    // end; the ring fills pullPx / threshold and the arrow turns gold
+    // at 1.0. Normal scrolling never touches it: the connection only
+    // accumulates unconsumed drags while the row cannot scroll forward.
+    val density = LocalDensity.current
+    val pullThresholdPx = with(density) { 120.dp.toPx() }
+    var pullPx by remember { mutableFloatStateOf(0f) }
+    val pullProgress = (pullPx / pullThresholdPx).coerceIn(0f, 1f)
+    val pullComplete = pullPx >= pullThresholdPx
+    val pullScope = rememberCoroutineScope()
+    val endClickState = rememberUpdatedState(onEndCardClick)
+    val pullConnection = remember(rowState) {
+      object : NestedScrollConnection {
+        override fun onPostScroll(
+          consumed: Offset,
+          available: Offset,
+          source: NestedScrollSource,
+        ): Offset {
+          if (source == NestedScrollSource.Drag && !rowState.canScrollForward) {
+            val delta = abs(available.x)
+            if (delta > 0f) {
+              pullPx = (pullPx + delta).coerceIn(0f, pullThresholdPx)
+            }
+          }
+          return Offset.Zero
+        }
+      }
+    }
+    // Release: a complete ring opens the section page; an incomplete
+    // ring springs back to zero. isScrollInProgress covers drag AND
+    // fling, so the decision runs once the row fully settles.
+    LaunchedEffect(rowState) {
+      snapshotFlow { rowState.isScrollInProgress }
+        .distinctUntilChanged()
+        .collect { inProgress ->
+          if (!inProgress && pullPx > 0f) {
+            if (pullPx >= pullThresholdPx) {
+              pullPx = 0f
+              endClickState.value?.invoke()
+            } else {
+              val start = pullPx
+              pullScope.launch {
+                Animatable(start).animateTo(0f, spring()) { pullPx = it.value }
+              }
+            }
+          }
+        }
+    }
+
     Column(
-      modifier = Modifier.fillMaxWidth(),
+      modifier = Modifier.fillMaxWidth().nestedScroll(pullConnection),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       HomeSectionHeader(
@@ -221,6 +306,81 @@ fun LazyListScope.animePosterCarouselSection(
             onClick = { onAnimeClick(anime, sharedKey) },
             modifier = Modifier.width(124.dp),
           )
+        }
+
+        // 1.0.26 (Sample 2 — pull ring): the trailing pull indicator.
+        // The gold ring fills with the overscroll distance; at a full
+        // ring the arrow turns gold and releasing opens the section
+        // page. Tapping the indicator opens it too.
+        val endLabel = endCardLabel
+        val endClick = onEndCardClick
+        if (endLabel != null && endClick != null) {
+          item(key = "${sectionKey}_see_more") {
+            val endCardShape = LocalMehrThemeStyle.current.posterShape
+            val gold = LocalMehrColors.current.goldAccent
+            Surface(
+              modifier =
+                Modifier.width(124.dp)
+                  .aspectRatio(2f / 3f)
+                  .clickable(onClick = endClick)
+                  .testTag("${sectionKey}_see_more_card"),
+              shape = endCardShape,
+              color = MaterialTheme.colorScheme.surfaceContainerLow,
+              border =
+                BorderStroke(
+                  1.dp,
+                  MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                ),
+            ) {
+              Column(
+                modifier = Modifier.fillMaxSize().padding(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+              ) {
+                Box(
+                  modifier = Modifier.size(76.dp),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawArc(
+                      color = gold.copy(alpha = 0.25f),
+                      startAngle = -90f,
+                      sweepAngle = 360f,
+                      useCenter = false,
+                      style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                    if (pullProgress > 0f) {
+                      drawArc(
+                        color = gold,
+                        startAngle = -90f,
+                        sweepAngle = 360f * pullProgress,
+                        useCenter = false,
+                        style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round),
+                      )
+                    }
+                  }
+                  Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = null,
+                    tint = if (pullComplete) gold else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(30.dp),
+                  )
+                }
+                Spacer(modifier = Modifier.size(8.dp))
+                Text(
+                  text = endLabel,
+                  style =
+                    MaterialTheme.typography.titleSmall.copy(
+                      fontWeight = FontWeight.Bold
+                    ),
+                  color = MaterialTheme.colorScheme.primary,
+                  textAlign = TextAlign.Center,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+          }
         }
       }
     }
