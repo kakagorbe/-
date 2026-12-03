@@ -65,8 +65,10 @@ fun GlassSearchTopBar(
   onToggleViewMode: () -> Unit,
   modifier: Modifier = Modifier,
   activeFilterCount: Int = 0,
-  isFiltersExpanded: Boolean = false,
-  onToggleFilters: (() -> Unit)? = null,
+  // 1.0.23: the Tune button opens the filter bottom sheet (sample A,
+  // picked by the user). The old inline-panel toggle
+  // (isFiltersExpanded / onToggleFilters) is gone with the panel.
+  onOpenFilterSheet: (() -> Unit)? = null,
 ) {
   val mehrColors = LocalMehrColors.current
   val keyboardController = LocalSoftwareKeyboardController.current
@@ -191,11 +193,11 @@ fun GlassSearchTopBar(
       }
     }
 
-    if (onToggleFilters != null) {
+    if (onOpenFilterSheet != null) {
       Surface(
         shape = CircleShape,
         color =
-          if (isFiltersExpanded || activeFilterCount > 0) {
+          if (activeFilterCount > 0) {
             MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
           } else {
             mehrColors.glassSurface
@@ -204,12 +206,12 @@ fun GlassSearchTopBar(
           BorderStroke(
             width = 1.dp,
             color =
-              if (isFiltersExpanded || activeFilterCount > 0) MaterialTheme.colorScheme.primary
+              if (activeFilterCount > 0) MaterialTheme.colorScheme.primary
               else mehrColors.glassBorder.copy(alpha = 0.45f),
           ),
       ) {
         IconButton(
-          onClick = onToggleFilters,
+          onClick = onOpenFilterSheet,
           modifier = Modifier.minimumInteractiveComponentSize().testTag("search_filters_toggle"),
         ) {
           BadgedBox(
@@ -228,7 +230,7 @@ fun GlassSearchTopBar(
               imageVector = Icons.Rounded.Tune,
               contentDescription = stringResource(R.string.search_advanced_filters),
               tint =
-                if (isFiltersExpanded || activeFilterCount > 0) MaterialTheme.colorScheme.primary
+                if (activeFilterCount > 0) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
