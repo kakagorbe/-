@@ -369,6 +369,9 @@
     <string name="details_related_anime_title">Related Anime</string>
     <!-- 1.0.29: details redesign — related section + adults flat episode list -->
     <string name="related_titles">Related</string>
+    <!-- 1.0.34: Similar tab ("پیشنهادی شبیه") + empty state for either tab -->
+    <string name="details_similar_title">Similar Suggestions</string>
+    <string name="details_related_empty">Nothing found for this title</string>
     <string name="details_all_episodes">All episodes</string>
     <string name="cd_episode_downloaded">Download completed</string>
     <string name="cd_episode_downloading">Downloading</string>
