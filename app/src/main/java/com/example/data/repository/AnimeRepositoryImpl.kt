@@ -1105,7 +1105,15 @@ class AnimeRepositoryImpl(
     // 1.0.17: adult ids never go through the normal fallback resolver —
     // the adult resolver (Hanime + WatchHentai fallback) owns them.
     if (SourceIds.kindOf(anime.id) == SourceIds.SourceKind.HANIME) {
-      return adultResolver?.resolveStreams(anime, episodeNumber, seasonNumber)
+      // 1.0.22: forward the player's exclusion — the adult branch used
+      // to drop it, so a failed Hanime re-resolve handed Hanime back
+      // again and the player gave up with the error card.
+      return adultResolver?.resolveStreams(
+        anime,
+        episodeNumber,
+        seasonNumber,
+        excludedSources = excludedSources,
+      )
         ?: NetworkResult.Error(
           NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
         )
