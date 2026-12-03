@@ -155,14 +155,42 @@ class EpisodeDownloadWorker(
           )
         }
 
-        val finalSize = target.length().coerceAtLeast(1L)
-        downloadDao.updateProgress(
-          id = downloadId,
-          downloadedBytes = finalSize,
-          totalBytes = finalSize,
-          progressPercent = 100,
-          status = DownloadStatus.COMPLETED.raw,
-          localFilePath = target.absolutePath,
+        // 1.0.16: the finished file keeps its true container. A direct
+        // download was always named ".mp4", but Filmjoo and animex serve
+        // mkv bytes — an mkv wearing a .mp4 name hides its embedded
+        // subtitle and audio tracks from players that key off the
+        // extension (MX Player). Sniff the real container from the
+        // file's own magic bytes and rename when the extension lies; a
+        // failed rename never fails the download. HLS outputs keep the
+        // container the playlist analysis already chose (fMP4 -> .mp4,
+        // TS -> .ts), so they are left alone.
+        var finalFile = target
+        if (!isHls) {
+          val container = detectContainerOf(target)
+          if (container != null && target.extension.lowercase() != container.extension) {
+            val renamed =
+              File(target.parentFile, "${target.nameWithoutExtension}.${container.extension}")
+            if (target.renameTo(renamed)) finalFile = renamed
+          }
+        }
+        // 1.0.16: the REAL quality of the finished file, probed from the
+        // file itself (never guessed from the URL or the source label).
+        // Only overwrites the stored label when the probe knows better;
+        // a failed probe keeps the source-reported label. HLS outputs
+        // keep their source label (the probe runs on direct files only).
+        val probedLabel = if (isHls) null else probeVideoQualityLabel(finalFile)
+        val finalSize = finalFile.length().coerceAtLeast(1L)
+        downloadDao.upsert(
+          entity.copy(
+            qualityLabel = probedLabel?.takeIf { it != entity.qualityLabel }
+              ?: entity.qualityLabel,
+            localFilePath = finalFile.absolutePath,
+            downloadedBytes = finalSize,
+            totalBytes = finalSize,
+            progressPercent = 100,
+            status = DownloadStatus.COMPLETED.raw,
+            updatedAtEpochMs = System.currentTimeMillis(),
+          )
         )
         showCompletedNotification(entity.animeTitle, entity.episodeTitle, downloadId.hashCode())
         Result.success()
