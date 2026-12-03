@@ -9,7 +9,12 @@ import coil.imageLoader
 import com.example.R
 import com.example.data.remote.common.ConnectivityProbe
 import com.example.data.remote.common.ConnectivityProbeResult
+import com.example.data.remote.common.NetworkModule
 import com.example.data.remote.common.NetworkResult
+import com.example.data.remote.common.ProxyEndpoint
+import com.example.data.remote.common.ProxyTester
+import com.example.data.remote.common.ZeusProxyList
+import kotlinx.coroutines.Job
 import com.example.domain.model.AppAudioLanguage
 import com.example.domain.model.AppFontStyle
 import com.example.domain.model.AppLanguage
@@ -67,6 +72,32 @@ class SettingsViewModel(
 
   private val _isTestingConnectivity = MutableStateFlow(false)
   val isTestingConnectivity: StateFlow<Boolean> = _isTestingConnectivity.asStateFlow()
+
+  // 1.0.41: ZEUS backup-proxy list for the picked country (cached
+  // list first, refreshed on demand). Empty = not loaded yet.
+  private val _backupProxies = MutableStateFlow<List<ProxyEndpoint>>(emptyList())
+  val backupProxies: StateFlow<List<ProxyEndpoint>> = _backupProxies.asStateFlow()
+
+  private val _isLoadingBackupList = MutableStateFlow(false)
+  val isLoadingBackupList: StateFlow<Boolean> = _isLoadingBackupList.asStateFlow()
+
+  private val _backupListError = MutableStateFlow(false)
+  val backupListError: StateFlow<Boolean> = _backupListError.asStateFlow()
+
+  // 1.0.41: best-proxy test result. Only the WINNER is ever shown —
+  // no per-proxy rows (Amin's call, 2026-12-04).
+  sealed interface ProxyTestUiState {
+    data object Idle : ProxyTestUiState
+
+    data object Testing : ProxyTestUiState
+
+    data class Done(val message: String, val success: Boolean) : ProxyTestUiState
+  }
+
+  private val _proxyTestState = MutableStateFlow<ProxyTestUiState>(ProxyTestUiState.Idle)
+  val proxyTestState: StateFlow<ProxyTestUiState> = _proxyTestState.asStateFlow()
+
+  private var proxyTestJob: Job? = null
 
   // M-P11: one slot of buffer so an event emitted before the screen starts
   // collecting (e.g. right after a rotation) is not lost.
@@ -159,6 +190,72 @@ class SettingsViewModel(
     viewModelScope.launch { settingsRepository.updatePlaybackSource4Enabled(enabled) }
   }
 
+  // 1.0.41: adult proxy (Adults section only) — toggle + address.
+  fun setAdultProxyEnabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.updateAdultProxyEnabled(enabled) }
+  }
+
+  fun setAdultProxyAddress(address: String) {
+    viewModelScope.launch { settingsRepository.updateAdultProxyAddress(address) }
+  }
+
+  // 1.0.41: ZEUS backup proxies — country + pinned backup ("" = Auto).
+  // MainShell picks a new country/selection up into the holder (and
+  // the WebView override) automatically; the list itself is pushed
+  // to the holder by loadBackupList below.
+  fun setBackupCountry(country: String) {
+    viewModelScope.launch {
+      val code = country.trim().uppercase()
+      settingsRepository.updateBackupProxyCountry(code)
+      loadBackupList(code, refresh = true)
+    }
+  }
+
+  fun setBackupSelection(selection: String) {
+    viewModelScope.launch { settingsRepository.updateBackupProxySelection(selection.trim()) }
+  }
+
+  /**
+   * 1.0.41: loads the picked country's backup list — the cached file
+   * first (instant, offline), then a network refresh when asked or
+   * when there is no cache. A failed refresh keeps the cached list
+   * (if any) and flags the error; the user can retry. Never throws.
+   */
+  fun loadBackupList(country: String, refresh: Boolean) {
+    viewModelScope.launch {
+      if (_isLoadingBackupList.value) return@launch
+      _isLoadingBackupList.value = true
+      _backupListError.value = false
+      try {
+        val cached = withContext(Dispatchers.IO) { ZeusProxyList.loadCached(appContext, country) }
+        if (cached != null) {
+          _backupProxies.value = cached
+          NetworkModule.updateBackupProxies(cached)
+        }
+        if (refresh || cached == null) {
+          val fresh =
+            ZeusProxyList.fetchCountry(
+              appContext,
+              country,
+              NetworkModule.provideStreamingOkHttpClient(),
+            )
+          _backupProxies.value = fresh
+          NetworkModule.updateBackupProxies(fresh)
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        _backupListError.value = true
+      } finally {
+        _isLoadingBackupList.value = false
+      }
+    }
+  }
+
+  fun refreshBackupList() {
+    loadBackupList(settings.value.backupProxyCountry, refresh = true)
+  }
+
   @OptIn(ExperimentalCoilApi::class)
   fun clearImageCache() {
     viewModelScope.launch {
@@ -226,6 +323,100 @@ class SettingsViewModel(
         _isTestingConnectivity.value = false
       }
     }
+  }
+
+  /**
+   * 1.0.41: best-proxy test. Tests the primary + the picked
+   * country's list concurrently (a real request through each proxy,
+   * 4 s each) and pins the FASTEST WORKING one as the active proxy.
+   * The primary wins ties. When nothing works, the previous active
+   * proxy stays and the failure is reported honestly. A second tap
+   * while testing is ignored; leaving the screen cancels the job
+   * (onCleared). Only the winner is ever shown — no per-proxy rows.
+   */
+  fun runBestProxyTest() {
+    if (_proxyTestState.value == ProxyTestUiState.Testing) return
+    proxyTestJob?.cancel()
+    proxyTestJob =
+      viewModelScope.launch {
+        _proxyTestState.value = ProxyTestUiState.Testing
+        try {
+          val s = settings.value
+          val primary = ProxyEndpoint.parse(s.adultProxyAddress)
+          var list = _backupProxies.value
+          if (list.isEmpty()) {
+            list =
+              runCatching {
+                ZeusProxyList.fetchCountry(
+                  appContext,
+                  s.backupProxyCountry,
+                  NetworkModule.provideStreamingOkHttpClient(),
+                )
+              }.getOrNull()
+                ?: withContext(Dispatchers.IO) {
+                  ZeusProxyList.loadCached(appContext, s.backupProxyCountry)
+                }
+                ?: emptyList()
+            if (list.isNotEmpty()) {
+              _backupProxies.value = list
+              NetworkModule.updateBackupProxies(list)
+            }
+          }
+          val candidates = listOfNotNull(primary) + list
+          if (candidates.isEmpty()) {
+            _proxyTestState.value =
+              ProxyTestUiState.Done(
+                appContext.getString(R.string.settings_backup_test_none),
+                false,
+              )
+            return@launch
+          }
+          val outcomes = ProxyTester.testProxies(candidates)
+          val best = ProxyTester.pickBest(primary, outcomes)
+          if (best == null) {
+            _proxyTestState.value =
+              ProxyTestUiState.Done(
+                appContext.getString(R.string.settings_backup_test_none),
+                false,
+              )
+            return@launch
+          }
+          val latency = outcomes.firstOrNull { it.endpoint == best }?.latencyMs ?: 0L
+          if (best == primary) {
+            settingsRepository.updateBackupProxySelection("")
+            _proxyTestState.value =
+              ProxyTestUiState.Done(
+                appContext.getString(R.string.settings_backup_test_primary, latency),
+                true,
+              )
+          } else {
+            settingsRepository.updateBackupProxySelection(best.toUrl())
+            _proxyTestState.value =
+              ProxyTestUiState.Done(
+                appContext.getString(
+                  R.string.settings_backup_test_best,
+                  ZeusProxyList.countryName(s.backupProxyCountry),
+                  latency,
+                ),
+                true,
+              )
+          }
+        } catch (e: CancellationException) {
+          _proxyTestState.value = ProxyTestUiState.Idle
+          throw e
+        } catch (_: Exception) {
+          _proxyTestState.value =
+            ProxyTestUiState.Done(
+              appContext.getString(R.string.settings_backup_test_none),
+              false,
+            )
+        }
+      }
+  }
+
+  override fun onCleared() {
+    proxyTestJob?.cancel()
+    super.onCleared()
   }
 
   @OptIn(ExperimentalCoilApi::class)
