@@ -254,6 +254,29 @@
     <string name="settings_about_maker">سازنده</string>
     <string name="settings_crash_log_title">ارسال گزارش کرش</string>
     <string name="settings_crash_log_subtitle">ارسال فایل گزارش آخرین کرش برای بررسی علت</string>
+
+    <!-- 1.0.41: in-app proxy for the Adults section only. -->
+    <string name="settings_section_adult_proxy">پروکسی بخش بزرگسالان</string>
+    <string name="settings_adult_proxy_title">پروکسی بزرگسالان</string>
+    <string name="settings_adult_proxy_subtitle">فقط برای بخش بزرگسالان — انیمه عادی مستقیم وصل می‌شود؛ با خاموش کردن، بزرگسالان دوباره به فیلترشکن نیاز دارد</string>
+    <string name="settings_adult_proxy_address_label">آدرس پروکسی</string>
+    <string name="settings_adult_proxy_address_hint">مثال: 103.237.102.191:11111</string>
+    <string name="settings_adult_proxy_address_invalid">آدرس درست نیست — باید به شکل «هاست:پورت» باشد</string>
+
+    <!-- 1.0.41: ZEUS backup proxies + best-proxy test. -->
+    <string name="settings_backup_country_label">کشور پروکسی‌های پشتیبان</string>
+    <string name="settings_backup_public_note">پروکسی‌های پشتیبان عمومی و اشتراکی‌اند؛ ممکن است کند شوند یا از کار بیفتند</string>
+    <string name="settings_backup_list_title">پروکسی پشتیبان</string>
+    <string name="settings_backup_auto">خودکار — اول پروکسی خودت</string>
+    <string name="settings_backup_loading">در حال دریافت لیست…</string>
+    <string name="settings_backup_empty">برای این کشور لیستی نیست</string>
+    <string name="settings_backup_error">دریافت لیست نشد — لیست ذخیره‌شده نشان داده می‌شود</string>
+    <string name="settings_backup_refresh">بروزرسانی لیست</string>
+    <string name="settings_backup_test_button">بهترین پروکسی</string>
+    <string name="settings_backup_testing">در حال تست پروکسی‌ها…</string>
+    <string name="settings_backup_test_best">بهترین پروکسی انتخاب شد — %1$s، %2$dms</string>
+    <string name="settings_backup_test_primary">پروکسی خودت سریع‌ترینه — %1$dms</string>
+    <string name="settings_backup_test_none">هیچ پروکسی سالمی پیدا نشد — کشور را عوض کنید یا پروکسی خودتان را بررسی کنید</string>
     <string name="settings_crash_log_empty">هنوز گزارش کرشی ثبت نشده است</string>
     <string name="settings_crash_log_enabled_title">ثبت گزارش کرش</string>
     <string name="settings_crash_log_enabled_subtitle">فقط برای عیب‌یابی روشن کنید — بعد از کرش، گزارش تو دانلودها ساخته می‌شود</string>
