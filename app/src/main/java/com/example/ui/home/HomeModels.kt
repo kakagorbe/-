@@ -165,6 +165,11 @@ data class HomeUiState(
   // 1.0.42: "Brazzers" studio row — FreePornVideos ONLY, its
   // /networks/brazzers-com/ feed.
   val sexVideoBrazzers: List<Anime> = emptyList(),
+  // 1.0.43: which adult side failed to load (a slow proxy times
+  // one side out while the other loads) — the section shows a
+  // retry state for the failed side instead of hiding its rows.
+  val adultsHanimeFailed: Boolean = false,
+  val adultsSexVideoFailed: Boolean = false,
   val adultsStatus: AdultsStatus = AdultsStatus.IDLE,
   val showAdultsPasswordDialog: Boolean = false,
   val adultsPasswordError: AdultsPasswordError? = null,
