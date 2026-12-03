@@ -1226,7 +1226,24 @@ class PlayerActivity : ComponentActivity() {
           downloadSubtitleToCache(subtitleUrl)?.let { (uri, fileName) ->
             intent.putExtra("subs", arrayOf(uri))
             intent.putExtra("subs.enable", arrayOf(uri))
-            intent.putExtra("subs.name", arrayOf(getString(R.string.badge_persian_sub)))
+            // 1.0.25: the subtitle track's display name must match the
+            // language the source really serves. Filmjoo's separate
+            // subtitle is Persian; AniVault and HStream serve English
+            // subtitles — labelling those "زیرنویس فارسی" would lie to
+            // the external player. The choice keys off the resolved
+            // source, not the audio type: every link carries PERSIAN_SUB
+            // as the app's "subtitled, not dubbed" marker, so the audio
+            // type cannot tell the languages apart.
+            val subtitleNameRes =
+              if (
+                currentSource == StreamingSource.ANIVAULT ||
+                  currentSource == StreamingSource.HSTREAM
+              ) {
+                R.string.badge_english_sub
+              } else {
+                R.string.badge_persian_sub
+              }
+            intent.putExtra("subs.name", arrayOf(getString(subtitleNameRes)))
             intent.putExtra("subs.filename", arrayOf(fileName))
           }
           // VLC's own extra (kept from 1.0.10): the remote URL.
