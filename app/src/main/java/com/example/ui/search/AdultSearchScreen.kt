@@ -302,6 +302,14 @@ fun AdultSearchScreen(
               }
           }
 
+          // 1.0.32: scroll back to the top on a new search or a genre
+          // change — same pattern as SearchScreen/BrowseScreen. The
+          // query changes on every keystroke (300 ms debounce), so a
+          // new search always lands on the first row.
+          LaunchedEffect(uiState.query, uiState.selectedGenres) {
+            listState.scrollToItem(0)
+          }
+
           LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp).testTag("adult_search_results_list"),
