@@ -1,5 +1,9 @@
 package com.example.ui.settings
 
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -29,6 +33,7 @@ import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ClosedCaption
@@ -57,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -74,6 +80,7 @@ import com.example.domain.model.AppFontStyle
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
 import com.example.domain.model.DefaultStreamQuality
+import com.example.domain.model.DownloadLocation
 import com.example.domain.model.NumberFormatMode
 import com.example.ui.components.MehrAnimeLogo
 import com.example.ui.components.MehrAnimeLogoSize
@@ -108,6 +115,31 @@ fun SettingsScreen(
   var showClearHistoryDialog by remember { mutableStateOf(false) }
   val unitMb = stringResource(R.string.unit_mb)
   val unitKb = stringResource(R.string.unit_kb)
+  val context = LocalContext.current
+  val folderSavedMsg = stringResource(R.string.settings_download_location_folder_saved)
+  val folderFailedMsg = stringResource(R.string.settings_download_location_folder_failed)
+
+  // 1.0.18: system folder picker for a custom download location. The
+  // persistable permission is taken here (the UI layer owns the platform
+  // permission dance); the ViewModel only persists the URI string.
+  val folderPickerLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+      if (uri == null) return@rememberLauncherForActivityResult
+      val granted =
+        runCatching {
+          context.contentResolver.takePersistableUriPermission(
+            uri,
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+          )
+          true
+        }.getOrDefault(false)
+      if (granted) {
+        viewModel.setCustomDownloadFolder(uri.toString())
+        toastState.show(folderSavedMsg)
+      } else {
+        toastState.show(folderFailedMsg)
+      }
+    }
 
   LaunchedEffect(Unit) {
     viewModel.events.collect { message ->
@@ -350,6 +382,52 @@ fun SettingsScreen(
               isLoading = isRefreshingIndex,
               onClick = viewModel::refreshAnimeIndex,
               testTag = "settings_action_refresh_index",
+            )
+          }
+        }
+      }
+
+      // 3c. Download location (1.0.18): where finished downloads go.
+      // Private (in-app) stays the default; new downloads only — old
+      // downloads stay where they are, nothing is moved or re-downloaded.
+      item(key = "section_download_location") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          HomeSectionHeader(
+            title = stringResource(R.string.settings_section_download_location),
+            showSeeAll = false,
+          )
+          SettingsGroupCard {
+            SettingsSegmentedRow(
+              title = stringResource(R.string.settings_section_download_location),
+              subtitle = stringResource(R.string.settings_download_location_desc),
+              options =
+                listOf(
+                  DownloadLocation.PRIVATE to
+                    stringResource(R.string.settings_download_location_private),
+                  DownloadLocation.PUBLIC_DOWNLOADS to
+                    stringResource(R.string.settings_download_location_public),
+                  DownloadLocation.CUSTOM_FOLDER to
+                    stringResource(R.string.settings_download_location_custom),
+                ),
+              selected = settings.downloadLocation,
+              onSelect = viewModel::setDownloadLocation,
+              testTagPrefix = "settings_download_location",
+            )
+
+            SettingsGroupDivider()
+
+            SettingsActionRow(
+              icon = Icons.Outlined.Folder,
+              title = stringResource(R.string.settings_download_location_choose_folder),
+              subtitle =
+                settings.customDownloadFolderUri?.let { uriString ->
+                  stringResource(
+                    R.string.settings_download_location_current_folder,
+                    displayNameForTreeUri(uriString),
+                  )
+                } ?: stringResource(R.string.settings_download_location_choose_folder_desc),
+              onClick = { folderPickerLauncher.launch(null) },
+              testTag = "settings_action_choose_download_folder",
             )
           }
         }
@@ -1098,6 +1176,20 @@ private fun connectivityResultDetail(result: ConnectivityProbeResult): String {
       if (result.failoverActive) add(stringResource(R.string.settings_connectivity_failover))
     }
   return parts.joinToString(" • ")
+}
+
+/**
+ * 1.0.18: a readable name for a SAF tree URI, for the Settings subtitle.
+ * Tree URIs look like
+ * `content://com.android.externalstorage.documents/tree/primary%3ADownload%2FMehrAnime`
+ * (decoded: `.../tree/primary:Download/MehrAnime`) — show the last
+ * segment without the `primary:` volume prefix ("MehrAnime", or
+ * "Download" for the Downloads root itself).
+ */
+private fun displayNameForTreeUri(uriString: String): String {
+  val decoded = runCatching { Uri.decode(uriString) }.getOrNull() ?: uriString
+  val last = decoded.substringAfterLast('/', decoded).ifBlank { decoded }
+  return last.substringAfter(':', last).ifBlank { last }
 }
 
 private fun formatBytesPersian(bytes: Long, unitMb: String, unitKb: String): String {
