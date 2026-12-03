@@ -83,18 +83,28 @@ object CoilImageConfig {
               // of showing the error placeholder. Only `_p.jpg` URLs
               // ever retry, and the fallback ends in `_t.jpg`, so this
               // cannot loop.
-              if (result is ErrorResult) {
+              var finalResult = result
+              var lastAttempt = resizedRequest
+              if (finalResult is ErrorResult) {
                 val fallbackUrl =
                   (request.data as? String)
                     ?.takeIf { it.endsWith("_p.jpg") }
                     ?.let { it.removeSuffix("_p.jpg") + "_t.jpg" }
                 if (fallbackUrl != null) {
-                  return@Interceptor chain.proceed(
-                    resizedRequest.newBuilder().data(fallbackUrl).build(),
-                  )
+                  lastAttempt =
+                    resizedRequest.newBuilder().data(fallbackUrl).build()
+                  finalResult = chain.proceed(lastAttempt)
                 }
               }
-              result
+              // 1.0.43: one retry of the last URL on any failure — a
+              // slow proxy drops image requests transiently, and a
+              // second attempt often lands. Bounded to one retry:
+              // the interceptor chain is linear, so re-proceeding
+              // never re-enters this interceptor.
+              if (finalResult is ErrorResult) {
+                finalResult = chain.proceed(lastAttempt)
+              }
+              finalResult
             }
           )
         }
