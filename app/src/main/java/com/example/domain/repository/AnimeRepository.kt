@@ -35,6 +35,26 @@ interface AnimeRepository {
   )
 
   /**
+   * 1.0.17: the adults home feeds — manual-only, loaded only after the
+   * password gate (see HomeViewModel). Two lists from the adult
+   * resolver; never merged into [SourceHomeFeeds] and never
+   * auto-loaded by [getSourceHomeFeeds].
+   */
+  data class AdultHomeFeeds(
+    val trending: List<Anime> = emptyList(),
+    val newest: List<Anime> = emptyList(),
+  )
+
+  /** 1.0.17: true when the adult sources answer from this network. */
+  suspend fun probeAdultReachability(): Boolean
+
+  /**
+   * 1.0.17: the adults feeds (trending + newest). Manual-only: called
+   * only after the password gate unlocks the section.
+   */
+  suspend fun getAdultFeeds(forceRefresh: Boolean = false): NetworkResult<AdultHomeFeeds>
+
+  /**
    * 1.0.10: browse on Animex `/items` (AniList is gone). [sort] mapping:
    * SCORE_DESC / POPULARITY_DESC -> `sort=rating` (Animex has no
    * popularity sort — rating is the closest server sort);
