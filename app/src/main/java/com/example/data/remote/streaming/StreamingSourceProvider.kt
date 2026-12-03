@@ -569,6 +569,7 @@ class StreamingFallbackResolver(
         StreamingSource.XVIDEOS -> ADULT_PROBE_TIMEOUT_MS
         StreamingSource.XNXX -> ADULT_PROBE_TIMEOUT_MS
         StreamingSource.XHAMSTER -> ADULT_PROBE_TIMEOUT_MS
+        StreamingSource.FREEPORNVIDEOS -> ADULT_PROBE_TIMEOUT_MS
       }
 
     fun defaultProviders(
