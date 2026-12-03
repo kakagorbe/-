@@ -14,8 +14,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * 1.0.14: host rotation + automatic failover for the three streaming
- * sources (Filmjoo, Bolbol Jan, animex).
+ * 1.0.14: host rotation + automatic failover for the streaming
+ * sources (Filmjoo, Bolbol Jan, animex — AniVault joined in 1.0.25).
  *
  * Why: until now every source had exactly ONE hardcoded host, so one dead
  * or blocked host killed the whole source (and the user only saw "no
@@ -65,6 +65,12 @@ import kotlinx.coroutines.sync.withLock
  *   (`dl20.acenteri.ir` served one dl2 file) 404'd a dl1 file — there
  *   is no consistent mapping, so file URLs are never rewritten; the
  *   post page's own links are used as-is.
+ * - AniVault (1.0.25): only
+ *   `https://anivault-scraper-production-f3b0.up.railway.app` (the
+ *   public scraper API, verified live 2026-12-03). Single-host like
+ *   Filmjoo/Bolbol — the rotator still retries transient failures and
+ *   records host health. Every endpoint is JSON, so `jsonOnly = true`
+ *   (a challenge page can never become the active host).
  *
  * What rotation does NOT cover: Filmjoo stream tokens are server-issued
  * (~6 h) and travel with the episode response, so a resolve always
@@ -303,16 +309,17 @@ class HostRotator(
 }
 
 /**
- * The three source rotators, app-wide singletons. [init] wires the
+ * The four source rotators, app-wide singletons. [init] wires the
  * persistent store; it must run once per launch (MainShell) before any
  * network call — until then the rotators work memory-only, which is
  * still correct, just not persisted across restarts. The store is
- * shared by all three rotators: one DataStore file, one instance.
+ * shared by all four rotators: one DataStore file, one instance.
  */
 object SourceHostRegistry {
   const val SOURCE_FILMJOO = "filmjoo"
   const val SOURCE_BOLBOL = "bolbol"
   const val SOURCE_ANIMEX = "animex"
+  const val SOURCE_ANIVAULT = "anivault"
 
   private val filmjooCandidates = listOf("https://filmjo.my")
 
@@ -325,6 +332,9 @@ object SourceHostRegistry {
       // Only tried after the primary fails, only kept on real JSON.
       "https://animex.click",
     )
+
+  private val anivaultCandidates =
+    listOf("https://anivault-scraper-production-f3b0.up.railway.app")
 
   @Volatile private var appContext: Context? = null
 
@@ -348,12 +358,17 @@ object SourceHostRegistry {
     HostRotator(SOURCE_ANIMEX, animexCandidates, jsonOnly = true, store = sharedStore)
   }
 
-  /** All three rotators' current state, for the connection-test screen. */
+  val anivault: HostRotator by lazy {
+    HostRotator(SOURCE_ANIVAULT, anivaultCandidates, jsonOnly = true, store = sharedStore)
+  }
+
+  /** All four rotators' current state, for the connection-test screen. */
   fun snapshotAll(): Map<String, HostStatus> =
     mapOf(
       SOURCE_FILMJOO to filmjoo.snapshot(),
       SOURCE_BOLBOL to bolbol.snapshot(),
       SOURCE_ANIMEX to animex.snapshot(),
+      SOURCE_ANIVAULT to anivault.snapshot(),
     )
 }
 
