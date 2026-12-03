@@ -699,10 +699,23 @@ class AnimeRepositoryImpl(
     if (SourceIds.kindOf(animeId) == SourceIds.SourceKind.HANIME) {
       return NetworkResult.Success(emptyList())
     }
+    // 1.0.30: a throw from the details lookup used to propagate out
+    // of getRelatedAnime and kill the caller's coroutine (crash). A
+    // throw now returns Error, same as a failed lookup; the caller
+    // (DetailsViewModel) treats it as an empty related list.
+    val detailsResult: NetworkResult<Anime> =
+      try {
+        getAnimeDetails(animeId)
+      } catch (t: Throwable) {
+        if (t is CancellationException) throw t
+        return NetworkResult.Error(
+          NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
+        )
+      }
     val base =
-      when (val details = getAnimeDetails(animeId)) {
-        is NetworkResult.Success -> details.data
-        is NetworkResult.Error -> return details
+      when (detailsResult) {
+        is NetworkResult.Success -> detailsResult.data
+        is NetworkResult.Error -> return detailsResult
       }
     // Cleaned queries, best first: the display title, then the
     // romaji/English titles (a Persian display title searches the
@@ -721,7 +734,15 @@ class AnimeRepositoryImpl(
     var anySourceAnswered = false
     val found = mutableListOf<Anime>()
     for (query in queries) {
-      val related = searchRelatedTitles(base, query) ?: continue
+      // 1.0.30: a throw in one query's search must not kill the whole
+      // related load (or the caller's coroutine) — skip that query.
+      val related =
+        try {
+          searchRelatedTitles(base, query)
+        } catch (t: Throwable) {
+          if (t is CancellationException) throw t
+          null
+        } ?: continue
       anySourceAnswered = true
       found += related
     }
