@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.remote.adult.AdultPasswordStore
 import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
+import com.example.data.remote.common.VpnDetector
 import com.example.data.remote.streaming.SourceIds
 import com.example.domain.model.Anime
 import com.example.domain.repository.AnimeRepository
@@ -241,6 +242,12 @@ class HomeViewModel(
       )
     }
     viewModelScope.launch {
+      // 1.0.43: re-check the IP country before the probe when the
+      // cached answer is stale (10 min TTL) — a VPN turned on since
+      // the last check bypasses the in-app proxy, so the probe goes
+      // direct through the VPN instead of double-hopping through the
+      // proxy and failing. No-op when the cache is fresh.
+      VpnDetector.refreshIfStale()
       val reachable =
         runCatching { animeRepository.probeAdultReachability() }.getOrDefault(false)
       if (!reachable) {
@@ -290,6 +297,10 @@ class HomeViewModel(
     // ignored instead of starting a duplicate fetch.
     _uiState.update { it.copy(adultsStatus = AdultsStatus.CHECKING) }
     viewModelScope.launch {
+      // 1.0.43: same re-check as the probe path (cheap no-op when the
+      // cache is fresh) — covers the password-entry path, where the
+      // probe ran just before but the bypass must still be current.
+      VpnDetector.refreshIfStale()
       when (val result = animeRepository.getAdultFeeds()) {
         is NetworkResult.Success -> {
           _uiState.update {
@@ -300,6 +311,8 @@ class HomeViewModel(
               sexVideoNewest = result.data.sexVideoNewest.distinctBy { anime -> anime.id },
               sexVideoFullVideo = result.data.sexVideoFullVideo.distinctBy { anime -> anime.id },
               sexVideoBrazzers = result.data.sexVideoBrazzers.distinctBy { anime -> anime.id },
+              adultsHanimeFailed = result.data.hanimeFailed,
+              adultsSexVideoFailed = result.data.sexVideoFailed,
               adultsStatus = AdultsStatus.UNLOCKED,
             )
           }
