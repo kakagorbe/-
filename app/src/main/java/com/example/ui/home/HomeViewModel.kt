@@ -3,8 +3,10 @@ package com.example.ui.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.remote.adult.AdultPasswordStore
 import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
+import com.example.data.remote.streaming.SourceIds
 import com.example.domain.model.Anime
 import com.example.domain.repository.AnimeRepository
 import com.example.domain.repository.LibraryRepository
@@ -23,6 +25,10 @@ class HomeViewModel(
   // real check). Only used to phrase the empty-home error honestly:
   // "no internet" is shown only when the device really is offline.
   private val isDeviceOnline: () -> Boolean = { true },
+  // 1.0.17: adults-section password store. Nullable so other call
+  // sites keep compiling; without it the gate still opens a CREATE
+  // dialog but the password is not persisted.
+  private val adultPasswordStore: AdultPasswordStore? = null,
 ) : ViewModel() {
 
   private val _uiState = MutableStateFlow(HomeUiState())
@@ -52,19 +58,30 @@ class HomeViewModel(
           continueList to watchlist
         }
         .collect { (continueList, watchlist) ->
+          // 1.0.17: adult ids never appear in the normal home rows —
+          // filter them out of continue-watching, the watchlist ids
+          // and (via buildNextUpItems) the next-up row.
+          val normalContinue =
+            continueList.filter {
+              SourceIds.kindOf(it.animeId) != SourceIds.SourceKind.HANIME
+            }
+          val normalWatchlist =
+            watchlist.filter {
+              SourceIds.kindOf(it.animeId) != SourceIds.SourceKind.HANIME
+            }
           // 1.0.5: watchlist rows carry the stored episode counts.
           // Only known counts are merged — a null count must never
           // erase a count learned from the feeds.
           episodesCountByAnimeId =
             episodesCountByAnimeId +
-              watchlist
+              normalWatchlist
                 .filter { it.episodesCount != null }
                 .associate { it.animeId to it.episodesCount }
           _uiState.update {
             it.copy(
-              continueWatching = continueList,
-              watchlistIds = watchlist.map { item -> item.animeId }.toSet(),
-              nextUpItems = buildNextUpItems(continueList, episodesCountByAnimeId),
+              continueWatching = normalContinue,
+              watchlistIds = normalWatchlist.map { item -> item.animeId }.toSet(),
+              nextUpItems = buildNextUpItems(normalContinue, episodesCountByAnimeId),
             )
           }
         }
@@ -200,6 +217,115 @@ class HomeViewModel(
   // app does. (1.0.6: the dead `playability` map was removed from
   // HomeUiState; 1.0.10: the `isPlayableInSources` repo method is gone.)
 
+  /**
+   * 1.0.17: adults section — the refresh state machine. Order is exact:
+   * CHECKING -> probe reachability (silent UNREACHABLE on failure, no
+   * toast/dialog/crash) -> password dialog (CREATE when no password is
+   * stored yet, ENTER otherwise) -> [loadAdultsFeeds] on success.
+   */
+  fun onAdultsRefreshClicked() {
+    if (_uiState.value.adultsStatus == AdultsStatus.CHECKING) return
+    _uiState.update {
+      it.copy(
+        adultsStatus = AdultsStatus.CHECKING,
+        adultsPasswordDialog = null,
+        adultsPasswordError = null,
+      )
+    }
+    viewModelScope.launch {
+      val reachable =
+        runCatching { animeRepository.probeAdultReachability() }.getOrDefault(false)
+      if (!reachable) {
+        _uiState.update { it.copy(adultsStatus = AdultsStatus.UNREACHABLE) }
+        return@launch
+      }
+      val store = adultPasswordStore
+      val hasPassword =
+        store != null && runCatching { store.hasPassword() }.getOrDefault(false)
+      _uiState.update {
+        it.copy(
+          adultsStatus = AdultsStatus.IDLE,
+          adultsPasswordDialog =
+            if (hasPassword) AdultsPasswordDialog.ENTER else AdultsPasswordDialog.CREATE,
+          adultsPasswordError = null,
+        )
+      }
+    }
+  }
+
+  fun onAdultsPasswordEntered(password: String, repeatPassword: String? = null) {
+    when (_uiState.value.adultsPasswordDialog) {
+      AdultsPasswordDialog.CREATE -> {
+        if (password.length < 4) {
+          _uiState.update { it.copy(adultsPasswordError = AdultsPasswordError.TOO_SHORT) }
+          return
+        }
+        if (repeatPassword == null || repeatPassword != password) {
+          _uiState.update { it.copy(adultsPasswordError = AdultsPasswordError.MISMATCH) }
+          return
+        }
+        viewModelScope.launch {
+          runCatching { adultPasswordStore?.setPassword(password) }
+          _uiState.update {
+            it.copy(adultsPasswordDialog = null, adultsPasswordError = null)
+          }
+          loadAdultsFeeds()
+        }
+      }
+      AdultsPasswordDialog.ENTER -> {
+        viewModelScope.launch {
+          val ok =
+            runCatching { adultPasswordStore?.verify(password) }.getOrNull() == true
+          if (ok) {
+            _uiState.update {
+              it.copy(adultsPasswordDialog = null, adultsPasswordError = null)
+            }
+            loadAdultsFeeds()
+          } else {
+            _uiState.update { it.copy(adultsPasswordError = AdultsPasswordError.WRONG) }
+          }
+        }
+      }
+      null -> Unit
+    }
+  }
+
+  fun onAdultsPasswordDialogDismissed() {
+    _uiState.update { it.copy(adultsPasswordDialog = null, adultsPasswordError = null) }
+  }
+
+  fun onAdultsForgotPassword() {
+    viewModelScope.launch {
+      runCatching { adultPasswordStore?.clearPassword() }
+      _uiState.update {
+        it.copy(
+          adultsPasswordDialog = AdultsPasswordDialog.CREATE,
+          adultsPasswordError = null,
+        )
+      }
+    }
+  }
+
+  private fun loadAdultsFeeds() {
+    viewModelScope.launch {
+      when (val result = animeRepository.getAdultFeeds()) {
+        is NetworkResult.Success -> {
+          _uiState.update {
+            it.copy(
+              adultsTrending = result.data.trending.distinctBy { anime -> anime.id },
+              adultsNewest = result.data.newest.distinctBy { anime -> anime.id },
+              adultsStatus = AdultsStatus.UNLOCKED,
+            )
+          }
+        }
+        is NetworkResult.Error -> {
+          // Silent: the section just reports unreachable, no toast.
+          _uiState.update { it.copy(adultsStatus = AdultsStatus.UNREACHABLE) }
+        }
+      }
+    }
+  }
+
   fun onHeroPageChanged(index: Int) {
     _uiState.update { it.copy(activeHeroIndex = index.coerceAtLeast(0)) }
   }
@@ -255,11 +381,17 @@ class HomeViewModel(
     private val animeRepository: AnimeRepository,
     private val libraryRepository: LibraryRepository,
     private val isDeviceOnline: () -> Boolean = { true },
+    private val adultPasswordStore: AdultPasswordStore? = null,
   ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
       if (modelClass.isAssignableFrom(HomeViewModel::class.java)) {
-        return HomeViewModel(animeRepository, libraryRepository, isDeviceOnline) as T
+        return HomeViewModel(
+          animeRepository,
+          libraryRepository,
+          isDeviceOnline,
+          adultPasswordStore,
+        ) as T
       }
       throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }
