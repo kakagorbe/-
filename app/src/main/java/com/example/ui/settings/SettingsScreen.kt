@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.VpnLock
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ClosedCaption
@@ -627,6 +628,20 @@ fun SettingsScreen(
                 checked = settings.adultProxyEnabled,
                 onCheckedChange = viewModel::setAdultProxyEnabled,
                 testTag = "settings_toggle_adult_proxy",
+              )
+
+              SettingsGroupDivider()
+
+              // 1.0.43: automatic VPN detection — when the public IP
+              // is not Iranian (a VPN is on), the in-app proxy turns
+              // off and adult traffic goes direct through the VPN.
+              SettingsToggleRow(
+                icon = Icons.Outlined.Public,
+                title = stringResource(R.string.settings_auto_detect_vpn_title),
+                subtitle = stringResource(R.string.settings_auto_detect_vpn_subtitle),
+                checked = settings.autoDetectVpn,
+                onCheckedChange = viewModel::setAutoDetectVpn,
+                testTag = "settings_toggle_auto_detect_vpn",
               )
 
               SettingsGroupDivider()
