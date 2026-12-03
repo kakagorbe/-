@@ -263,6 +263,10 @@
     <string name="settings_adult_proxy_address_hint">مثال: 103.237.102.191:11111</string>
     <string name="settings_adult_proxy_address_invalid">آدرس درست نیست — باید به شکل «هاست:پورت» باشد</string>
 
+    <!-- 1.0.43: automatic VPN detection. -->
+    <string name="settings_auto_detect_vpn_title">تشخیص خودکار VPN</string>
+    <string name="settings_auto_detect_vpn_subtitle">وقتی فیلترشکن روشن است، پروکسی داخلی خاموش می‌شود و بزرگسالان مستقیم وصل می‌شوند</string>
+
     <!-- 1.0.41: ZEUS backup proxies + best-proxy test. -->
     <string name="settings_backup_country_label">کشور پروکسی‌های پشتیبان</string>
     <string name="settings_backup_public_note">پروکسی‌های پشتیبان عمومی و اشتراکی‌اند؛ ممکن است کند شوند یا از کار بیفتند</string>
@@ -600,6 +604,9 @@
     <string name="adults_refresh">به‌روزرسانی</string>
     <string name="adults_hint_idle">برای دیدن فهرست، دکمه به‌روزرسانی را بزنید</string>
     <string name="adults_vpn_message">فیلترشکن بزن</string>
+    <!-- 1.0.43: one adult side failed while the other loaded. -->
+    <string name="adults_hanime_load_failed">هنتای لود نشد — ممکن است پروکسی کند باشد</string>
+    <string name="adults_sexvideo_load_failed">فیلم ۱۸+ لود نشد — ممکن است پروکسی کند باشد</string>
     <string name="adults_password_title_enter">رمز وارد کنید</string>
     <string name="adults_password_hint">رمز عبور</string>
     <string name="adults_password_wrong">رمز اشتباه است</string>
