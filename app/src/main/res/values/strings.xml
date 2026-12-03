@@ -370,6 +370,9 @@
     <string name="details_related_anime_title">انیمه‌های مرتبط</string>
     <!-- 1.0.29: details redesign — related section + adults flat episode list -->
     <string name="related_titles">مرتبط‌ها</string>
+    <!-- 1.0.34: Similar tab ("پیشنهادی شبیه") + empty state for either tab -->
+    <string name="details_similar_title">پیشنهادی شبیه</string>
+    <string name="details_related_empty">برای این عنوان موردی پیدا نشد</string>
     <string name="details_all_episodes">همهٔ قسمت‌ها</string>
     <string name="cd_episode_downloaded">دانلود تکمیل شده</string>
     <string name="cd_episode_downloading">در حال دانلود</string>
