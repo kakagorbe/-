@@ -32,6 +32,7 @@ import com.example.R
 import com.example.ui.theme.HeroFrame
 import com.example.ui.theme.LocalMehrColors
 import com.example.ui.theme.LocalMehrThemeStyle
+import com.example.ui.theme.withNeonSectionGlow
 
 @Composable
 fun HomeSectionHeader(
@@ -77,7 +78,13 @@ fun HomeSectionHeader(
       )
       Text(
         text = title,
-        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+        // 1.0.20 (Neon): section titles glow 0 0 8px rgba(255,46,126,.5).
+        // The Lalezar face for Manga/Royal already comes from the
+        // typography (titleLarge uses the display family) — verified,
+        // not changed. No-op outside Neon.
+        style =
+          MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+            .withNeonSectionGlow(),
         color = MaterialTheme.colorScheme.onBackground,
       )
     }
