@@ -91,12 +91,28 @@ class BrowseViewModel(
       }
   }
 
-  /** 1.0.15: country filter — single-select. Tapping a country selects
-   * it; tapping "All" (null) clears it. Every change reloads page 1.
-   * A no-op tap does not reload. */
-  fun selectCountry(country: AnimeCountryOption?) {
-    if (_uiState.value.selectedCountry == country) return
-    _uiState.update { it.copy(selectedCountry = country) }
+  /** 1.0.15: country filter — multi-select since 1.0.32. Tapping a
+   * country toggles it; tapping "All" clears the set. Every change
+   * reloads page 1. A no-op tap does not reload. */
+  fun toggleCountry(country: AnimeCountryOption?) {
+    val current = _uiState.value.selectedCountries
+    val newCountries =
+      if (country == null) emptySet()
+      else if (country in current) current - country
+      else current + country
+    if (newCountries == current) return
+    _uiState.update { it.copy(selectedCountries = newCountries) }
+    loadFirstPage(forceRefresh = false)
+  }
+
+  /**
+   * 1.0.32: flip the country mode (include <-> "except"). The
+   * countries stay picked; the list reloads page 1. A no-op does
+   * not reload.
+   */
+  fun setCountryExclude(exclude: Boolean) {
+    if (_uiState.value.countryExclude == exclude) return
+    _uiState.update { it.copy(countryExclude = exclude) }
     loadFirstPage(forceRefresh = false)
   }
 
@@ -121,11 +137,12 @@ class BrowseViewModel(
             val fetchedIds = options.map { it.id }.toSet()
             var pruned = false
             _uiState.update { state ->
-              val kept = state.selectedCountry?.takeIf { it.id in fetchedIds }
-              pruned = kept != state.selectedCountry
+              val kept =
+                state.selectedCountries.filter { it.id in fetchedIds }.toSet()
+              pruned = kept != state.selectedCountries
               state.copy(
                 availableCountries = options,
-                selectedCountry = kept,
+                selectedCountries = kept,
               )
             }
             if (pruned) loadFirstPage(forceRefresh = false)
@@ -238,7 +255,8 @@ class BrowseViewModel(
         selectedFilter = SearchFilterChip.ALL,
         selectedSort = BrowseSortOption.POPULARITY_DESC,
         selectedYear = null,
-        selectedCountry = null,
+        selectedCountries = emptySet(),
+        countryExclude = false,
         excludedGenres = emptySet(),
       )
     }
@@ -266,7 +284,8 @@ class BrowseViewModel(
             seasonYear = state.selectedYear,
             page = 1,
             forceRefresh = forceRefresh,
-            countryId = state.selectedCountry?.id,
+            countryIds = state.selectedCountries.map { it.id },
+            countryExclude = state.countryExclude,
           )
 
         when (result) {
@@ -316,7 +335,8 @@ class BrowseViewModel(
     val capturedGenres = state.selectedGenres
     val capturedExcludedGenres = state.excludedGenres
     val capturedYear = state.selectedYear
-    val capturedCountry = state.selectedCountry
+    val capturedCountries = state.selectedCountries
+    val capturedCountryExclude = state.countryExclude
     nextPageJob?.cancel()
     nextPageJob =
       viewModelScope.launch {
@@ -330,7 +350,8 @@ class BrowseViewModel(
             seasonYear = capturedYear,
             page = nextPage,
             forceRefresh = false,
-            countryId = capturedCountry?.id,
+            countryIds = capturedCountries.map { it.id },
+            countryExclude = capturedCountryExclude,
           )
 
         val current = _uiState.value
@@ -340,7 +361,8 @@ class BrowseViewModel(
             current.selectedGenres == capturedGenres &&
             current.excludedGenres == capturedExcludedGenres &&
             current.selectedYear == capturedYear &&
-            current.selectedCountry == capturedCountry
+            current.selectedCountries == capturedCountries &&
+            current.countryExclude == capturedCountryExclude
         if (!stillCurrent) {
           _uiState.update { it.copy(isLoadingMore = false) }
           return@launch
@@ -380,7 +402,8 @@ class BrowseViewModel(
     seasonYear: Int?,
     page: Int,
     forceRefresh: Boolean,
-    countryId: Int? = null,
+    countryIds: List<Int> = emptyList(),
+    countryExclude: Boolean = false,
   ): NetworkResult<com.example.domain.model.PagedAnimeResult> {
     // 1.0.10: CURRENT_SEASON is a status now — the sources have no
     // season concept, so it means "currently airing" (RELEASING).
@@ -400,11 +423,18 @@ class BrowseViewModel(
     // client-side (applyClientFilter); sort is newest-first there,
     // since WP has no score sort. When the client is unavailable the
     // country is ignored and the normal path runs instead.
+    // 1.0.32: multi-country is a parallel per-country union and
+    // exclude mode is one `?country_exclude=` call (both verified
+    // live against the WP API).
     val countryClient = animexApiClient
-    if (countryId != null && countryClient != null) {
-      return when (
-        val result = countryClient.fetchAnimeByCountry(countryId = countryId, page = page)
-      ) {
+    if (countryIds.isNotEmpty() && countryClient != null) {
+      val result =
+        if (countryExclude) {
+          countryClient.fetchAnimeExcludingCountries(countryIds = countryIds, page = page)
+        } else {
+          countryClient.fetchAnimeByCountries(countryIds = countryIds, page = page)
+        }
+      return when (result) {
         is NetworkResult.Success ->
           NetworkResult.Success(
             PagedAnimeResult(
