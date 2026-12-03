@@ -668,6 +668,7 @@ class AnimeRepositoryImpl(
         sexVideoTrending = sexVideoFeeds?.trending ?: emptyList(),
         sexVideoNewest = sexVideoFeeds?.newest ?: emptyList(),
         sexVideoFullVideo = sexVideoFeeds?.fullVideo ?: emptyList(),
+        sexVideoBrazzers = sexVideoFeeds?.brazzers ?: emptyList(),
       ),
     )
   }
@@ -702,6 +703,7 @@ class AnimeRepositoryImpl(
         sexVideoTrending = sexVideoFeeds?.trending ?: emptyList(),
         sexVideoNewest = sexVideoFeeds?.newest ?: emptyList(),
         sexVideoFullVideo = sexVideoFeeds?.fullVideo ?: emptyList(),
+        sexVideoBrazzers = sexVideoFeeds?.brazzers ?: emptyList(),
       ),
     )
   }
@@ -752,6 +754,16 @@ class AnimeRepositoryImpl(
         NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
       )
     return resolver.fetchFullVideoFeedPage(page = page)
+  }
+
+  override suspend fun getSexVideoBrazzersFeedPage(
+    page: Int,
+  ): NetworkResult<com.example.data.remote.adult.SexVideoFeedPage> {
+    val resolver = adultResolver
+      ?: return NetworkResult.Error(
+        NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
+      )
+    return resolver.fetchBrazzersFeedPage(page = page)
   }
 
   override suspend fun searchAdultCatalog(
