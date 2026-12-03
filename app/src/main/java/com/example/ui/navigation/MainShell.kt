@@ -60,6 +60,7 @@ import com.example.data.remote.adult.HanimeApiClient
 import com.example.data.remote.adult.HanimeWebSigner
 import com.example.data.remote.adult.HStreamApiClient
 import com.example.data.remote.adult.HentaiMamaApiClient
+import com.example.data.remote.adult.SexVideoApiClient
 import com.example.data.remote.adult.WatchHentaiApiClient
 import com.example.data.remote.common.SourceHostRegistry
 import com.example.data.remote.streaming.AnimexApiClient
@@ -155,6 +156,9 @@ fun MainShell(
       // 1.0.25: adult fallbacks after WatchHentai (same shared client).
       val hentaiMamaApiClient = HentaiMamaApiClient(streamingOkHttp)
       val hStreamApiClient = HStreamApiClient(streamingOkHttp)
+      // 1.0.35: sex-video sources (same shared client + cache dir —
+      // the dir backs the sex-video registry).
+      val sexVideoApiClient = SexVideoApiClient(streamingOkHttp, streamingCacheDir)
       AnimeRepositoryImpl(
         titleMappingDao = database.titleMappingDao(),
         watchlistDao = database.watchlistDao(),
@@ -202,6 +206,8 @@ fun MainShell(
         hanimeSigner = hanimeSigner,
         hentaiMamaApiClient = hentaiMamaApiClient,
         hStreamApiClient = hStreamApiClient,
+        sexVideoApiClient = sexVideoApiClient,
+        streamingCacheDir = streamingCacheDir,
       )
     }
   val libraryRepository =
