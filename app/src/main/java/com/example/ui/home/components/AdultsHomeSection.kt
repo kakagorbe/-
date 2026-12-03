@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -139,6 +140,46 @@ fun LazyListScope.AdultsHomeSection(
       }
     }
     AdultsStatus.UNLOCKED -> {
+      // 1.0.43: a side that failed (slow proxy) shows an honest
+      // retry state instead of silently vanishing rows — the rows
+      // below render nothing when their list is empty, so without
+      // this the user could not tell failure from "no hentai".
+      // Both flags true never happens here (both failing is an
+      // Error -> UNREACHABLE), so the hentai text wins if ever both.
+      if (state.adultsHanimeFailed || state.adultsSexVideoFailed) {
+        item(key = "adults_partial_failed") {
+          Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Surface(
+              shape = RoundedCornerShape(16.dp),
+              color = LocalMehrColors.current.goldAccent.copy(alpha = 0.12f),
+              border =
+                BorderStroke(
+                  width = 1.dp,
+                  color = LocalMehrColors.current.goldAccent.copy(alpha = 0.5f),
+                ),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text =
+                    stringResource(
+                      if (state.adultsHanimeFailed) R.string.adults_hanime_load_failed
+                      else R.string.adults_sexvideo_load_failed,
+                    ),
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onBackground,
+                  modifier = Modifier.weight(1f),
+                )
+                Button(onClick = onRefreshClick) {
+                  Text(text = stringResource(R.string.action_retry))
+                }
+              }
+            }
+          }
+        }
+      }
       animePosterCarouselSection(
         sectionKey = "adults_trending",
         title = adultsTitle,
