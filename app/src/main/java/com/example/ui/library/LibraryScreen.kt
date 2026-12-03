@@ -69,10 +69,13 @@ import com.example.ui.components.MehrLottieEmptyState
 import com.example.ui.home.components.AnimePosterGridCard
 import com.example.ui.home.components.HomeSectionHeader
 import com.example.ui.home.components.PosterGridShimmerSkeleton
+import com.example.ui.home.components.ProgressRingBadge
 import com.example.ui.home.components.rememberPosterPlaceholderPainter
 import com.example.ui.home.components.toPersianNumber
 import com.example.ui.navigation.LibraryTab
+import com.example.ui.theme.GlassBackground
 import com.example.ui.theme.LocalMehrColors
+import com.example.ui.theme.glassBackdropBlur
 
 @Composable
 fun LibraryScreen(
@@ -86,6 +89,11 @@ fun LibraryScreen(
 ) {
   val watchlist by viewModel.watchlist.collectAsStateWithLifecycle()
   val historyItems by viewModel.continueWatching.collectAsStateWithLifecycle()
+  // 1.0.20: progress rings — completed-episode counts + known totals per
+  // anime (real data only; an anime with no rows or no known total gets
+  // no ring — see libraryRingFraction).
+  val episodeProgressCounts by viewModel.episodeProgressCounts.collectAsStateWithLifecycle()
+  val totalEpisodesById by viewModel.totalEpisodesById.collectAsStateWithLifecycle()
   val sortMode by viewModel.sortMode.collectAsStateWithLifecycle()
   // 1.0.5: library-status filter (watchlist tab only) + per-status counts.
   val statusFilter by viewModel.statusFilter.collectAsStateWithLifecycle()
@@ -100,7 +108,17 @@ fun LibraryScreen(
     selectedTab = initialTab
   }
 
-  Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+  // 1.0.20 (Glass): live blurred poster behind the library — first
+  // watchlist cover on the watchlist tab, first history cover on the
+  // history tab; null (plain Glass colour) while loading or empty.
+  val libraryPosterUrl =
+    if (selectedTab == LibraryTab.WATCHLIST) watchlist?.firstOrNull()?.coverImageUrl
+    else historyItems?.firstOrNull()?.coverImageUrl
+  GlassBackground(
+    posterUrl = libraryPosterUrl,
+    modifier = modifier,
+  ) {
+  Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     Column(
       modifier = Modifier.fillMaxSize().widthIn(max = 760.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -213,6 +231,13 @@ fun LibraryScreen(
                       onClick = { onOpenAnimeDetails(item.animeId, sharedKey) },
                       onLongClick = { pendingRemovalId = item.animeId },
                       onRemoveClick = { pendingRemovalId = item.animeId },
+                      // 1.0.20: progress ring — watched/total episodes,
+                      // real data only (null = no ring).
+                      progressRingFraction =
+                        libraryRingFraction(
+                          watchedCompleted = episodeProgressCounts[item.animeId],
+                          totalEpisodes = totalEpisodesById[item.animeId],
+                        ),
                       modifier = Modifier.weight(1f),
                     )
                   }
@@ -278,6 +303,14 @@ fun LibraryScreen(
                 val sharedKey = "history_poster_${progress.animeId}"
                 LibraryHistoryCard(
                   progress = progress,
+                  // 1.0.20: progress ring — watched/total episodes,
+                  // real data only (null = no ring). The total comes
+                  // from the watchlist map: history items carry none.
+                  ringFraction =
+                    libraryRingFraction(
+                      watchedCompleted = episodeProgressCounts[progress.animeId],
+                      totalEpisodes = totalEpisodesById[progress.animeId],
+                    ),
                   onClick = { onOpenAnimeDetails(progress.animeId, sharedKey) },
                   onRemove = { viewModel.removeFromHistory(progress.animeId) },
                 )
@@ -334,6 +367,7 @@ fun LibraryScreen(
       )
     }
   }
+  }
 }
 
 @Composable
@@ -375,7 +409,11 @@ private fun LibraryHeaderAndTabs(
     }
 
     Surface(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+      modifier =
+        Modifier.fillMaxWidth()
+          .padding(horizontal = 16.dp)
+          // 1.0.20 (Glass): real 10dp backdrop blur. No-op in other themes.
+          .glassBackdropBlur(shape = RoundedCornerShape(100.dp)),
       shape = RoundedCornerShape(100.dp),
       color = mehrColors.glassSurface,
       border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.42f)),
@@ -562,6 +600,7 @@ private fun LibraryStatusFilterRow(
 @Composable
 private fun LibraryHistoryCard(
   progress: ContinueWatchingProgress,
+  ringFraction: Float?,
   onClick: () -> Unit,
   onRemove: () -> Unit,
 ) {
@@ -576,6 +615,11 @@ private fun LibraryHistoryCard(
         .clip(cardShape)
         .clickable(onClick = onClick)
         .testTag("history_card_${progress.animeId}"),
+        // 1.0.20 (performance): NO backdrop blur here — this card
+        // scrolls in a LazyColumn, and a Haze blur pass per visible
+        // row per scroll frame is real jank. The translucent
+        // glassSurface fill below is the light approximation: still
+        // glassy, no live blur.
     shape = cardShape,
     color = mehrColors.glassSurface,
     border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.42f)),
@@ -612,6 +656,22 @@ private fun LibraryHistoryCard(
               modifier = Modifier.size(18.dp),
             )
           }
+        }
+        // 1.0.20: progress ring badge at the poster's bottom-end corner
+        // — real watched/total episode data only (null draws nothing).
+        // Arc only, no number: the card's bar already shows a (different)
+        // percent — the position inside the current episode.
+        ringFraction?.let { fraction ->
+          ProgressRingBadge(
+            fraction = fraction,
+            showPercent = false,
+            badgeSize = 28.dp,
+            strokeWidth = 2.5.dp,
+            modifier =
+              Modifier.align(Alignment.BottomEnd)
+                .padding(4.dp)
+                .testTag("history_progress_ring_${progress.animeId}"),
+          )
         }
       }
 
@@ -700,6 +760,18 @@ private fun LibraryHistoryCard(
       }
     }
   }
+}
+
+// 1.0.20: library progress ring — watched episodes / total episodes,
+// real data only. Null = no ring: no episode-progress rows for the anime
+// (watched == 0 or unknown), or no known total (episodesCount null —
+// ongoing/unknown-length titles). Never a fake 0% or 100%. A watched
+// count above the stored total (stale total, multi-season) caps at a
+// full ring: the user has watched at least the known total.
+private fun libraryRingFraction(watchedCompleted: Int?, totalEpisodes: Int?): Float? {
+  if (watchedCompleted == null || watchedCompleted <= 0) return null
+  val total = totalEpisodes?.takeIf { it > 0 } ?: return null
+  return (watchedCompleted.toFloat() / total.toFloat()).coerceIn(0f, 1f)
 }
 
 // NOTE (m-H4, not fully fixable here): WatchlistAnime does not store
