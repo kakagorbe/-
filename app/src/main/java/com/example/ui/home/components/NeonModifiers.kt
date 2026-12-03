@@ -4,15 +4,9 @@ package com.example.ui.home.components
 
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -32,7 +26,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Provides a softly pulsing alpha multiplier for the 1.dp Neon Edge Glow border.
+ * Provides the alpha multiplier for the 1.dp Neon Edge Glow border.
+ *
+ * 1.0.20 (performance): STATIC now. This used to softly pulse
+ * (an always-on looping transition, 2400ms) — an always-on animation
+ * recomposing every Neon glow on every frame.
+ * Amin's rule is no continuous/infinite animations, so the glow is
+ * now a fixed alpha: the midpoint of [minAlpha]..[maxAlpha], the
+ * average of what the pulse showed. Same signature, so every call
+ * site is untouched; the glow keeps its look, it just stops
+ * breathing. [durationMs] is kept for call-site compatibility and
+ * is now ignored.
  */
 @Composable
 fun rememberNeonPulseAlpha(
@@ -40,19 +44,7 @@ fun rememberNeonPulseAlpha(
   maxAlpha: Float = 0.92f,
   durationMs: Int = 2400,
 ): Float {
-  val transition = rememberInfiniteTransition(label = "neon_edge_pulse")
-  val alpha by
-    transition.animateFloat(
-      initialValue = minAlpha,
-      targetValue = maxAlpha,
-      animationSpec =
-        infiniteRepeatable(
-          animation = tween(durationMillis = durationMs, easing = LinearEasing),
-          repeatMode = RepeatMode.Reverse,
-        ),
-      label = "neon_pulse_alpha",
-    )
-  return alpha
+  return (minAlpha + maxAlpha) / 2f
 }
 
 /**
