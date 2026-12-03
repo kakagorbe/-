@@ -107,6 +107,16 @@ data class AdultSearchOutcome(
   val genreCounts: List<AdultGenreCount>,
 )
 
+/**
+ * 1.0.35: sex-video search outcome. [results] are real videos from
+ * the six sex-video sources only. No genre counts: the sex-video
+ * genre list is the fixed proven vocabulary
+ * ([SexVideoGenres.GENRES]), not a live catalog aggregation.
+ */
+data class SexVideoSearchOutcome(
+  val results: List<Anime>,
+)
+
 class AdultResolver(
   private val hanime: HanimeApiClient,
   private val watchHentai: WatchHentaiApiClient,
@@ -115,6 +125,10 @@ class AdultResolver(
   // chain simply skips that source instead of failing the resolve.
   private val hentaiMama: HentaiMamaApiClient? = null,
   private val hStream: HStreamApiClient? = null,
+  // 1.0.35: sex-video resolver (Pornhub -> RedTube -> Eporner ->
+  // XVideos -> XNXX -> xHamster). Nullable like the others: without
+  // it the sex-video functions return SourceUnavailable/NotFound.
+  private val sexVideo: SexVideoResolver? = null,
 ) {
   /** VPN-gate probe: true only when the Hanime guest dump answers. */
   suspend fun probeReachability(): Boolean {
@@ -193,6 +207,63 @@ class AdultResolver(
    * ([HanimeItem.toAnime]), so feeds/search and single-episode
    * titles behave exactly as before.
    */
+  /**
+   * 1.0.35: sex-video feeds (trending + newest, six sources merged).
+   * Independent of the Hanime feeds: a sex-video failure never fails
+   * the hentai feeds (the repository merges them separately).
+   */
+  suspend fun fetchSexVideoFeeds(): NetworkResult<SexVideoHomeFeeds> {
+    return try {
+      val resolver = sexVideo
+        ?: return NetworkResult.Error(NetworkFailure.SourceUnavailable())
+      resolver.fetchFeeds()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(NetworkFailure.Unknown(e))
+    }
+  }
+
+  /**
+   * 1.0.35: sex-video search — name query + genre filter + country
+   * filter (AND) over the six sources. Genres are the fixed proven
+   * vocabulary; countries are the 18 proven nationality terms.
+   */
+  suspend fun searchSexVideo(
+    query: String,
+    genres: Set<String>,
+    countries: Set<String>,
+  ): NetworkResult<SexVideoSearchOutcome> {
+    return try {
+      val resolver = sexVideo
+        ?: return NetworkResult.Error(NetworkFailure.SourceUnavailable())
+      when (val result = resolver.search(query, genres, countries)) {
+        is NetworkResult.Error -> NetworkResult.Error(result.failure)
+        is NetworkResult.Success ->
+          NetworkResult.Success(
+            SexVideoSearchOutcome(results = result.data.results),
+          )
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(NetworkFailure.Unknown(e))
+    }
+  }
+
+  /** 1.0.35: sex-video details from the resolver registry. */
+  suspend fun fetchSexVideoDetails(domainId: Int): NetworkResult<Anime> {
+    return try {
+      val resolver = sexVideo
+        ?: return NetworkResult.Error(NetworkFailure.NotFound())
+      resolver.fetchDetails(domainId)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(NetworkFailure.Unknown(e))
+    }
+  }
+
   suspend fun fetchDetails(animeId: Int): NetworkResult<Anime> {
     return try {
       val rawId =
@@ -446,6 +517,15 @@ class AdultResolver(
     excludedSources: Set<StreamingSource> = emptySet(),
   ): NetworkResult<ResolvedStreamsResult> {
     return try {
+      // 1.0.35: sex-video ids never go through the Hanime path — the
+      // sex-video resolver owns them (own source + cross-source
+      // fallback). The Hanime exclusion check below must not run for
+      // them: it only knows the four hentai sources.
+      if (SourceIds.kindOf(anime.id) == SourceIds.SourceKind.SEXVIDEO) {
+        val resolver = sexVideo
+          ?: return NetworkResult.Error(NetworkFailure.SourceUnavailable())
+        return resolver.resolveStreams(anime, episodeNumber, excludedSources)
+      }
       // Adult entries carry no season data (grouped titles have
       // several episodes, still season-less), so seasonNumber is
       // accepted for signature compatibility and ignored.
