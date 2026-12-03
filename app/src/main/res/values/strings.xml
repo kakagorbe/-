@@ -29,6 +29,9 @@
     <string name="preview_anime_synopsis">در جهانی که دیوارهای عظیم آخرین پناهگاه بشریت هستند، رازهای گذشته و نبرد سرنوشت‌ساز آزادی آغاز می‌شود.</string>
     <string name="badge_persian_dub">دوبله فارسی</string>
     <string name="badge_persian_sub">زیرنویس فارسی</string>
+    <!-- 1.0.25: AniVault / HStream serve English subtitles — the
+         external-player subtitle track name must not call them Persian. -->
+    <string name="badge_english_sub">زیرنویس انگلیسی</string>
     <string name="action_watch_now">تماشای آنلاین</string>
     <string name="action_add_watchlist">افزودن به لیست</string>
 
@@ -180,6 +183,7 @@
     <string name="settings_connectivity_stream_1">سرور پخش ۱</string>
     <string name="settings_connectivity_stream_2">سرور پخش ۲</string>
     <string name="settings_connectivity_stream_3">سرور پخش ۳</string>
+    <string name="settings_connectivity_stream_4">سرور پخش ۴</string>
     <string name="settings_connectivity_server">سرور</string>
     <string name="settings_connectivity_ok">وصل است</string>
     <string name="settings_connectivity_err_dns">خطای DNS: نام سرور پیدا نشد</string>
@@ -549,6 +553,8 @@
     <string name="settings_playback_source_2_desc">پخش از منبع ۲ فعال باشد؛ خاموش کردن آن این منبع را از چرخه پخش حذف می‌کند.</string>
     <string name="settings_playback_source_3">منبع پخش ۳</string>
     <string name="settings_playback_source_3_desc">پخش از منبع ۳ فعال باشد؛ خاموش کردن آن این منبع را از چرخه پخش حذف می‌کند.</string>
+    <string name="settings_playback_source_4">منبع پخش ۴</string>
+    <string name="settings_playback_source_4_desc">پخش از منبع ۴ فعال باشد؛ خاموش کردن آن این منبع را از چرخه پخش حذف می‌کند.</string>
     <!-- 1.0.17: adults section -->
     <string name="section_adults">بزرگسالان</string>
     <string name="adults_refresh">به‌روزرسانی</string>
