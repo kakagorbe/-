@@ -252,6 +252,9 @@
     <!-- 1.0.2: متن پیشنهادی ساب‌ایجنت تنظیمات — بدون اسم منبع و بدون دوبله. -->
     <string name="settings_about_desc">مهر انیمه یک پخش‌کننده سینمایی انیمه و انیمیشن با پشتیبانی کامل از زبان فارسی، زیرنویس فارسی و دانلود آفلاین است.</string>
     <string name="settings_about_maker">سازنده</string>
+    <string name="settings_crash_log_title">ارسال گزارش کرش</string>
+    <string name="settings_crash_log_subtitle">ارسال فایل گزارش آخرین کرش برای بررسی علت</string>
+    <string name="settings_crash_log_empty">هنوز گزارش کرشی ثبت نشده است</string>
 
     <!-- Phase 9 Library Screen -->
     <string name="library_title">کتابخانه من</string>
