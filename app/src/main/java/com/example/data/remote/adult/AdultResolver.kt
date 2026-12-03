@@ -128,6 +128,37 @@ class AdultResolver(
     }
   }
 
+  /**
+   * 1.0.26: the FULL feeds — same shape as [fetchFeeds] but with the
+   * whole catalog in each list (trending by views desc, newest by
+   * released_at desc), no cap. The home section pages over these
+   * locally; [fetchFeeds] keeps its take(20) for the capped home
+   * rows.
+   */
+  suspend fun fetchFullFeeds(): NetworkResult<AdultFeeds> {
+    return try {
+      when (val result = hanime.fetchCatalog()) {
+        is NetworkResult.Error -> NetworkResult.Error(result.failure)
+        is NetworkResult.Success -> {
+          val items = result.data
+          val trending =
+            items.sortedByDescending { it.views }.map { it.toAnime() }
+          val newest =
+            items.sortedByDescending { it.releasedAtUnix }
+              .map { it.toAnime() }
+          NetworkResult.Success(
+            AdultFeeds(trending = trending, newest = newest),
+            result.fromCache,
+          )
+        }
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(NetworkFailure.Unknown(e))
+    }
+  }
+
   suspend fun fetchDetails(animeId: Int): NetworkResult<Anime> {
     return try {
       val rawId =
@@ -152,8 +183,9 @@ class AdultResolver(
    * [TitleNormalizer]) AND it carries ALL selected genres.
    *
    * Sorting: with a query, best match first (score, then views); with
-   * no query, most-viewed first. Results are capped ([SEARCH_MAX_RESULTS])
-   * so a blank query never builds a 3,484-row list. Genre counts come
+   * no query, most-viewed first. Results are the FULL sorted matched
+   * list (no cap) — a blank query returns the whole catalog by views
+   * desc, and the UI pages over it locally. Genre counts come
    * from the whole catalog, sorted by frequency — the sheet always
    * shows every real genre, never a hardcoded list.
    */
@@ -230,7 +262,7 @@ class AdultResolver(
         }
       NetworkResult.Success(
         AdultSearchOutcome(
-          results = sorted.take(SEARCH_MAX_RESULTS).map { it.toAnime() },
+          results = sorted.map { it.toAnime() },
           genreCounts = genreCounts,
         ),
       )
@@ -742,10 +774,9 @@ class AdultResolver(
       ?: 1
 
   private companion object {
-    // 1.0.23: adults search caps. A blank query must never build a
-    // 3,484-row list; the match threshold is the same 0.80 the
-    // streaming matchers use (see TitleNormalizer).
-    const val SEARCH_MAX_RESULTS = 100
+    // 1.0.26: no search cap — the full matched list is returned and
+    // the UI pages over it locally. The match threshold is the same
+    // 0.80 the streaming matchers use (see TitleNormalizer).
     const val ADULT_SEARCH_MATCH_THRESHOLD = 0.80
   }
 }
