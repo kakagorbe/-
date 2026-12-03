@@ -37,13 +37,18 @@ import kotlinx.coroutines.launch
  *   [AnimeRepository.getAdultSectionFeeds] -> the full trending /
  *   newest list, client-side paging 20/page.
  * - SEXVIDEO_TRENDING / SEXVIDEO_NEWEST (1.0.35): same call, the
- *   sex-video trending / newest lists instead.
+ *   sex-video trending / newest lists instead. 1.0.36: server pages
+ *   now — [AnimeRepository.getSexVideoFeedPage] fetches the next
+ *   feed page per kind (trending = most-viewed, newest =
+ *   newest-first) as the user scrolls, exactly like the anime
+ *   server-paged kinds; no more slicing one fetched list.
  *
  * Client-side pages never re-fetch: the full list is fetched once
- * (page 1) and sliced. A page-1 error shows the silent unreachable
- * state; a later-page error keeps the items and stops paging
- * silently. Appended pages are deduped by id — no title appears
- * twice across pages.
+ * (page 1) and sliced. Server-paged kinds (anime + 1.0.36 sex-video)
+ * fetch the next page per scroll instead. A page-1 error shows the
+ * silent unreachable state; a later-page error keeps the items and
+ * stops paging silently. Appended pages are deduped by id — no title
+ * appears twice across pages.
  *
  * Adults gate: the adults kinds load nothing until
  * [AdultPasswordStore.isUnlockedThisSession] is true (unlocking in
@@ -229,25 +234,27 @@ class SectionViewModel(
         }
       }
       SectionKind.SEXVIDEO_TRENDING -> {
-        val cached = fullClientList
-        if (cached != null) {
-          NetworkResult.Success(slicePage(cached, page))
-        } else {
-          animeRepository.getAdultSectionFeeds().map { feeds ->
-            fullClientList = feeds.sexVideoTrending
-            slicePage(feeds.sexVideoTrending, page)
-          }
+        // 1.0.36: server pages — the next most-viewed feed page is
+        // fetched as the user scrolls (no more slicing one list).
+        animeRepository.getSexVideoFeedPage(trending = true, page = page).map { feedPage ->
+          PagedAnimeResult(
+            items = feedPage.items,
+            currentPage = page,
+            lastPage = if (feedPage.hasMore) page + 1 else page,
+            hasNextPage = feedPage.hasMore,
+          )
         }
       }
       SectionKind.SEXVIDEO_NEWEST -> {
-        val cached = fullClientList
-        if (cached != null) {
-          NetworkResult.Success(slicePage(cached, page))
-        } else {
-          animeRepository.getAdultSectionFeeds().map { feeds ->
-            fullClientList = feeds.sexVideoNewest
-            slicePage(feeds.sexVideoNewest, page)
-          }
+        // 1.0.36: server pages — the next newest-first feed page is
+        // fetched as the user scrolls (no more slicing one list).
+        animeRepository.getSexVideoFeedPage(trending = false, page = page).map { feedPage ->
+          PagedAnimeResult(
+            items = feedPage.items,
+            currentPage = page,
+            lastPage = if (feedPage.hasMore) page + 1 else page,
+            hasNextPage = feedPage.hasMore,
+          )
         }
       }
     }
