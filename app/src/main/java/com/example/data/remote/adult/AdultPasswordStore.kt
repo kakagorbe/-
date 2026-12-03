@@ -22,13 +22,28 @@ import java.security.MessageDigest
  */
 class AdultPasswordStore {
 
+  /**
+   * 1.0.23: true once the fixed password was verified in this process.
+   * The adults unlock lasts the session only — this flag lives in
+   * memory, is never persisted, and dies with the process (same rule
+   * as the home Adults section, whose unlock flag lives in its
+   * ViewModel state). Both the home section and the adults search
+   * read the same flag, so unlocking once unlocks both for the
+   * session; closing the app locks both again.
+   */
+  var isUnlockedThisSession: Boolean = false
+    private set
+
   /** True when [password] is the fixed adults password. */
   fun verify(password: String): Boolean {
     val actualHex = hashPasswordHex(password)
-    return MessageDigest.isEqual(
-      actualHex.toByteArray(Charsets.UTF_8),
-      EXPECTED_HASH_HEX.toByteArray(Charsets.UTF_8),
-    )
+    val ok =
+      MessageDigest.isEqual(
+        actualHex.toByteArray(Charsets.UTF_8),
+        EXPECTED_HASH_HEX.toByteArray(Charsets.UTF_8),
+      )
+    if (ok) isUnlockedThisSession = true
+    return ok
   }
 
   private fun hashPasswordHex(password: String): String {
