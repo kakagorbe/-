@@ -156,9 +156,9 @@ fun MainShell(
       // 1.0.25: adult fallbacks after WatchHentai (same shared client).
       val hentaiMamaApiClient = HentaiMamaApiClient(streamingOkHttp)
       val hStreamApiClient = HStreamApiClient(streamingOkHttp)
-      // 1.0.35: sex-video sources (same shared client + cache dir —
-      // the dir backs the sex-video registry).
-      val sexVideoApiClient = SexVideoApiClient(streamingOkHttp, streamingCacheDir)
+      // 1.0.35: sex-video sources (same shared client; the cache dir
+      // backs the sex-video registry in the resolver, not the client).
+      val sexVideoApiClient = SexVideoApiClient(streamingOkHttp)
       AnimeRepositoryImpl(
         titleMappingDao = database.titleMappingDao(),
         watchlistDao = database.watchlistDao(),
