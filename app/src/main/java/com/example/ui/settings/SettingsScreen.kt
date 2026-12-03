@@ -123,6 +123,9 @@ fun SettingsScreen(
   val folderSavedMsg = stringResource(R.string.settings_download_location_folder_saved)
   val folderFailedMsg = stringResource(R.string.settings_download_location_folder_failed)
   val crashLogEmptyMsg = stringResource(R.string.settings_crash_log_empty)
+  // 1.0.31: crash-logger toggle (default OFF) — read synchronously;
+  // the flag lives in CrashLogger's SharedPreferences.
+  var crashLogEnabled by remember { mutableStateOf(CrashLogger.isEnabled(context)) }
 
   // 1.0.18: system folder picker for a custom download location. The
   // persistable permission is taken here (the UI layer owns the platform
@@ -646,6 +649,23 @@ fun SettingsScreen(
                 subtitle = stringResource(R.string.settings_terms_subtitle),
                 onClick = { activeLegalDialog = SettingsLegalDialog.TERMS },
                 testTag = "settings_action_terms",
+              )
+
+              SettingsGroupDivider()
+
+              // 1.0.31: crash-logger toggle (default OFF). ON installs the
+              // handler immediately, OFF uninstalls it immediately — no
+              // restart. When off, a crash creates no log file at all.
+              SettingsToggleRow(
+                icon = Icons.Outlined.BugReport,
+                title = stringResource(R.string.settings_crash_log_enabled_title),
+                subtitle = stringResource(R.string.settings_crash_log_enabled_subtitle),
+                checked = crashLogEnabled,
+                onCheckedChange = { enabled ->
+                  CrashLogger.setEnabled(context, enabled)
+                  crashLogEnabled = enabled
+                },
+                testTag = "settings_toggle_crash_log",
               )
 
               SettingsGroupDivider()
