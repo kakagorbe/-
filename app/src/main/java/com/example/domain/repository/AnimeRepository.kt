@@ -68,6 +68,13 @@ interface AnimeRepository {
   suspend fun getAdultFeeds(forceRefresh: Boolean = false): NetworkResult<AdultHomeFeeds>
 
   /**
+   * 1.0.26: the FULL adults lists (trending + newest, whole catalog).
+   * Manual-only: called only after the password gate unlocks the
+   * section.
+   */
+  suspend fun getAdultSectionFeeds(): NetworkResult<AdultHomeFeeds>
+
+  /**
    * 1.0.10: browse on Animex `/items` (AniList is gone). [sort] mapping:
    * SCORE_DESC / POPULARITY_DESC -> `sort=rating` (Animex has no
    * popularity sort — rating is the closest server sort);
