@@ -7,6 +7,8 @@ import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.streaming.ResolvedStreamsResult
 import com.example.data.remote.streaming.StreamAudioType
+import com.example.data.remote.streaming.StreamLink
+import com.example.data.remote.streaming.StreamingSource
 import com.example.domain.model.Anime
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.model.DownloadItem
@@ -362,7 +364,10 @@ class DetailsViewModel(
           }
         val qualities =
           (result as? NetworkResult.Success)?.data?.links
-            ?.filter { it.isDirectHlsOrVideo }
+            // 1.0.25: DASH links (HStream) are playback-only — they
+            // must never appear in the download menu (see
+            // [isDownloadable]).
+            ?.filter { it.isDirectHlsOrVideo && isDownloadable(it) }
             ?.map { it.qualityLabel }
             ?.distinct()
             .orEmpty()
@@ -512,6 +517,31 @@ class DetailsViewModel(
   }
 
   /**
+   * 1.0.25: a link is downloadable only when the download worker can
+   * actually save it. HStream serves DASH (.mpd) manifests only — the
+   * worker handles direct files and HLS, so an HStream link must never
+   * reach it (or ADM): the download menu, the in-app download and the
+   * ADM handoff all share this gate ([pickDownloadable] + the
+   * [requestDownload] qualities filter). The `.mpd` check is defence in
+   * depth for any future DASH source, applied to the effective download
+   * URL too (the source's preferred download URL, when one is
+   * provided). When nothing downloadable remains, the caller emits
+   * [DownloadFeedbackEvent.NoDirectLink] and the screen shows the
+   * existing "no direct link" message — playback stays available.
+   */
+  private fun isDownloadable(link: StreamLink): Boolean {
+    if (link.source == StreamingSource.HSTREAM) return false
+    val effectiveUrl = link.downloadUrl?.takeIf { it.isNotBlank() } ?: link.url
+    if (
+      effectiveUrl.substringBefore('?').substringBefore('#')
+        .endsWith(".mpd", ignoreCase = true)
+    ) {
+      return false
+    }
+    return true
+  }
+
+  /**
    * Picks the best direct link from a resolve result, swapping in the
    * source's preferred download URL when one is provided.
    */
@@ -520,7 +550,7 @@ class DetailsViewModel(
     preferredQualityLabel: String,
   ): com.example.data.remote.streaming.StreamLink? {
     val data = (result as? NetworkResult.Success)?.data ?: return null
-    val directLinks = data.links.filter { it.isDirectHlsOrVideo }
+    val directLinks = data.links.filter { it.isDirectHlsOrVideo && isDownloadable(it) }
     val chosen =
       directLinks.firstOrNull {
         it.qualityLabel.contains(preferredQualityLabel, ignoreCase = true)
@@ -609,10 +639,18 @@ class DetailsViewModel(
   }
 
   private companion object {
-    // 1.0.3: resolve cap. The fallback chain is now bounded by the
-    // streaming client's 60s call timeout; 45s here is the user-visible
-    // ceiling — past it the UI shows an error, never an endless spinner.
-    const val RESOLVE_TIMEOUT_MS = 45_000L
+    // 1.0.3: resolve cap. 1.0.25: raised 45 s → 90 s for the two-phase
+    // resolver — phase 1 worst case is 20 s (slowest primary probe),
+    // phase 2 (AniVault) is 60 s, + 10 s slack. The AniVault budget
+    // itself is never shortened: its watch call alone takes ~28 s cold,
+    // which would not fit under the old 45 s cap once phase 1 had spent
+    // its time. Past 90 s the UI shows an error, never an endless
+    // spinner. The common case is unchanged — a primary that answers
+    // wins phase 1 in seconds, and phase 2 never runs for it. The
+    // player's re-resolve has no cap of its own (only the 30 s buffering
+    // watchdog, which re-arms while a re-resolve is in flight), so a
+    // phase-2 re-resolve is not cut off there either.
+    const val RESOLVE_TIMEOUT_MS = 90_000L
   }
 
   class Factory(
