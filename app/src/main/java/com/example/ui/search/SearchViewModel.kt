@@ -523,9 +523,11 @@ class SearchViewModel(
                   keptDraft != state.draftGenres
               state.copy(
                 availableGenres =
-                  AnimeGenreOption(
-                    genreName = null,
-                    labelRes = R.string.genre_all,
+                  listOf(
+                    AnimeGenreOption(
+                      genreName = null,
+                      labelRes = R.string.genre_all,
+                    ),
                   ) + options,
                 selectedGenres = keptSelected,
                 draftGenres = keptDraft,
