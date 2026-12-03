@@ -1,5 +1,6 @@
 package com.example.data.remote.adult
 
+import com.example.data.remote.common.AdultProxyHosts
 import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.streaming.ResolvedStreamsResult
@@ -703,6 +704,11 @@ class AdultResolver(
             // they are usually all dead — a dead list falls through to
             // WatchHentai here instead of opening the player with a
             // link already known dead.
+            // 1.0.41: remember the handshake hosts BEFORE probing — a
+            // handshake can return absolute CDN hosts the static proxy
+            // list does not know, and the probe itself must go through
+            // the adult proxy (direct is filtered).
+            links.forEach { AdultProxyHosts.rememberStreamHost(it.url) }
             val aliveLinks = probeLinksAlive(links)
             if (aliveLinks.isEmpty()) {
               NetworkResult.Error(NetworkFailure.SourceUnavailable())
