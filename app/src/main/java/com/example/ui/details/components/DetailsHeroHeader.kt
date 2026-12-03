@@ -58,6 +58,9 @@ import com.example.ui.home.components.toPersianNumber
 import com.example.ui.theme.HeroFrame
 import com.example.ui.theme.LocalMehrColors
 import com.example.ui.theme.LocalMehrThemeStyle
+import com.example.ui.theme.MangaSticker
+import com.example.ui.theme.isGlassThemeActive
+import com.example.ui.theme.withNeonTitleGlow
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -82,7 +85,11 @@ fun DetailsHeroHeader(
   val pulseAlpha = rememberNeonPulseAlpha()
   val bgColor = MaterialTheme.colorScheme.background
   val accentColor = parseHexColorOrNull(anime.accentColorHex) ?: MaterialTheme.colorScheme.primary
-  val posterShape = themeStyle.posterShape
+  // 1.0.20 (Glass): the sample's hero image radius is 24px. The shared
+  // posterShape token stays 20dp for the grid cards — only the hero
+  // poster itself takes 24dp, and only in Glass.
+  val posterShape =
+    if (isGlassThemeActive()) RoundedCornerShape(24.dp) else themeStyle.posterShape
   // m-P13: shared placeholder/error/fallback paint for banner and poster.
   val imageFallback = ColorPainter(MaterialTheme.colorScheme.surfaceContainerLow)
 
@@ -196,6 +203,20 @@ fun DetailsHeroHeader(
             tint = MaterialTheme.colorScheme.onSurface,
           )
         }
+      }
+
+      // 1.0.20 (Manga): tilted sticker on the banner's inline-end
+      // corner (top-left in RTL) — top 30dp, 10dp in from the edge.
+      // RULE, real data only: the anime's REAL score as 'N.N ★'
+      // (formatScorePersian: percent → tenths, e.g. 85 → "۸٫۵").
+      // No score means no sticker — never a guessed number. The
+      // banner's top-left corner is empty (the back button sits at
+      // the top-start/right), so nothing collides here.
+      anime.averageScore?.let { score ->
+        MangaSticker(
+          text = "${formatScorePersian(score)} ★",
+          modifier = Modifier.align(Alignment.TopEnd).padding(top = 30.dp, end = 10.dp),
+        )
       }
     }
 
@@ -314,7 +335,11 @@ fun DetailsHeroHeader(
 
         Text(
           text = safeTitle,
-          style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+          // 1.0.20 (Neon): app/details titles glow 0 0 12px
+          // rgba(0,224,255,.45). No-op outside Neon.
+          style =
+            MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+              .withNeonTitleGlow(),
           color = MaterialTheme.colorScheme.onBackground,
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
