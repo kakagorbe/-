@@ -5,6 +5,7 @@ package com.example.ui.home.components
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -46,6 +47,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
@@ -53,15 +57,20 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.domain.model.Anime
 import com.example.domain.model.AnimeStatus
-import com.example.ui.theme.LocalMehrColors
 import com.example.ui.theme.HeroFrame
+import com.example.ui.theme.LocalMehrColors
 import com.example.ui.theme.LocalMehrThemeStyle
+import com.example.ui.theme.isMangaTheme
+import com.example.ui.theme.isNeonTheme
+import com.example.ui.theme.neonBadgeGlow
 
 /**
  * Shared poster placeholder/error/fallback painter: a flat surface tone shown
@@ -73,6 +82,77 @@ import com.example.ui.theme.LocalMehrThemeStyle
 fun rememberPosterPlaceholderPainter(): Painter {
   val color = MaterialTheme.colorScheme.surfaceContainerLow
   return remember(color) { ColorPainter(color) }
+}
+
+/**
+ * 1.0.20 (Library): small circular progress ring badge — real data only.
+ * [fraction] is watched-episodes / total-episodes (0f..1f); the caller
+ * passes null (and draws nothing) when there is no episode-progress data
+ * or no known total, so a ring is never a fake 0% or 100%. Colours are
+ * theme tokens only (primary arc on a surfaceContainerHighest track,
+ * surface scrim behind, primary percent text) — no new colours, so the
+ * badge follows the active theme. The percent reuses the existing
+ * [R.string.percent_format] string. [showPercent] is false on history
+ * cards: their bar already shows a (different) percent — the position
+ * inside the current episode — and a second number on the same card
+ * would read as a contradiction; the arc alone still shows the
+ * episode-count progress.
+ */
+@Composable
+fun ProgressRingBadge(
+  fraction: Float,
+  modifier: Modifier = Modifier,
+  badgeSize: Dp = 36.dp,
+  strokeWidth: Dp = 3.dp,
+  fontSize: TextUnit = 10.sp,
+  showPercent: Boolean = true,
+) {
+  val safeFraction = fraction.coerceIn(0f, 1f)
+  val percent = (safeFraction * 100).toInt().coerceIn(0, 100)
+  val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+  val progressColor = MaterialTheme.colorScheme.primary
+  Surface(
+    modifier = modifier,
+    shape = CircleShape,
+    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+  ) {
+    Box(
+      modifier = Modifier.size(badgeSize),
+      contentAlignment = Alignment.Center,
+    ) {
+      Canvas(modifier = Modifier.fillMaxSize().padding(3.dp)) {
+        drawArc(
+          color = trackColor,
+          startAngle = -90f,
+          sweepAngle = 360f,
+          useCenter = false,
+          style = Stroke(width = strokeWidth.toPx(), cap = StrokeCap.Round),
+        )
+        if (safeFraction > 0f) {
+          drawArc(
+            color = progressColor,
+            startAngle = -90f,
+            sweepAngle = 360f * safeFraction,
+            useCenter = false,
+            style = Stroke(width = strokeWidth.toPx(), cap = StrokeCap.Round),
+          )
+        }
+      }
+      if (showPercent) {
+        Text(
+          text = stringResource(R.string.percent_format, toPersianNumber(percent)),
+          style =
+            MaterialTheme.typography.labelSmall.copy(
+              fontSize = fontSize,
+              fontWeight = FontWeight.Bold,
+            ),
+          color = MaterialTheme.colorScheme.primary,
+          maxLines = 1,
+        )
+      }
+    }
+  }
 }
 
 /**
@@ -215,12 +295,20 @@ fun AnimePosterGridCard(
   parallaxOffset: ParallaxOffset = ParallaxOffset(),
   onLongClick: (() -> Unit)? = null,
   onRemoveClick: (() -> Unit)? = null,
+  // 1.0.20 (Library): watched-episodes / total-episodes fraction (0f..1f)
+  // for the progress ring badge. Null = no episode-progress data, draws
+  // nothing — never a fake 0% or 100%. Default null keeps every other
+  // caller (home carousels/grids) exactly as before.
+  progressRingFraction: Float? = null,
 ) {
   val mehrColors = LocalMehrColors.current
-  // 1.0.13 (Phase 3): poster frame per theme — gold (Royal /
-  // Emerald Cinema / Blend / Gold), glow (Crimson / Neon), glass
-  // white (Violet / Glass), thick white + red shadow (Manga).
+  // 1.0.20 (Neon/Manga): the poster frame itself is verified 1.0.13
+  // (Neon CutCornerShape + glow border, Manga 1.6px white frame +
+  // red shadow) — not duplicated here. Only the episode pill below
+  // changes: Neon pink + glow, Manga -4deg tilt.
   val themeStyle = LocalMehrThemeStyle.current
+  val isNeon = isNeonTheme()
+  val isManga = isMangaTheme()
   val posterShape = themeStyle.posterShape
   val posterBorder =
     when (themeStyle.heroFrame) {
@@ -365,6 +453,20 @@ fun AnimePosterGridCard(
           }
         }
 
+        // 1.0.20 (Library): progress ring badge at the poster's
+        // bottom-end corner — real watched/total episode data only
+        // (null draws nothing). The latest-episode pill, when shown,
+        // sits at BottomStart, so the two never collide.
+        progressRingFraction?.let { fraction ->
+          ProgressRingBadge(
+            fraction = fraction,
+            modifier =
+              Modifier.align(Alignment.BottomEnd)
+                .padding(7.dp)
+                .testTag("progress_ring_${anime.id}"),
+          )
+        }
+
         // Latest episode pill when relevant. The badge is only drawn when a
         // latest aired episode is actually known: episode 1 airing next means
         // nothing has aired yet, and an un-aired title shows no badge at all.
@@ -378,10 +480,23 @@ fun AnimePosterGridCard(
                 anime.episodesCount?.takeIf { anime.status != AnimeStatus.NOT_YET_RELEASED }
             }
           latestEp?.let { ep ->
+            // 1.0.20 (Neon): the "new episode" pill is a pink #ff2e7e
+            // badge with a 0 0 10px pink glow. (Manga): it tilts
+            // -4deg like the sample's badges. (There is no literal
+            // 'جدید'/'داغ' badge in the app — this latest-episode
+            // pill is the real "new" badge.)
+            val pillShape = RoundedCornerShape(8.dp)
             Surface(
-              modifier = Modifier.align(Alignment.BottomStart).padding(7.dp),
-              shape = RoundedCornerShape(8.dp),
-              color = MaterialTheme.colorScheme.primary.copy(alpha = 0.90f),
+              modifier =
+                Modifier.align(Alignment.BottomStart).padding(7.dp)
+                  .then(
+                    if (isManga) Modifier.graphicsLayer { rotationZ = -4f } else Modifier
+                  )
+                  .then(if (isNeon) Modifier.neonBadgeGlow(pillShape) else Modifier),
+              shape = pillShape,
+              color =
+                if (isNeon) MaterialTheme.colorScheme.secondary
+                else MaterialTheme.colorScheme.primary.copy(alpha = 0.90f),
             ) {
               Text(
                 text = "${stringResource(R.string.episode_prefix)} ${toPersianNumber(ep)}",
@@ -390,7 +505,8 @@ fun AnimePosterGridCard(
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                   ),
-                color = MaterialTheme.colorScheme.onPrimary,
+                color =
+                  if (isNeon) Color.White else MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
               )
             }
