@@ -353,12 +353,13 @@
     <string name="search_filter_status">Status</string>
     <string name="search_filter_year">Release year</string>
     <string name="search_filter_reset">Clear filters</string>
-    <!-- 1.0.23: filter bottom sheet (normal search) + adults search -->
+    <!-- 1.0.35b: filter popup (normal search) + adults search -->
     <string name="search_filter_genre">Genre</string>
     <string name="search_filter_country">Country</string>
     <string name="search_filter_country_only">Only these countries</string>
     <string name="search_filter_country_except">Except these countries</string>
-    <string name="search_filter_sheet_title">Filters</string>
+    <string name="search_filter_popup_title">Filters</string>
+    <string name="search_filter_button">🎛️ Filter</string>
     <string name="filter_apply">Apply filter</string>
     <string name="search_filter_query_note">Genre and country do not apply to search results; clear the search to filter.</string>
 
@@ -586,7 +587,7 @@
     <string name="adult_search_hint">Search by name…</string>
     <string name="adult_search_entry_subtitle">Search by name, genre and country — password required</string>
     <string name="adult_search_locked_hint">Enter the password first to search the Adults section</string>
-    <string name="adult_search_filter_title">Genre filter</string>
+    <string name="adult_search_filter_title">Filters</string>
     <string name="adult_search_filter_search_hint">Search genres…</string>
     <string name="adult_search_no_genres">No genres found</string>
     <!-- 1.0.35: sex-video (18+ movies) -->
