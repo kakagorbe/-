@@ -12,6 +12,16 @@ package com.example.data.remote.streaming
  *   stay valid): domain id -N is Animex item N.
  * - Filmjoo: -(1_000_000 + mediaId).
  * - Bolbol Jan: -(2_000_000 + postId).
+ * - Hanime: -(3_000_000 + hanimeId).
+ * - Sex-video (1.0.35): -(4_000_000 + hash) where hash is a stable
+ *   hash of `source|rawId` modulo 5_999_999 — the sex-video sources
+ *   carry STRING ids (Pornhub viewkeys, Eporner ids, XVideos slugs),
+ *   so no numeric inversion exists. The id alone only proves the
+ *   KIND (sex-video); the video itself comes from the
+ *   [com.example.data.remote.adult.SexVideoResolver] registry
+ *   (memory + disk) or, as a fallback, the episode's stored page URL.
+ *   The range is 6M wide (-4_000_000..-9_999_999) to keep hash
+ *   collisions rare; the resolver nudges on collision.
  *
  * Note the deliberate gap at -1_000_000: it belongs to no range (a
  * Filmjoo mediaId of 0 never occurs), so [kindOf] returns null for it.
@@ -20,6 +30,8 @@ object SourceIds {
   const val FILMJOO_BASE = 1_000_000
   const val BOLBOL_BASE = 2_000_000
   const val HANIME_BASE = 3_000_000
+  const val SEXVIDEO_BASE = 4_000_000
+  const val SEXVIDEO_RANGE = 5_999_999
 
   fun filmjooDomainId(mediaId: Int): Int = -(FILMJOO_BASE + mediaId)
 
@@ -28,6 +40,25 @@ object SourceIds {
   fun animexDomainId(animexId: Int): Int = -animexId
 
   fun hanimeDomainId(hanimeId: Int): Int = -(HANIME_BASE + hanimeId)
+
+  /**
+   * 1.0.35: stable domain id for one sex video. The hash is
+   * [String.hashCode] of `source|rawId` — specified and stable across
+   * runs — masked to non-negative and folded into the 6M-wide range.
+   * Two different videos CAN collide in theory; the resolver nudges
+   * on collision, so ids handed to the UI are always unique per list.
+   */
+  fun sexVideoDomainId(
+    source: com.example.data.remote.adult.SexVideoSource,
+    rawId: String,
+  ): Int {
+    val hash = (source.name + "|" + rawId).hashCode() and Int.MAX_VALUE
+    return -(SEXVIDEO_BASE + (hash % SEXVIDEO_RANGE))
+  }
+
+  /** True when [domainId] is a sex-video id (1.0.35 range). */
+  fun isSexVideoId(domainId: Int): Boolean =
+    domainId in -(SEXVIDEO_BASE + SEXVIDEO_RANGE)..-SEXVIDEO_BASE
 
   /** Inverse of [filmjooDomainId], or null when [domainId] is not a Filmjoo id. */
   fun filmjooMediaId(domainId: Int): Int? =
@@ -50,6 +81,7 @@ object SourceIds {
     BOLBOL_JAN,
     ANIMEX,
     HANIME,
+    SEXVIDEO,
     LEGACY_ANILIST,
   }
 
@@ -64,6 +96,7 @@ object SourceIds {
       filmjooMediaId(domainId) != null -> SourceKind.FILMJOO
       bolbolPostId(domainId) != null -> SourceKind.BOLBOL_JAN
       hanimeId(domainId) != null -> SourceKind.HANIME
+      isSexVideoId(domainId) -> SourceKind.SEXVIDEO
       animexId(domainId) != null -> SourceKind.ANIMEX
       else -> null
     }
