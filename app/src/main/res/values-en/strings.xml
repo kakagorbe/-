@@ -427,6 +427,7 @@
     <string name="err_graphql">Anime info service error: %1$s</string>
     <string name="err_source_unavailable">Playback source unavailable.</string>
     <string name="err_unknown">An unexpected error occurred. Please try again.</string>
+    <string name="err_not_available_in_any_source">Not found in any source. This title is not playable right now.</string>
 
     <string name="download_err_generic">Error downloading the file</string>
     <string name="download_err_empty_body">Empty video response</string>
