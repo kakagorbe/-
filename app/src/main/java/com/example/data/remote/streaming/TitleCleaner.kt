@@ -63,6 +63,7 @@ object TitleCleaner {
   /** Any Latin, Persian or Arabic-Indic digit, for the suffix patterns. */
   private const val DIGIT_CLASS = "0-9۰-۹٠-٩"
 
+  /**
    * Trailing season suffixes, in strip order. The loop repeats the list
    * until nothing changes, so stacked suffixes ("X Season 2 Part 1")
    * are all removed.
