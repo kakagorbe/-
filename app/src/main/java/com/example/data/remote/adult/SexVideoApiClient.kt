@@ -1,0 +1,990 @@
+package com.example.data.remote.adult
+
+import com.example.data.remote.common.HttpStatusException
+import com.example.data.remote.common.NetworkFailure
+import com.example.data.remote.common.NetworkResult
+import com.example.data.remote.common.fetchTextCancellable
+import com.example.data.remote.streaming.normalizeQualityLabel
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.URLEncoder
+import java.net.UnknownHostException
+import java.text.SimpleDateFormat
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import org.jsoup.Jsoup
+
+/**
+ * Sex-video (18+ real movies, NOT hentai) sources (1.0.35).
+ *
+ * Six sources, best first — every one verified live from the VM on
+ * 2026-12-03 (search works, genre/country dimensions real, direct
+ * MP4 extraction verified):
+ *
+ * 1. Pornhub — official Webmasters JSON API (no key): search (30/page,
+ *    `page` works), server-side `category=` filter (verified: 30/30
+ *    returned videos carry the requested category), per-video
+ *    tags/categories/pornstars, thumbs, duration/views/rating/
+ *    publish_date. Video page `mediaDefinitions` carry HLS (1080p)
+ *    + direct ev.phncdn.com MP4s.
+ * 2. RedTube — official JSON API (no key): search (20/page), server-side
+ *    `tags[]=` filter (verified: `tags[]=Asian` returns Asian titles),
+ *    per-video tags, thumbs, duration/views/rating/publish_date.
+ *    Video page carries direct signed ev-ph.rdtcdn.com MP4s (360p
+ *    seen; the page lists the main video's own qualities).
+ *    NOTE: the `category=` param is IGNORED by searchVideos (verified:
+ *    category 9 and 5 return identical lists) — genre filtering here
+ *    goes through `tags[]` + the client-side tag check.
+ * 3. Eporner — official JSON API v2 (no key): search, per-video
+ *    keywords, thumbs, length/views/rate/added. NOTE: its `category=`
+ *    param is IGNORED (verified: real and nonsense values return the
+ *    same list) — genres filter client-side on `keywords`. Direct MP4
+ *    from the embed page (`gvideo.eporner.com/<id>/<id>.mp4`); a GET
+ *    of that MP4 403s from this VM (proxy/hotlink protection) — the
+ *    phone test is the real proof for Eporner playback.
+ * 4. XVideos — HTML scraping: search page `/?k=<q>&p=<0-based>` and
+ *    `/new/1/` browse, `div.thumb-block` cards; video page
+ *    `setVideoUrlHigh/Low('...mp4')` (360p/240p, signed).
+ * 5. XNXX — same family as XVideos: search `/search/<q>/<0-based>/`,
+ *    same card markup, same `setVideoUrlHigh/Low` MP4s. Search-only
+ *    (no verified browse page: `/new/1/` 404s).
+ * 6. xHamster — HTML + embedded JSON: search `/search/<q>` and
+ *    `/newest` pages carry `videoThumbProps` video objects (id,
+ *    duration, created, title, pageURL, thumbURL, views); video page
+ *    carries direct `480p.h264.mp4` (+ HLS manifest fallback).
+ *
+ * DROPPED after live probing (never shipped broken): YouPorn API
+ * (api.youporn.com unreachable, www.youporn.com/api 404), Beeg API
+ * v6 (unreachable), SpankBang (Cloudflare 403), TXXX (JS SPA shell,
+ * no server-rendered video links).
+ *
+ * Genre/country application: the query text + country terms are
+ * searched as text on every source (verified live: `iranian` returns
+ * real Iranian titles on Pornhub/RedTube/Eporner/XVideos/XNXX/
+ * xHamster). Genres go server-side where the source supports it
+ * (Pornhub `category=`, RedTube `tags[]=`) and are ALWAYS re-checked
+ * client-side against the video's own tags/categories/keywords
+ * ([SexVideoGenres.tagsCarryGenre]) — so a source ignoring its filter
+ * param can never leak a wrong-genre video. Scrape sources have no
+ * tags in their lists: the genre term is part of their search keyword
+ * and cannot be re-checked, which is documented, never faked.
+ * Countries are re-checked client-side where tags exist
+ * ([SexVideoGenres.mentionsCountry]); on scrape sources the country
+ * term is part of the search keyword.
+ *
+ * 720p cap: the app-wide adult cap applies here exactly as on
+ * HentaiMama — links with a known height above 720p are dropped at
+ * parse time. Single "Auto" MP4s of unknown height (Eporner gvideo,
+ * like WatchHentai's single MP4) pass through, as before.
+ *
+ * Every suspend function returns a [NetworkResult] and never throws,
+ * except for coroutine cancellation, which is rethrown.
+ */
+enum class SexVideoSource(
+  val baseUrl: String,
+) {
+  PORNHUB("https://www.pornhub.com"),
+  REDTUBE("https://www.redtube.com"),
+  EPORNER("https://www.eporner.com"),
+  XVIDEOS("https://www.xvideos.com"),
+  XNXX("https://www.xnxx.com"),
+  XHAMSTER("https://xhamster.com"),
+}
+
+/** One real video from one sex-video source. [pageUrl] is the identity. */
+data class SexVideoItem(
+  val source: SexVideoSource,
+  /** Source-native id (video_id / slug / numeric id). */
+  val rawId: String,
+  val title: String,
+  val pageUrl: String,
+  val thumbUrl: String?,
+  val durationSeconds: Int?,
+  val views: Long,
+  /** 0-100 when the source reports one. */
+  val ratingPercent: Int?,
+  /** Unix seconds when the source reports one. */
+  val publishedAtUnix: Long?,
+  /** Raw genre-ish tags/categories/keywords from the source. */
+  val tags: List<String>,
+)
+
+/** One real playable link of a sex video. */
+data class SexVideoLink(
+  val url: String,
+  /** Real label ("720p", "360p", "Auto") — never guessed. */
+  val qualityLabel: String,
+  /** Known height in px, or null (single "Auto" MP4). */
+  val height: Int?,
+  /** True for direct MP4 (downloadable); false for HLS (playback-only). */
+  val isDirectMp4: Boolean,
+)
+
+data class SexVideoFeeds(
+  val trending: List<SexVideoItem>,
+  val newest: List<SexVideoItem>,
+)
+
+class SexVideoApiClient(
+  private val okHttpClient: OkHttpClient,
+) {
+  /**
+   * One source only, by title — used by the resolver's cross-source
+   * fallback (same title on the next source). No filters: the caller
+   * proves the identity itself. A failing source yields an empty
+   * list, never an error.
+   */
+  suspend fun searchSource(
+    source: SexVideoSource,
+    query: String,
+  ): List<SexVideoItem> {
+    return try {
+      searchOneSource(source, query.trim(), emptyList(), emptySet())
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      emptyList()
+    }
+  }
+
+  /**
+   * Search across all six sources in parallel. [genres] are canonical
+   * genre keys ([SexVideoGenres.GENRE_BY_KEY]); [countries] are English
+   * nationality terms ([SexVideoGenres.COUNTRIES]). A failing source
+   * contributes nothing instead of failing the whole search.
+   *
+   * Merge: blank query -> views desc (browse mode, like the hentai
+   * catalog); non-blank query -> round-robin over the per-source
+   * relevance orders (cross-source view counts are not comparable:
+   * Pornhub counts hundreds of millions, RedTube thousands).
+   */
+  suspend fun searchSexVideos(
+    query: String,
+    genres: Set<String>,
+    countries: Set<String>,
+  ): NetworkResult<List<SexVideoItem>> {
+    return try {
+      val trimmedQuery = query.trim()
+      val genreList = genres.mapNotNull { SexVideoGenres.GENRE_BY_KEY[it] }
+      val perSource =
+        coroutineScope {
+          SexVideoSource.entries.map { source ->
+            async {
+              try {
+                searchOneSource(source, trimmedQuery, genreList, countries)
+              } catch (e: CancellationException) {
+                throw e
+              } catch (_: Exception) {
+                emptyList()
+              }
+            }
+          }.awaitAll()
+        }
+      val merged =
+        if (trimmedQuery.isBlank()) {
+          perSource.flatten().distinctBy { it.pageUrl }
+            .sortedByDescending { it.views }
+        } else {
+          roundRobinMerge(perSource)
+        }
+      NetworkResult.Success(merged.take(MAX_SEARCH_RESULTS))
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(mapFailure(e))
+    }
+  }
+
+  /**
+   * Home feeds, one parallel round. Trending = each source's
+   * most-viewed page, internally views-sorted, round-robin merged
+   * (cross-source view counts are not comparable). Newest = each
+   * source's latest page, internally date-sorted, round-robin merged.
+   * XNXX has no verified browse page, so it is search-only and never
+   * appears in the feeds — documented, not faked.
+   */
+  suspend fun fetchFeeds(): NetworkResult<SexVideoFeeds> {
+    return try {
+      // One parallel round: each source page is fetched exactly once
+      // and shared by the trending + newest derivations below.
+      val (phMostViewed, phNewest, redTube, eporner, xVideosNew, xHamsterNewest) =
+        coroutineScope {
+          val phMv = async { runCatching { pornhubFeed(orderingMostViewed = true) }.getOrDefault(emptyList()) }
+          val phNew = async { runCatching { pornhubFeed(orderingMostViewed = false) }.getOrDefault(emptyList()) }
+          val rt = async { runCatching { redTubeFeed() }.getOrDefault(emptyList()) }
+          val ep = async { runCatching { epornerFeed() }.getOrDefault(emptyList()) }
+          val xv = async { runCatching { xVideosNew() }.getOrDefault(emptyList()) }
+          val xh = async { runCatching { xHamsterNewest() }.getOrDefault(emptyList()) }
+          FeedPages(phMv.await(), phNew.await(), rt.await(), ep.await(), xv.await(), xh.await())
+        }
+      val trending =
+        roundRobinMerge(
+          listOf(
+            phMostViewed.sortedByDescending { it.views },
+            redTube.sortedByDescending { it.views },
+            eporner.sortedByDescending { it.views },
+            xHamsterNewest.sortedByDescending { it.views },
+          ),
+        ).take(FEED_SIZE)
+      val newest =
+        roundRobinMerge(
+          listOf(phNewest, redTube, eporner, xVideosNew, xHamsterNewest).map { list ->
+            list.sortedWith(
+              compareByDescending<SexVideoItem> { it.publishedAtUnix ?: Long.MIN_VALUE }
+                .thenByDescending { it.views },
+            )
+          },
+        ).take(FEED_SIZE)
+      if (trending.isEmpty() && newest.isEmpty()) {
+        NetworkResult.Error(NetworkFailure.SourceUnavailable())
+      } else {
+        NetworkResult.Success(SexVideoFeeds(trending = trending, newest = newest))
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(mapFailure(e))
+    }
+  }
+
+  /**
+   * Direct playable links for one video, from its own page.
+   * MP4s first (downloadable), HLS after (playback-only). Empty when
+   * the page carries no playable link at all.
+   */
+  suspend fun fetchVideoLinks(item: SexVideoItem): NetworkResult<List<SexVideoLink>> {
+    return try {
+      val links =
+        when (item.source) {
+          SexVideoSource.PORNHUB -> pornhubVideoLinks(item.pageUrl)
+          SexVideoSource.REDTUBE -> redTubeVideoLinks(item)
+          SexVideoSource.EPORNER -> epornerVideoLinks(item)
+          SexVideoSource.XVIDEOS -> xVideosVideoLinks(item.pageUrl)
+          SexVideoSource.XNXX -> xVideosVideoLinks(item.pageUrl)
+          SexVideoSource.XHAMSTER -> xHamsterVideoLinks(item.pageUrl)
+        }
+      if (links.isEmpty()) {
+        NetworkResult.Error(NetworkFailure.SourceUnavailable())
+      } else {
+        NetworkResult.Success(links)
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(mapFailure(e))
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Search: one source
+  // ------------------------------------------------------------------
+
+  private suspend fun searchOneSource(
+    source: SexVideoSource,
+    query: String,
+    genres: List<SexVideoGenre>,
+    countries: Set<String>,
+  ): List<SexVideoItem> {
+    // The keyword every source searches: the typed query + the country
+    // terms (text search matches tags/titles on all six sources).
+    val keyword = (listOf(query) + countries.sorted()).filter { it.isNotBlank() }.joinToString(" ").trim()
+    val raw =
+      when (source) {
+        SexVideoSource.PORNHUB -> pornhubSearch(keyword, genres.firstOrNull()?.pornhubCategory)
+        SexVideoSource.REDTUBE -> redTubeSearch(keyword, genres.firstOrNull()?.redTubeTag)
+        SexVideoSource.EPORNER -> epornerSearch(keyword)
+        SexVideoSource.XVIDEOS -> xVideosSearch(keyword, genres.firstOrNull())
+        SexVideoSource.XNXX -> xNxxSearch(keyword, genres.firstOrNull())
+        SexVideoSource.XHAMSTER -> xHamsterSearch(keyword, genres.firstOrNull())
+      }
+    // Client-side re-check where the source returns tags: every
+    // selected genre must be carried, every selected country mentioned.
+    // Scrape sources return no tags, so the keyword search IS their
+    // filter and there is nothing to re-check.
+    if (genres.isEmpty() && countries.isEmpty()) return raw
+    return raw.filter { item ->
+      val tags = item.tags
+      val genresOk =
+        genres.all { genre ->
+          when (source) {
+            SexVideoSource.XVIDEOS, SexVideoSource.XNXX, SexVideoSource.XHAMSTER ->
+              true // no tags in the list — keyword search already applied
+            else -> SexVideoGenres.tagsCarryGenre(tags, genre.key)
+          }
+        }
+      val countriesOk =
+        countries.all { country ->
+          when (source) {
+            SexVideoSource.XVIDEOS, SexVideoSource.XNXX, SexVideoSource.XHAMSTER ->
+              true // no tags in the list — keyword search already applied
+            else -> SexVideoGenres.mentionsCountry(tags, item.title, country)
+          }
+        }
+      genresOk && countriesOk
+    }
+  }
+
+  /** Round-robin merge preserving each source's own order. */
+  private fun roundRobinMerge(lists: List<List<SexVideoItem>>): List<SexVideoItem> {
+    val out = ArrayList<SexVideoItem>()
+    val seen = HashSet<String>()
+    var index = 0
+    var added: Boolean
+    do {
+      added = false
+      for (list in lists) {
+        val item = list.getOrNull(index) ?: continue
+        if (seen.add(item.pageUrl)) {
+          out.add(item)
+          added = true
+        }
+      }
+      index++
+    } while (added)
+    return out
+  }
+
+  // ------------------------------------------------------------------
+  // Pornhub (Webmasters JSON API)
+  // ------------------------------------------------------------------
+
+  private suspend fun pornhubSearch(
+    keyword: String,
+    category: String?,
+  ): List<SexVideoItem> {
+    val url =
+      buildString {
+        append("https://www.pornhub.com/webmasters/search?search=")
+        append(encode(keyword))
+        if (!category.isNullOrBlank()) {
+          append("&category=")
+          append(encode(category))
+        }
+      }
+    return parsePornhubVideos(fetchText(url))
+  }
+
+  private suspend fun pornhubFeed(orderingMostViewed: Boolean): List<SexVideoItem> {
+    val ordering = if (orderingMostViewed) "mostviewed" else "newest"
+    val url = "https://www.pornhub.com/webmasters/search?search=&ordering=$ordering"
+    return parsePornhubVideos(fetchText(url))
+  }
+
+  private fun parsePornhubVideos(body: String): List<SexVideoItem> {
+    val root = JSONObject(body)
+    val videos = root.optJSONArray("videos") ?: JSONArray()
+    val out = ArrayList<SexVideoItem>(videos.length())
+    for (i in 0 until videos.length()) {
+      val obj = videos.optJSONObject(i) ?: continue
+      val url = obj.optString("url").trim()
+      val title = obj.optString("title").trim()
+      val videoId = obj.optString("video_id").trim()
+      if (url.isBlank() || title.isBlank() || videoId.isBlank()) continue
+      val tags = ArrayList<String>()
+      obj.optJSONArray("tags")?.let { arr ->
+        for (j in 0 until arr.length()) {
+          arr.optJSONObject(j)?.optString("tag_name")?.takeIf { it.isNotBlank() }?.let { tags.add(it) }
+        }
+      }
+      obj.optJSONArray("categories")?.let { arr ->
+        for (j in 0 until arr.length()) {
+          arr.optJSONObject(j)?.optString("category")?.takeIf { it.isNotBlank() }?.let { tags.add(it) }
+        }
+      }
+      out.add(
+        SexVideoItem(
+          source = SexVideoSource.PORNHUB,
+          rawId = videoId,
+          title = title,
+          pageUrl = url,
+          thumbUrl = obj.optString("default_thumb").takeIf { it.isNotBlank() },
+          durationSeconds = parseDuration(obj.optString("duration")),
+          views = obj.optLong("views", 0L),
+          ratingPercent = obj.optDouble("rating", Double.NaN).takeIf { !it.isNaN() }?.toInt(),
+          publishedAtUnix = parseDateTime(obj.optString("publish_date")),
+          tags = tags,
+        ),
+      )
+    }
+    return out
+  }
+
+  private suspend fun pornhubVideoLinks(pageUrl: String): List<SexVideoLink> {
+    val html = fetchText(pageUrl)
+    val out = ArrayList<SexVideoLink>()
+    // Direct MP4s: ev.phncdn.com/.../240P_1000K_<id>.mp4?... (quality
+    // is in the URL itself). pix-fl URLs are image-processing URLs,
+    // not video — never collected (they contain "/plain/").
+    val mp4Regex = Regex("https://ev\\.phncdn\\.com/[^\"'\\s]*?(\\d+)P_\\d+K_[^\"'\\s]*?\\.mp4[^\"'\\s]*")
+    for (match in mp4Regex.findAll(html)) {
+      val height = match.groupValues[1].toIntOrNull() ?: continue
+      if (height > MAX_ADULT_HEIGHT) continue
+      val url = match.value.replace("&amp;", "&")
+      if (out.none { it.url == url }) {
+        out.add(
+          SexVideoLink(
+            url = url,
+            qualityLabel = normalizeQualityLabel("${height}p"),
+            height = height,
+            isDirectMp4 = true,
+          ),
+        )
+      }
+    }
+    // HLS fallback: em-h.phncdn.com/.../720P_4000K_<id>.mp4/master.m3u8
+    val hlsRegex = Regex("https://em-h\\.phncdn\\.com/[^\"'\\s]*?(\\d+)P_\\d+K_[^\"'\\s]*?/master\\.m3u8[^\"'\\s]*")
+    for (match in hlsRegex.findAll(html)) {
+      val height = match.groupValues[1].toIntOrNull() ?: continue
+      if (height > MAX_ADULT_HEIGHT) continue
+      val url = match.value.replace("&amp;", "&")
+      if (out.none { it.url == url }) {
+        out.add(
+          SexVideoLink(
+            url = url,
+            qualityLabel = normalizeQualityLabel("${height}p"),
+            height = height,
+            isDirectMp4 = false,
+          ),
+        )
+      }
+    }
+    return out.sortedByDescending { it.height ?: 0 }
+  }
+
+  // ------------------------------------------------------------------
+  // RedTube (JSON API)
+  // ------------------------------------------------------------------
+
+  private suspend fun redTubeSearch(
+    keyword: String,
+    tag: String?,
+  ): List<SexVideoItem> {
+    val url =
+      buildString {
+        append("https://api.redtube.com/?data=redtube.Videos.searchVideos&search=")
+        append(encode(keyword))
+        if (!tag.isNullOrBlank()) {
+          append("&tags[]=")
+          append(encode(tag))
+        }
+        append("&output=json&page=1")
+      }
+    return parseRedTubeVideos(fetchText(url))
+  }
+
+  private suspend fun redTubeFeed(): List<SexVideoItem> {
+    val url = "https://api.redtube.com/?data=redtube.Videos.searchVideos&search=&output=json&page=1"
+    return parseRedTubeVideos(fetchText(url))
+  }
+
+  private fun parseRedTubeVideos(body: String): List<SexVideoItem> {
+    val root = JSONObject(body)
+    val videos = root.optJSONArray("videos") ?: JSONArray()
+    val out = ArrayList<SexVideoItem>(videos.length())
+    for (i in 0 until videos.length()) {
+      val video = videos.optJSONObject(i)?.optJSONObject("video") ?: continue
+      val url = video.optString("url").trim()
+      val title = video.optString("title").trim()
+      val videoId = video.optString("video_id").trim()
+      if (url.isBlank() || title.isBlank() || videoId.isBlank()) continue
+      val tags = ArrayList<String>()
+      video.optJSONArray("tags")?.let { arr ->
+        for (j in 0 until arr.length()) {
+          arr.optJSONObject(j)?.optString("tag_name")?.takeIf { it.isNotBlank() }?.let { tags.add(it) }
+        }
+      }
+      out.add(
+        SexVideoItem(
+          source = SexVideoSource.REDTUBE,
+          rawId = videoId,
+          title = title,
+          pageUrl = url,
+          thumbUrl = video.optString("default_thumb").takeIf { it.isNotBlank() },
+          durationSeconds = parseDuration(video.optString("duration")),
+          views = video.optLong("views", 0L),
+          ratingPercent = video.optString("rating").toDoubleOrNull()?.toInt(),
+          publishedAtUnix = parseDateTime(video.optString("publish_date")),
+          tags = tags,
+        ),
+      )
+    }
+    return out
+  }
+
+  private suspend fun redTubeVideoLinks(item: SexVideoItem): List<SexVideoLink> {
+    val html = fetchText(item.pageUrl)
+    val out = ArrayList<SexVideoLink>()
+    // Only the MAIN video's own MP4s: the URL carries the video id
+    // (…/<id>/360P_360K_<id>_fb.mp4); the page also lists related
+    // videos' MP4s, which must never be served for this video.
+    val mp4Regex = Regex("https://ev-ph\\.rdtcdn\\.com/[^\"'\\s]*?(\\d+)P_\\d+K_(\\d+)_fb\\.mp4[^\"'\\s]*")
+    for (match in mp4Regex.findAll(html)) {
+      if (match.groupValues[2] != item.rawId) continue
+      val height = match.groupValues[1].toIntOrNull() ?: continue
+      if (height > MAX_ADULT_HEIGHT) continue
+      val url = match.value.replace("&amp;", "&")
+      if (out.none { it.url == url }) {
+        out.add(
+          SexVideoLink(
+            url = url,
+            qualityLabel = normalizeQualityLabel("${height}p"),
+            height = height,
+            isDirectMp4 = true,
+          ),
+        )
+      }
+    }
+    return out.sortedByDescending { it.height ?: 0 }
+  }
+
+  // ------------------------------------------------------------------
+  // Eporner (JSON API v2)
+  // ------------------------------------------------------------------
+
+  private suspend fun epornerSearch(keyword: String): List<SexVideoItem> {
+    val url =
+      "https://www.eporner.com/api/v2/video/search/?query=" + encode(keyword) +
+        "&per_page=20&page=1&thumbsize=big&order=latest&gay=0&lq=0&format=json"
+    return parseEpornerVideos(fetchText(url))
+  }
+
+  private suspend fun epornerFeed(): List<SexVideoItem> {
+    val url =
+      "https://www.eporner.com/api/v2/video/search/?query=&per_page=20&page=1" +
+        "&thumbsize=big&order=latest&gay=0&lq=0&format=json"
+    return parseEpornerVideos(fetchText(url))
+  }
+
+  private fun parseEpornerVideos(body: String): List<SexVideoItem> {
+    val root = JSONObject(body)
+    val videos = root.optJSONArray("videos") ?: JSONArray()
+    val out = ArrayList<SexVideoItem>(videos.length())
+    for (i in 0 until videos.length()) {
+      val obj = videos.optJSONObject(i) ?: continue
+      val url = obj.optString("url").trim()
+      val title = obj.optString("title").trim()
+      val id = obj.optString("id").trim()
+      if (url.isBlank() || title.isBlank() || id.isBlank()) continue
+      val tags =
+        obj.optString("keywords").split(',')
+          .map { it.trim() }.filter { it.isNotBlank() }
+      val lengthSeconds =
+        obj.optInt("length_min", 0) * 60 + obj.optInt("length_sec", 0)
+      out.add(
+        SexVideoItem(
+          source = SexVideoSource.EPORNER,
+          rawId = id,
+          title = title,
+          pageUrl = url,
+          thumbUrl = obj.optJSONObject("default_thumb")?.optString("src")?.takeIf { it.isNotBlank() },
+          durationSeconds = lengthSeconds.takeIf { it > 0 },
+          views = obj.optLong("views", 0L),
+          ratingPercent = obj.optString("rate").toDoubleOrNull()?.let { (it / 5.0 * 100).toInt() },
+          publishedAtUnix = parseDateTime(obj.optString("added")),
+          tags = tags,
+        ),
+      )
+    }
+    return out
+  }
+
+  private suspend fun epornerVideoLinks(item: SexVideoItem): List<SexVideoLink> {
+    // The embed page carries the direct MP4: gvideo.eporner.com/<id>/<id>.mp4
+    val embedHtml =
+      runCatching { fetchText("https://www.eporner.com/embed/${item.rawId}/") }.getOrNull()
+    val mp4Regex = Regex("https://gvideo\\.eporner\\.com/[^\"'\\s]+\\.mp4")
+    val fromEmbed = embedHtml?.let { mp4Regex.find(it)?.value }
+    if (!fromEmbed.isNullOrBlank()) {
+      return listOf(
+        SexVideoLink(
+          url = fromEmbed,
+          qualityLabel = "Auto",
+          height = null,
+          isDirectMp4 = true,
+        ),
+      )
+    }
+    // Fallback: the video page's download path (240p).
+    val pageHtml = runCatching { fetchText(item.pageUrl) }.getOrNull() ?: return emptyList()
+    val dload = Regex("dload/${Regex.escape(item.rawId)}/240/[^\"'\\s]+-240p\\.mp4").find(pageHtml)?.value
+    if (!dload.isNullOrBlank()) {
+      return listOf(
+        SexVideoLink(
+          url = "https://www.eporner.com/$dload",
+          qualityLabel = normalizeQualityLabel("240p"),
+          height = 240,
+          isDirectMp4 = true,
+        ),
+      )
+    }
+    val fromPage = mp4Regex.find(pageHtml)?.value
+    if (!fromPage.isNullOrBlank()) {
+      return listOf(
+        SexVideoLink(
+          url = fromPage,
+          qualityLabel = "Auto",
+          height = null,
+          isDirectMp4 = true,
+        ),
+      )
+    }
+    return emptyList()
+  }
+
+  // ------------------------------------------------------------------
+  // XVideos / XNXX (HTML scraping — same card family)
+  // ------------------------------------------------------------------
+
+  private suspend fun xVideosSearch(
+    keyword: String,
+    genre: SexVideoGenre?,
+  ): List<SexVideoItem> {
+    val q = (listOf(keyword) + listOfNotNull(genre?.key)).filter { it.isNotBlank() }.joinToString(" ").trim()
+    val url = "https://www.xvideos.com/?k=" + encode(q)
+    return parseXVideosCards(fetchText(url), SexVideoSource.XVIDEOS)
+  }
+
+  private suspend fun xVideosNew(): List<SexVideoItem> {
+    return parseXVideosCards(fetchText("https://www.xvideos.com/new/1/"), SexVideoSource.XVIDEOS)
+  }
+
+  private suspend fun xNxxSearch(
+    keyword: String,
+    genre: SexVideoGenre?,
+  ): List<SexVideoItem> {
+    val q = (listOf(keyword) + listOfNotNull(genre?.key)).filter { it.isNotBlank() }.joinToString(" ").trim()
+    val url = "https://www.xnxx.com/search/" + encode(q) + "/0/"
+    return parseXVideosCards(fetchText(url), SexVideoSource.XNXX)
+  }
+
+  /**
+   * `div.thumb-block` cards: `a[href^=/video.]` (XVideos) or
+   * `a[href^=/video-]` (XNXX), title from `p.title a` (or the link's
+   * title attr), thumb from `img[data-src]`, duration from `.duration`,
+   * views from the metadata line when present.
+   */
+  private fun parseXVideosCards(
+    html: String,
+    source: SexVideoSource,
+  ): List<SexVideoItem> {
+    val doc = Jsoup.parse(html)
+    val hrefPrefix = if (source == SexVideoSource.XVIDEOS) "/video." else "/video-"
+    val byUrl = LinkedHashMap<String, SexVideoItem>()
+    for (block in doc.select("div.thumb-block")) {
+      val link = block.selectFirst("a[href^=\"$hrefPrefix\"]") ?: continue
+      val pageUrl = link.absUrl("href").substringBefore("#").trim()
+      if (pageUrl.isBlank()) continue
+      val title =
+        block.selectFirst("p.title a")?.attr("title")?.trim()
+          ?.ifBlank { block.selectFirst("p.title a")?.text()?.trim() }
+          ?: link.attr("title").trim()
+      if (title.isBlank()) continue
+      val rawId =
+        pageUrl.substringAfter(hrefPrefix).substringBefore("/").trim()
+      if (rawId.isBlank()) continue
+      val thumb =
+        block.selectFirst("img[data-src]")?.attr("data-src")?.trim()
+          ?.takeIf { it.isNotBlank() }
+          ?: block.selectFirst("img[src]")?.attr("src")?.trim()?.takeIf { it.isNotBlank() }
+      val durationText = block.selectFirst(".duration")?.text()?.trim().orEmpty()
+      val metadataText = block.selectFirst(".metadata, p.metadata")?.text().orEmpty()
+      byUrl.getOrPut(pageUrl) {
+        SexVideoItem(
+          source = source,
+          rawId = rawId,
+          title = title,
+          pageUrl = pageUrl,
+          thumbUrl = thumb?.takeIf { !it.contains("lightbox-blank") },
+          durationSeconds = parseDuration(durationText),
+          views = parseCompactCount(metadataText),
+          ratingPercent = null,
+          publishedAtUnix = null,
+          tags = emptyList(),
+        )
+      }
+    }
+    return byUrl.values.toList()
+  }
+
+  private suspend fun xVideosVideoLinks(pageUrl: String): List<SexVideoLink> {
+    val html = fetchText(pageUrl)
+    val out = ArrayList<SexVideoLink>()
+    val high = Regex("setVideoUrlHigh\\('([^']+\\.mp4[^']*)'\\)").find(html)?.groupValues?.getOrNull(1)
+    val low = Regex("setVideoUrlLow\\('([^']+\\.mp4[^']*)'\\)").find(html)?.groupValues?.getOrNull(1)
+    if (!high.isNullOrBlank()) {
+      out.add(SexVideoLink(url = high, qualityLabel = normalizeQualityLabel("360p"), height = 360, isDirectMp4 = true))
+    }
+    if (!low.isNullOrBlank() && low != high) {
+      out.add(SexVideoLink(url = low, qualityLabel = normalizeQualityLabel("240p"), height = 240, isDirectMp4 = true))
+    }
+    return out
+  }
+
+  // ------------------------------------------------------------------
+  // xHamster (HTML + embedded video JSON)
+  // ------------------------------------------------------------------
+
+  private suspend fun xHamsterSearch(
+    keyword: String,
+    genre: SexVideoGenre?,
+  ): List<SexVideoItem> {
+    val q = (listOf(keyword) + listOfNotNull(genre?.key)).filter { it.isNotBlank() }.joinToString(" ").trim()
+    val url = "https://xhamster.com/search/" + encode(q)
+    return parseXHamsterObjects(fetchText(url))
+  }
+
+  private suspend fun xHamsterNewest(): List<SexVideoItem> {
+    return parseXHamsterObjects(fetchText("https://xhamster.com/newest"))
+  }
+
+  /**
+   * The pages embed video objects (`videoThumbProps` array on search;
+   * the same object shape on /newest). Preferred path: extract the
+   * array and parse it as JSON (escaping handled natively). Fallback:
+   * scan for the objects with a field-order regex.
+   */
+  private fun parseXHamsterObjects(html: String): List<SexVideoItem> {
+    val arrayJson = extractJsonArray(html, "\"videoThumbProps\"")
+    if (arrayJson != null) {
+      return try {
+        val arr = JSONArray(arrayJson)
+        val out = ArrayList<SexVideoItem>(arr.length())
+        for (i in 0 until arr.length()) {
+          xHamsterItem(arr.optJSONObject(i))?.let { out.add(it) }
+        }
+        if (out.isNotEmpty()) return out
+      } catch (_: Exception) {
+        // Fall through to the regex scan below.
+      }
+    }
+    val out = LinkedHashMap<String, SexVideoItem>()
+    val objRegex =
+      Regex(
+        "\"id\":(\\d+),\"duration\":(\\d+),\"created\":(\\d+),\"title\":\"((?:[^\"\\\\]|\\\\.)*)\",\"thumbId\":\\d+,\"videoType\":\"video\",\"pageURL\":\"(https://xhamster\\.com/videos/[^\"]+)\",\"thumbURL\":\"([^\"]+)\"",
+      )
+    for (match in objRegex.findAll(html)) {
+      val pageUrl = match.groupValues[5]
+      out.getOrPut(pageUrl) {
+        SexVideoItem(
+          source = SexVideoSource.XHAMSTER,
+          rawId = match.groupValues[1],
+          title = jsonUnescape(match.groupValues[4]),
+          pageUrl = pageUrl,
+          thumbUrl = match.groupValues[6].takeIf { it.isNotBlank() },
+          durationSeconds = match.groupValues[2].toIntOrNull(),
+          views = 0L,
+          ratingPercent = null,
+          publishedAtUnix = match.groupValues[3].toLongOrNull(),
+          tags = emptyList(),
+        )
+      }
+    }
+    return out.values.toList()
+  }
+
+  private fun xHamsterItem(obj: JSONObject?): SexVideoItem? {
+    if (obj == null) return null
+    val pageUrl = obj.optString("pageURL").trim()
+    val title = obj.optString("title").trim()
+    val id = obj.optString("id").trim()
+    if (pageUrl.isBlank() || title.isBlank() || id.isBlank()) return null
+    return SexVideoItem(
+      source = SexVideoSource.XHAMSTER,
+      rawId = id,
+      title = title,
+      pageUrl = pageUrl,
+      thumbUrl = obj.optString("thumbURL").takeIf { it.isNotBlank() },
+      durationSeconds = obj.optInt("duration", 0).takeIf { it > 0 },
+      views = obj.optLong("views", 0L),
+      ratingPercent = null,
+      publishedAtUnix = obj.optLong("created", 0L).takeIf { it > 0 },
+      tags = emptyList(),
+    )
+  }
+
+  private suspend fun xHamsterVideoLinks(pageUrl: String): List<SexVideoLink> {
+    val html = fetchText(pageUrl)
+    val out = ArrayList<SexVideoLink>()
+    val mp4Regex = Regex("https://video\\d*\\.xhcdn\\.com/[^\"'\\s]*?/(\\d+)p\\.h264\\.mp4")
+    for (match in mp4Regex.findAll(html)) {
+      val height = match.groupValues[1].toIntOrNull() ?: continue
+      if (height > MAX_ADULT_HEIGHT) continue
+      val url = match.value
+      if (out.none { it.url == url }) {
+        out.add(
+          SexVideoLink(
+            url = url,
+            qualityLabel = normalizeQualityLabel("${height}p"),
+            height = height,
+            isDirectMp4 = true,
+          ),
+        )
+      }
+    }
+    if (out.isNotEmpty()) return out.sortedByDescending { it.height ?: 0 }
+    // HLS fallback: the manifest carries every rendition (144p-2160p);
+    // ExoPlayer picks the rendition, so one "Auto" link is enough.
+    val hls = Regex("https://video-nss\\.xhcdn\\.com/[^\"'\\s]*?\\.m3u8").find(html)?.value
+    if (!hls.isNullOrBlank()) {
+      return listOf(
+        SexVideoLink(
+          url = hls,
+          qualityLabel = "Auto",
+          height = null,
+          isDirectMp4 = false,
+        ),
+      )
+    }
+    return emptyList()
+  }
+
+  // ------------------------------------------------------------------
+  // Helpers
+  // ------------------------------------------------------------------
+
+  private suspend fun fetchText(url: String): String {
+    val request =
+      Request.Builder()
+        .url(url)
+        .header("Accept", "text/html,application/json;q=0.9,*/*;q=0.8")
+        .header("User-Agent", CHROME_USER_AGENT)
+        .build()
+    return okHttpClient.fetchTextCancellable(request)
+  }
+
+  private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
+
+  /** "10:55" -> 655; "1:02:03" -> 3723; anything else -> null. */
+  private fun parseDuration(raw: String): Int? {
+    val parts = raw.trim().split(':').mapNotNull { it.toIntOrNull() }
+    if (parts.isEmpty()) return null
+    var total = 0
+    for (part in parts) total = total * 60 + part
+    return total.takeIf { it > 0 }
+  }
+
+  /** "2026-12-03 19:29:27" -> unix seconds; anything else -> null. */
+  private fun parseDateTime(raw: String): Long? {
+    if (raw.isBlank()) return null
+    return try {
+      val format = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+      format.parse(raw.trim())?.time?.div(1000L)
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  /** "1.2M views" -> 1_200_000; "45K" -> 45_000; plain digits as-is. */
+  private fun parseCompactCount(raw: String): Long {
+    val match = Regex("([\\d.,]+)\\s*([KMBkmb]?)\\s*views?").find(raw) ?: return 0L
+    val number = match.groupValues[1].replace(",", "").toDoubleOrNull() ?: return 0L
+    val multiplier =
+      when (match.groupValues[2].uppercase()) {
+        "K" -> 1_000L
+        "M" -> 1_000_000L
+        "B" -> 1_000_000_000L
+        else -> 1L
+      }
+    return (number * multiplier).toLong()
+  }
+
+  /** Extracts the JSON array following `"key":` by bracket matching. */
+  private fun extractJsonArray(html: String, key: String): String? {
+    val keyIndex = html.indexOf(key)
+    if (keyIndex < 0) return null
+    val start = html.indexOf('[', keyIndex)
+    if (start < 0) return null
+    var depth = 0
+    var inString = false
+    var escaped = false
+    for (i in start until html.length) {
+      val c = html[i]
+      if (inString) {
+        if (escaped) escaped = false
+        else if (c == '\\') escaped = true
+        else if (c == '"') inString = false
+      } else {
+        when (c) {
+          '"' -> inString = true
+          '[' -> depth++
+          ']' -> {
+            depth--
+            if (depth == 0) return html.substring(start, i + 1)
+          }
+        }
+      }
+    }
+    return null
+  }
+
+  /** Minimal JSON string unescape for the regex-scan fallback. */
+  private fun jsonUnescape(raw: String): String {
+    val out = StringBuilder(raw.length)
+    var i = 0
+    while (i < raw.length) {
+      val c = raw[i]
+      if (c == '\\' && i + 1 < raw.length) {
+        when (raw[i + 1]) {
+          '"' -> out.append('"')
+          '\\' -> out.append('\\')
+          '/' -> out.append('/')
+          'n' -> out.append('\n')
+          't' -> out.append('\t')
+          'r' -> out.append('\r')
+          'u' -> {
+            if (i + 5 < raw.length) {
+              raw.substring(i + 2, i + 6).toIntOrNull(16)?.let { out.append(it.toChar()) }
+              i += 4
+            }
+          }
+          else -> out.append(raw[i + 1])
+        }
+        i += 2
+      } else {
+        out.append(c)
+        i++
+      }
+    }
+    return out.toString()
+  }
+
+  private fun mapFailure(e: Exception): NetworkFailure =
+    when (e) {
+      is UnknownHostException -> NetworkFailure.NoInternet(e)
+      is SocketTimeoutException -> NetworkFailure.Timeout(e)
+      is HttpStatusException ->
+        when (e.code) {
+          404 -> NetworkFailure.NotFound(e)
+          429 -> NetworkFailure.RateLimited(null, e)
+          else -> NetworkFailure.HttpError(e.code, e.message, e)
+        }
+      is JSONException -> NetworkFailure.ParsingError(e)
+      is IOException -> NetworkFailure.NoInternet(e)
+      else -> NetworkFailure.Unknown(e)
+    }
+
+  private data class FeedPages(
+    val phMostViewed: List<SexVideoItem>,
+    val phNewest: List<SexVideoItem>,
+    val redTube: List<SexVideoItem>,
+    val eporner: List<SexVideoItem>,
+    val xVideosNew: List<SexVideoItem>,
+    val xHamsterNewest: List<SexVideoItem>,
+  )
+
+  private companion object {
+    // App-wide adult cap (same as Hanime/HentaiMama): nothing above
+    // 720p is ever offered.
+    const val MAX_ADULT_HEIGHT = 720
+    const val MAX_SEARCH_RESULTS = 150
+    const val FEED_SIZE = 30
+  }
+}
