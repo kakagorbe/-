@@ -229,7 +229,7 @@ class HomeViewModel(
     _uiState.update {
       it.copy(
         adultsStatus = AdultsStatus.CHECKING,
-        adultsPasswordDialog = null,
+        showAdultsPasswordDialog = false,
         adultsPasswordError = null,
       )
     }
