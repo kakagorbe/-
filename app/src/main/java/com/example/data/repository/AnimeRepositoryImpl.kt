@@ -637,6 +637,23 @@ class AnimeRepositoryImpl(
     }
   }
 
+  override suspend fun getAdultSectionFeeds(): NetworkResult<AdultHomeFeeds> {
+    val resolver = adultResolver
+      ?: return NetworkResult.Error(
+        NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
+      )
+    return when (val result = resolver.fetchFullFeeds()) {
+      is NetworkResult.Success ->
+        NetworkResult.Success(
+          AdultHomeFeeds(
+            trending = result.data.trending,
+            newest = result.data.newest,
+          )
+        )
+      is NetworkResult.Error -> NetworkResult.Error(result.failure)
+    }
+  }
+
   override suspend fun searchAdultCatalog(
     query: String,
     genres: Set<String>,
