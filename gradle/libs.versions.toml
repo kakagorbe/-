@@ -45,6 +45,11 @@ jsoup = "1.18.3"
 workRuntime = "2.10.0"
 lottieCompose = "6.6.2"
 paletteKtx = "1.0.0"
+# 1.0.20 (Glass — true blur): Haze 1.5.4 is the last stable Haze built
+# against Compose 1.7 (CMP 1.7.3 / Jetpack Compose 1.7.8 / Kotlin 2.1.0).
+# Later Haze needs Compose 1.8+ and would crash at runtime on this
+# project's Compose BOM 2024.09.00 (Compose 1.7.x). AAR 146 KB.
+haze = "1.5.4"
 
 
 [libraries]
@@ -107,6 +112,7 @@ jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
 androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "workRuntime" }
 lottie-compose = { group = "com.airbnb.android", name = "lottie-compose", version.ref = "lottieCompose" }
 androidx-palette-ktx = { group = "androidx.palette", name = "palette-ktx", version.ref = "paletteKtx" }
+haze = { group = "dev.chrisbanes.haze", name = "haze", version.ref = "haze" }
 
 
 [plugins]
