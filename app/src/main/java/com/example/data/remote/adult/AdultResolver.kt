@@ -39,6 +39,17 @@ import kotlinx.coroutines.coroutineScope
  * this stage: [SourceIds.hanimeDomainId]/[SourceIds.hanimeId] and
  * [StreamingSource.HANIME]/[StreamingSource.WATCHHENTAI]. They are
  * imported and used as specified, not redefined here.
+ *
+ * 1.0.24: identity proof — a title/episode is either PROVEN to be the
+ * requested one or it is not played. The Hanime path is proven by the
+ * catalog id round-trip ([findItem] by raw id, handshake by that item's
+ * slug) and records the served title ([HanimeItem.name]). The
+ * WatchHentai fallback must prove the picked series is the same title
+ * ([TitleNormalizer.isDuplicate], either direction at the 0.80
+ * streaming threshold) AND must actually have the requested episode
+ * number — no fuzzy guess, no first-episode substitution. A failed
+ * proof returns null (no fallback) and the player shows the honest
+ * error card instead of a different video.
  */
 data class AdultFeeds(
   val trending: List<Anime>,
@@ -297,7 +308,10 @@ class AdultResolver(
                       "Referer" to "https://hanime.tv/",
                       "User-Agent" to CHROME_USER_AGENT,
                     ),
-                  matchedTitle = anime.displayTitle,
+                  // 1.0.24: the served title is the catalog item's own
+                  // name — proven by the id round-trip, never the
+                  // requested title restated.
+                  matchedTitle = item.name,
                   downloadUrl = stream.src,
                   subtitleUrl = null,
                   audioLanguage = "ja",
@@ -338,6 +352,11 @@ class AdultResolver(
    * WatchHentai fallback. Returns null on any step failing; on success a
    * single "Auto" link (one MP4 per episode — no resolution is ever
    * invented for this source).
+   *
+   * 1.0.24: the picked series must PROVE it is the requested title
+   * ([TitleNormalizer.isDuplicate]) and must actually have the requested
+   * episode number — otherwise this returns null and the caller shows
+   * the honest error instead of playing a different title.
    */
   private suspend fun tryWatchHentai(
     anime: Anime,
@@ -354,14 +373,22 @@ class AdultResolver(
       val best =
         series.maxByOrNull { TitleNormalizer.score(anime.displayTitle, it.title) }
           ?: return null
+      // 1.0.24: identity proof — the picked series must PROVE it is the
+      // requested title: either direction scores at the streaming
+      // threshold (0.80, see TitleNormalizer.isDuplicate). A sequel or
+      // similar-named title must never be silently substituted; no
+      // passing candidate means no fallback at all.
+      if (!TitleNormalizer.isDuplicate(anime.displayTitle, best.title)) return null
       val episodes =
         when (val result = watchHentai.fetchSeriesEpisodes(best.url)) {
           is NetworkResult.Error -> return null
           is NetworkResult.Success -> result.data
         }
+      // 1.0.24: the requested episode number must actually exist in
+      // the picked series — never fall back to the first episode of a
+      // (possibly different) series.
       val episode =
         episodes.firstOrNull { it.number == episodeNumber }
-          ?: episodes.firstOrNull()
           ?: return null
       val mp4 =
         when (val result = watchHentai.fetchEpisodeMp4(episode.url)) {
@@ -381,7 +408,10 @@ class AdultResolver(
               "Referer" to "https://watchhentai.net/",
               "User-Agent" to CHROME_USER_AGENT,
             ),
-          matchedTitle = anime.displayTitle,
+          // 1.0.24: the served title is the picked series' real
+          // title, so the player and the repository can verify what was
+          // actually served instead of trusting the request.
+          matchedTitle = best.title,
           downloadUrl = mp4,
           subtitleUrl = null,
           audioLanguage = null,
