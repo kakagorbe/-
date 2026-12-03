@@ -1,0 +1,264 @@
+package com.example.ui.section
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.data.remote.adult.AdultPasswordStore
+import com.example.data.remote.common.NetworkResult
+import com.example.data.remote.common.map
+import com.example.domain.model.Anime
+import com.example.domain.model.PagedAnimeResult
+import com.example.domain.repository.AnimeRepository
+import com.example.ui.navigation.SectionKind
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * 1.0.26: one full section page — the "see all" behind a home row.
+ * Page size is [SECTION_PAGE_SIZE] (20) everywhere.
+ *
+ * Data mapping (exact):
+ * - TRENDING: [AnimeRepository.getSourceHomeFeeds] (cached) ->
+ *   feeds.trending, page 1 only. The server has NO trending sort —
+ *   AnimexItemsSort is only LATEST / RATING — so the home feed's 20
+ *   popular-week items are all there is; there is no page 2.
+ * - LATEST: browseAnime(sort = START_DATE_DESC), server pages.
+ * - TOP_RATED: browseAnime(sort = SCORE_DESC), server pages.
+ * - WEEKLY_RELEASE: [AnimeRepository.getSourceHomeFeeds] -> the full
+ *   weekly schedule list, client-side paging 20/page.
+ * - AIRING: browseAnime(sort = START_DATE_DESC, status = RELEASING).
+ * - COMPLETED: browseAnime(sort = START_DATE_DESC, status = FINISHED).
+ * - GENRE: browseAnime(sort = START_DATE_DESC, genres = [genre]).
+ * - ADULTS_TRENDING / ADULTS_NEWEST:
+ *   [AnimeRepository.getAdultSectionFeeds] -> the full trending /
+ *   newest list, client-side paging 20/page.
+ *
+ * Client-side pages never re-fetch: the full list is fetched once
+ * (page 1) and sliced. A page-1 error shows the silent unreachable
+ * state; a later-page error keeps the items and stops paging
+ * silently. Appended pages are deduped by id — no title appears
+ * twice across pages.
+ *
+ * Adults gate: the adults kinds load nothing until
+ * [AdultPasswordStore.isUnlockedThisSession] is true (unlocking in
+ * the home section or the adults search unlocks here too for the
+ * session). [unlock] verifies via the store, like
+ * AdultSearchViewModel.unlock, then loads page 1. Closing the app
+ * locks both again.
+ */
+class SectionViewModel(
+  val kind: SectionKind,
+  val genre: String,
+  private val animeRepository: AnimeRepository,
+  private val adultPasswordStore: AdultPasswordStore?,
+) : ViewModel() {
+
+  private val isAdultsKind =
+    kind == SectionKind.ADULTS_TRENDING || kind == SectionKind.ADULTS_NEWEST
+
+  private val _uiState =
+    MutableStateFlow(
+      SectionUiState(
+        isLocked = isAdultsKind && adultPasswordStore?.isUnlockedThisSession != true,
+        isLoading = !(isAdultsKind && adultPasswordStore?.isUnlockedThisSession != true),
+      )
+    )
+  val uiState: StateFlow<SectionUiState> = _uiState.asStateFlow()
+
+  // Client-side paging: the full list, fetched once on page 1.
+  private var fullClientList: List<Anime>? = null
+  private var currentPage = 1
+  private var loadJob: Job? = null
+
+  init {
+    if (!_uiState.value.isLocked) {
+      loadPage(1)
+    }
+  }
+
+  /**
+   * Verify the fixed password. On success the session flag is set
+   * (inside [AdultPasswordStore.verify]) and page 1 loads. Returns
+   * true when the password is right — the dialog closes; a wrong
+   * password keeps the dialog open with its error. Without a store
+   * there is nothing to verify against, so this always fails.
+   */
+  fun unlock(password: String): Boolean {
+    val store = adultPasswordStore ?: return false
+    val ok = store.verify(password)
+    if (ok) {
+      _uiState.update { it.copy(isLocked = false) }
+      loadPage(1)
+    }
+    return ok
+  }
+
+  /** Retry page 1 after an unreachable (VPN) failure. */
+  fun retry() {
+    loadPage(1)
+  }
+
+  /** Append the next page (guarded by hasNextPage + loading flags). */
+  fun loadNextPage() {
+    val state = _uiState.value
+    if (state.isLocked || state.isLoading || state.isLoadingMore || !state.hasNextPage) return
+    loadPage(currentPage + 1)
+  }
+
+  private fun loadPage(page: Int) {
+    if (_uiState.value.isLocked) return
+    loadJob?.cancel()
+    loadJob =
+      viewModelScope.launch {
+        if (page <= 1) {
+          _uiState.update { it.copy(isLoading = true, isUnreachable = false) }
+        } else {
+          _uiState.update { it.copy(isLoadingMore = true) }
+        }
+        when (val result = fetchPage(page)) {
+          is NetworkResult.Success -> {
+            val pageItems = result.data.items
+            _uiState.update {
+              it.copy(
+                isLoading = false,
+                isLoadingMore = false,
+                items =
+                  if (page <= 1) pageItems
+                  else (it.items + pageItems).distinctBy { anime -> anime.id },
+                isUnreachable = false,
+                hasNextPage = result.data.hasNextPage,
+              )
+            }
+            currentPage = result.data.currentPage
+          }
+          is NetworkResult.Error -> {
+            if (page <= 1) {
+              _uiState.update { it.copy(isLoading = false, isUnreachable = true) }
+            } else {
+              // Silent stop: keep the items, no more pages.
+              _uiState.update { it.copy(isLoadingMore = false, hasNextPage = false) }
+            }
+          }
+        }
+      }
+  }
+
+  /**
+   * One page of this section. Server-paged kinds go straight to
+   * [AnimeRepository.browseAnime]; the feed kinds slice the full
+   * list fetched once on page 1 (see [slicePage]). The [map] call
+   * passes a feed error straight through as a page error.
+   */
+  private suspend fun fetchPage(page: Int): NetworkResult<PagedAnimeResult> {
+    return when (kind) {
+      SectionKind.TRENDING -> {
+        // Page 1 only: the home feed's trending list IS the 20
+        // popular-week items (no server trending sort exists), so
+        // the slice never has a page 2.
+        val cached = fullClientList
+        if (cached != null) {
+          NetworkResult.Success(slicePage(cached, page))
+        } else {
+          animeRepository.getSourceHomeFeeds().map { feeds ->
+            val full = feeds.trending.take(SECTION_PAGE_SIZE)
+            fullClientList = full
+            slicePage(full, page)
+          }
+        }
+      }
+      SectionKind.LATEST ->
+        animeRepository.browseAnime(sort = listOf("START_DATE_DESC"), page = page)
+      SectionKind.TOP_RATED ->
+        animeRepository.browseAnime(sort = listOf("SCORE_DESC"), page = page)
+      SectionKind.WEEKLY_RELEASE -> {
+        val cached = fullClientList
+        if (cached != null) {
+          NetworkResult.Success(slicePage(cached, page))
+        } else {
+          animeRepository.getSourceHomeFeeds().map { feeds ->
+            fullClientList = feeds.weekly
+            slicePage(feeds.weekly, page)
+          }
+        }
+      }
+      SectionKind.AIRING ->
+        animeRepository.browseAnime(
+          sort = listOf("START_DATE_DESC"),
+          status = "RELEASING",
+          page = page,
+        )
+      SectionKind.COMPLETED ->
+        animeRepository.browseAnime(
+          sort = listOf("START_DATE_DESC"),
+          status = "FINISHED",
+          page = page,
+        )
+      SectionKind.GENRE ->
+        animeRepository.browseAnime(
+          sort = listOf("START_DATE_DESC"),
+          genres = listOf(genre),
+          page = page,
+        )
+      SectionKind.ADULTS_TRENDING -> {
+        val cached = fullClientList
+        if (cached != null) {
+          NetworkResult.Success(slicePage(cached, page))
+        } else {
+          animeRepository.getAdultSectionFeeds().map { feeds ->
+            fullClientList = feeds.trending
+            slicePage(feeds.trending, page)
+          }
+        }
+      }
+      SectionKind.ADULTS_NEWEST -> {
+        val cached = fullClientList
+        if (cached != null) {
+          NetworkResult.Success(slicePage(cached, page))
+        } else {
+          animeRepository.getAdultSectionFeeds().map { feeds ->
+            fullClientList = feeds.newest
+            slicePage(feeds.newest, page)
+          }
+        }
+      }
+    }
+  }
+
+  /** Slice [page] (1-based) out of a full client-side list. */
+  private fun slicePage(full: List<Anime>, page: Int): PagedAnimeResult {
+    val from = (page - 1) * SECTION_PAGE_SIZE
+    val to = minOf(from + SECTION_PAGE_SIZE, full.size)
+    val items = if (from < full.size) full.subList(from, to) else emptyList()
+    val lastPage = maxOf(1, (full.size + SECTION_PAGE_SIZE - 1) / SECTION_PAGE_SIZE)
+    return PagedAnimeResult(
+      items = items,
+      currentPage = page,
+      lastPage = lastPage,
+      hasNextPage = to < full.size,
+    )
+  }
+
+  class Factory(
+    private val kind: SectionKind,
+    private val genre: String,
+    private val animeRepository: AnimeRepository,
+    private val adultPasswordStore: AdultPasswordStore?,
+  ) : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+      if (modelClass.isAssignableFrom(SectionViewModel::class.java)) {
+        return SectionViewModel(
+          kind = kind,
+          genre = genre,
+          animeRepository = animeRepository,
+          adultPasswordStore = adultPasswordStore,
+        ) as T
+      }
+      throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
+    }
+  }
+}
