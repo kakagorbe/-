@@ -98,6 +98,18 @@ sealed class NetworkFailure(
       details?.takeIf { it.isNotBlank() } ?: context.getString(messageRes)
   }
 
+  /**
+   * 1.0.28 (Fix 4): every source was tried and none had this title —
+   * the honest "not found anywhere" message, instead of the generic
+   * [Unknown] the user used to see ("خطای غیرمنتظره رخ داد").
+   */
+  class NotAvailableInAnySource(cause: Throwable? = null) :
+    NetworkFailure(
+      "در هیچ منبعی پیدا نشد. این عنوان فعلاً قابل پخش نیست.",
+      R.string.err_not_available_in_any_source,
+      cause,
+    )
+
   class Unknown(cause: Throwable? = null) :
     NetworkFailure("خطای غیرمنتظره رخ داد. لطفاً دوباره تلاش کنید.", R.string.err_unknown, cause)
 }
