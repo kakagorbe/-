@@ -107,6 +107,9 @@ fun DetailsActionSection(
   onToggleWatchlist: () -> Unit,
   onShareClick: () -> Unit,
   modifier: Modifier = Modifier,
+  // 1.0.17: adult titles never go to the Library — the watchlist button
+  // is hidden for them (their ids are filtered out of Home/Library too).
+  showWatchlistButton: Boolean = true,
 ) {
   val mehrColors = LocalMehrColors.current
 
@@ -154,43 +157,45 @@ fun DetailsActionSection(
         )
       }
 
-      OutlinedButton(
-        onClick = onToggleWatchlist,
-        shape = RoundedCornerShape(100.dp),
-        border =
-          BorderStroke(
-            width = 1.dp,
+      if (showWatchlistButton) {
+        OutlinedButton(
+          onClick = onToggleWatchlist,
+          shape = RoundedCornerShape(100.dp),
+          border =
+            BorderStroke(
+              width = 1.dp,
+              color =
+                if (isInWatchlist) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.outline,
+            ),
+          modifier =
+            Modifier.weight(1f)
+              .minimumInteractiveComponentSize()
+              .heightIn(min = 50.dp)
+              .testTag("details_watchlist_button"),
+        ) {
+          Icon(
+            imageVector =
+              if (isInWatchlist) Icons.Rounded.BookmarkRemove else Icons.Outlined.BookmarkAdd,
+            contentDescription = null,
+            tint =
+              if (isInWatchlist) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            text =
+              if (isInWatchlist) stringResource(R.string.details_remove_watchlist)
+              else stringResource(R.string.details_add_watchlist),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
             color =
               if (isInWatchlist) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.outline,
-          ),
-        modifier =
-          Modifier.weight(1f)
-            .minimumInteractiveComponentSize()
-            .heightIn(min = 50.dp)
-            .testTag("details_watchlist_button"),
-      ) {
-        Icon(
-          imageVector =
-            if (isInWatchlist) Icons.Rounded.BookmarkRemove else Icons.Outlined.BookmarkAdd,
-          contentDescription = null,
-          tint =
-            if (isInWatchlist) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurface,
-          modifier = Modifier.size(18.dp),
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-          text =
-            if (isInWatchlist) stringResource(R.string.details_remove_watchlist)
-            else stringResource(R.string.details_add_watchlist),
-          style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-          color =
-            if (isInWatchlist) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurface,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
+              else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
       }
 
       Surface(
