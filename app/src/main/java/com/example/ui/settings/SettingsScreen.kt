@@ -490,6 +490,18 @@ fun SettingsScreen(
               onCheckedChange = viewModel::setPlaybackSource3Enabled,
               testTag = "settings_toggle_playback_source_3",
             )
+
+            SettingsGroupDivider()
+
+            // 1.0.25: source 4 = AniVault (English-sub fallback).
+            SettingsToggleRow(
+              icon = Icons.Rounded.PlayArrow,
+              title = stringResource(R.string.settings_playback_source_4),
+              subtitle = stringResource(R.string.settings_playback_source_4_desc),
+              checked = settings.playbackSource4Enabled,
+              onCheckedChange = viewModel::setPlaybackSource4Enabled,
+              testTag = "settings_toggle_playback_source_4",
+            )
           }
         }
       }
@@ -1126,6 +1138,7 @@ private fun ConnectivityTestResultRow(result: ConnectivityProbeResult) {
       ConnectivityProbe.TARGET_STREAM_1 -> stringResource(R.string.settings_connectivity_stream_1)
       ConnectivityProbe.TARGET_STREAM_2 -> stringResource(R.string.settings_connectivity_stream_2)
       ConnectivityProbe.TARGET_STREAM_3 -> stringResource(R.string.settings_connectivity_stream_3)
+      ConnectivityProbe.TARGET_STREAM_4 -> stringResource(R.string.settings_connectivity_stream_4)
       else -> stringResource(R.string.settings_connectivity_server)
     }
   val statusColor =
