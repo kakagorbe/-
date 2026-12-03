@@ -36,6 +36,32 @@ enum class StreamingSource(
     persianName = "بزرگسالان",
     baseUrl = "https://watchhentai.net",
     priority = 5,
+  ),
+  // 1.0.25: AniVault — English-sub only, LAST-resort normal fallback
+  // (two-phase resolver: probed only after Filmjoo/Bolbol/animex all
+  // fail). Neutral label, never a brand name; the links' subtitles are
+  // English (StreamLink.subtitleUrl), never Persian — see
+  // AniVaultApiClient. Priority 6 is its failure-text number too
+  // ("منبع پخش ۶"); the settings toggle calls it source 4 (see
+  // StreamingSourceProvider — toggle numbering skips the adult
+  // priorities 4/5, which have no toggles).
+  ANIVAULT(
+    persianName = "زیرنویس انگلیسی",
+    baseUrl = "https://anivault-scraper-production-f3b0.up.railway.app",
+    priority = 6,
+  ),
+  // 1.0.25: adult fallbacks after WatchHentai (AdultResolver order).
+  // Resolve-only like WatchHentai — no own catalog ids, no new
+  // SourceIds range. Both share the neutral "بزرگسالان" label.
+  HENTAIMAMA(
+    persianName = "بزرگسالان",
+    baseUrl = "https://hentaimama.io",
+    priority = 7,
+  ),
+  HSTREAM(
+    persianName = "بزرگسالان",
+    baseUrl = "https://hstream.moe",
+    priority = 8,
   );
 
   companion object {
