@@ -25,9 +25,9 @@ import org.jsoup.Jsoup
 /**
  * Sex-video (18+ real movies, NOT hentai) sources (1.0.35).
  *
- * Six sources, best first — every one verified live from the VM on
- * 2026-12-03 (search works, genre/country dimensions real, direct
- * MP4 extraction verified):
+ * Seven sources, best first — every one verified live from the VM
+ * (search works, genre/country dimensions real, direct MP4
+ * extraction verified):
  *
  * 1. Pornhub — official Webmasters JSON API (no key): search (30/page,
  *    `page` works), server-side `category=` filter (verified: 30/30
@@ -50,13 +50,31 @@ import org.jsoup.Jsoup
  *    from the embed page (`gvideo.eporner.com/<id>/<id>.mp4`); a GET
  *    of that MP4 403s from this VM (proxy/hotlink protection) — the
  *    phone test is the real proof for Eporner playback.
- * 4. XVideos — HTML scraping: search page `/?k=<q>&p=<0-based>` and
+ * 4. HQPorner — HTML scraping (1.0.39): search `/?q=<q>&p=<1-based>`
+ *    (46/page, p.1 vs p.2 zero overlap, verified 2026-12-04),
+ *    `/category/<slug>` pages, `/top` (most-viewed, `/top/<n>`)
+ *    and the homepage (newest, `/<n>`). Cards carry title (img alt
+ *    / h2), thumb (`_main.jpg`) and duration ("37m 37s") — NO views
+ *    and NO publish date, so HQPorner items carry views 0 and sort
+ *    last in views-desc merges; that is honest, never faked.
+ *    Video page -> `altplayer.php?i=//mydaddy.cc/video/<hash>/`
+ *    -> mydaddy embed page -> direct bigcdn.cc MP4s (360/720/1080;
+ *    720p cap drops 1080). NOTE: the mydaddy fetch REQUIRES the
+ *    video-page Referer (verified: without it the page carries no
+ *    MP4s). NOTE: every bigcdn MP4 GET 404s from this VM — plain
+ *    requests AND the maintained unofficial client's own downloader
+ *    (curl_cffi impersonation) — while the same client is tested
+ *    working on Android 16, so this smells like the VM's datacenter
+ *    IP being blocked, exactly like Eporner's VM 403: the phone
+ *    test is the real proof for HQPorner playback. If phone
+ *    playback fails, demote/remove the source — never fake it.
+ * 5. XVideos — HTML scraping: search page `/?k=<q>&p=<0-based>` and
  *    `/new/1/` browse, `div.thumb-block` cards; video page
  *    `setVideoUrlHigh/Low('...mp4')` (360p/240p, signed).
- * 5. XNXX — same family as XVideos: search `/search/<q>/<0-based>/`,
+ * 6. XNXX — same family as XVideos: search `/search/<q>/<0-based>/`,
  *    same card markup, same `setVideoUrlHigh/Low` MP4s. Search-only
  *    (no verified browse page: `/new/1/` 404s).
- * 6. xHamster — HTML + embedded JSON: search `/search/<q>` and
+ * 7. xHamster — HTML + embedded JSON: search `/search/<q>` and
  *    `/newest` pages carry `videoThumbProps` video objects (id,
  *    duration, created, title, pageURL, thumbURL, imageURL, views); video page
  *    carries direct `480p.h264.mp4` (+ HLS manifest fallback).
@@ -92,6 +110,11 @@ import org.jsoup.Jsoup
  * `/search/<q>/<0-based>/`, xHamster search `?page=` + newest
  * `/newest/<n>/` (`?page=` is ignored on /newest).
  *
+ * 1.0.39: HQPorner joins as source 4 (after Eporner, before
+ * XVideos): search `/?q=<q>&p=<1-based>`, `/top` + `/top/<n>`
+ * (trending), homepage + `/<n>` (newest) — all verified live
+ * 2026-12-04 (46/46/46 links, page 1 vs 2 zero overlap).
+ *
  * Every suspend function returns a [NetworkResult] and never throws,
  * except for coroutine cancellation, which is rethrown.
  */
@@ -101,6 +124,7 @@ enum class SexVideoSource(
   PORNHUB("https://www.pornhub.com"),
   REDTUBE("https://www.redtube.com"),
   EPORNER("https://www.eporner.com"),
+  HQPORNER("https://hqporner.com"),
   XVIDEOS("https://www.xvideos.com"),
   XNXX("https://www.xnxx.com"),
   XHAMSTER("https://xhamster.com"),
@@ -179,7 +203,7 @@ class SexVideoApiClient(
   }
 
   /**
-   * Search across all six sources in parallel. [genres] are canonical
+   * Search across all seven sources in parallel. [genres] are canonical
    * genre keys ([SexVideoGenres.GENRE_BY_KEY]); [countries] are English
    * nationality terms ([SexVideoGenres.COUNTRIES]). A failing source
    * contributes nothing instead of failing the whole search.
@@ -189,9 +213,10 @@ class SexVideoApiClient(
    * relevance orders (cross-source view counts are not comparable:
    * Pornhub counts hundreds of millions, RedTube thousands).
    *
-   * 1.0.36: [page] is 1-based and shared by all six sources (each
-   * maps it to its own convention — Pornhub/RedTube/Eporner take it
-   * as-is, XVideos/XNXX take page-1, xHamster search takes `?page=`).
+   * 1.0.36: [page] is 1-based and shared by all seven sources (each
+   * maps it to its own convention — Pornhub/RedTube/Eporner/HQPorner
+   * take it as-is, XVideos/XNXX take page-1, xHamster search takes
+   * `?page=`).
    * The old 150-result cap is gone: the caller pages on while
    * [SexVideoPage.hasMore] is true. Each page is merged on its own,
    * so a blank-query page is views-sorted within itself.
@@ -252,15 +277,17 @@ class SexVideoApiClient(
     return try {
       // One parallel round: each source page is fetched exactly once
       // and shared by the trending + newest derivations below.
-      val (phMostViewed, phNewest, redTube, eporner, xVideosNew, xHamsterNewest) =
+      val (phMostViewed, phNewest, redTube, eporner, hqTop, hqNew, xVideosNew, xHamsterNewest) =
         coroutineScope {
           val phMv = async { runCatching { pornhubFeed(orderingMostViewed = true) }.getOrDefault(emptyList()) }
           val phNew = async { runCatching { pornhubFeed(orderingMostViewed = false) }.getOrDefault(emptyList()) }
           val rt = async { runCatching { redTubeFeed() }.getOrDefault(emptyList()) }
           val ep = async { runCatching { epornerFeed() }.getOrDefault(emptyList()) }
+          val hqT = async { runCatching { hqpornerTop() }.getOrDefault(emptyList()) }
+          val hqN = async { runCatching { hqpornerNewest() }.getOrDefault(emptyList()) }
           val xv = async { runCatching { xVideosNew() }.getOrDefault(emptyList()) }
           val xh = async { runCatching { xHamsterNewest() }.getOrDefault(emptyList()) }
-          FeedPages(phMv.await(), phNew.await(), rt.await(), ep.await(), xv.await(), xh.await())
+          FeedPages(phMv.await(), phNew.await(), rt.await(), ep.await(), hqT.await(), hqN.await(), xv.await(), xh.await())
         }
       val trending =
         roundRobinMerge(
@@ -268,12 +295,15 @@ class SexVideoApiClient(
             phMostViewed.sortedByDescending { it.views },
             redTube.sortedByDescending { it.views },
             eporner.sortedByDescending { it.views },
+            // 1.0.39: HQPorner cards carry no views — the list keeps
+            // page order (views 0) and round-robin still shows it.
+            hqTop.sortedByDescending { it.views },
             xHamsterNewest.sortedByDescending { it.views },
           ),
         ).take(FEED_SIZE)
       val newest =
         roundRobinMerge(
-          listOf(phNewest, redTube, eporner, xVideosNew, xHamsterNewest).map { list ->
+          listOf(phNewest, redTube, eporner, hqNew, xVideosNew, xHamsterNewest).map { list ->
             list.sortedWith(
               compareByDescending<SexVideoItem> { it.publishedAtUnix ?: Long.MIN_VALUE }
                 .thenByDescending { it.views },
@@ -311,6 +341,7 @@ class SexVideoApiClient(
                 async { runCatching { pornhubFeed(orderingMostViewed = true, page) }.getOrDefault(emptyList()) },
                 async { runCatching { redTubeFeed(page) }.getOrDefault(emptyList()) },
                 async { runCatching { epornerFeed(page) }.getOrDefault(emptyList()) },
+                async { runCatching { hqpornerTop(page) }.getOrDefault(emptyList()) },
                 async { runCatching { xHamsterNewest(page) }.getOrDefault(emptyList()) },
               )
             } else {
@@ -318,6 +349,7 @@ class SexVideoApiClient(
                 async { runCatching { pornhubFeed(orderingMostViewed = false, page) }.getOrDefault(emptyList()) },
                 async { runCatching { redTubeFeed(page) }.getOrDefault(emptyList()) },
                 async { runCatching { epornerFeed(page) }.getOrDefault(emptyList()) },
+                async { runCatching { hqpornerNewest(page) }.getOrDefault(emptyList()) },
                 async { runCatching { xVideosNew(page) }.getOrDefault(emptyList()) },
                 async { runCatching { xHamsterNewest(page) }.getOrDefault(emptyList()) },
               )
@@ -358,6 +390,7 @@ class SexVideoApiClient(
           SexVideoSource.PORNHUB -> pornhubVideoLinks(item.pageUrl)
           SexVideoSource.REDTUBE -> redTubeVideoLinks(item)
           SexVideoSource.EPORNER -> epornerVideoLinks(item)
+          SexVideoSource.HQPORNER -> hqpornerVideoLinks(item.pageUrl)
           SexVideoSource.XVIDEOS -> xVideosVideoLinks(item.pageUrl)
           SexVideoSource.XNXX -> xVideosVideoLinks(item.pageUrl)
           SexVideoSource.XHAMSTER -> xHamsterVideoLinks(item.pageUrl)
@@ -386,7 +419,7 @@ class SexVideoApiClient(
     page: Int = 1,
   ): List<SexVideoItem> {
     // The keyword every source searches: the typed query + the country
-    // terms (text search matches tags/titles on all six sources).
+    // terms (text search matches tags/titles on all seven sources).
     val keyword = (listOf(query) + countries.sorted()).filter { it.isNotBlank() }.joinToString(" ").trim()
     // 1.0.36: the RAW page — the caller applies the client-side
     // re-check ([filterSearchResults]) and judges hasMore on the raw
@@ -395,6 +428,7 @@ class SexVideoApiClient(
       SexVideoSource.PORNHUB -> pornhubSearch(keyword, genres.firstOrNull()?.pornhubCategory, page)
       SexVideoSource.REDTUBE -> redTubeSearch(keyword, genres.firstOrNull()?.redTubeTag, page)
       SexVideoSource.EPORNER -> epornerSearch(keyword, page)
+      SexVideoSource.HQPORNER -> hqpornerSearch(keyword, genres.firstOrNull(), page)
       SexVideoSource.XVIDEOS -> xVideosSearch(keyword, genres.firstOrNull(), page)
       SexVideoSource.XNXX -> xNxxSearch(keyword, genres.firstOrNull(), page)
       SexVideoSource.XHAMSTER -> xHamsterSearch(keyword, genres.firstOrNull(), page)
@@ -419,7 +453,7 @@ class SexVideoApiClient(
       val genresOk =
         genres.all { genre ->
           when (source) {
-            SexVideoSource.XVIDEOS, SexVideoSource.XNXX, SexVideoSource.XHAMSTER ->
+            SexVideoSource.HQPORNER, SexVideoSource.XVIDEOS, SexVideoSource.XNXX, SexVideoSource.XHAMSTER ->
               true // no tags in the list — keyword search already applied
             else -> SexVideoGenres.tagsCarryGenre(tags, genre.key)
           }
@@ -427,7 +461,7 @@ class SexVideoApiClient(
       val countriesOk =
         countries.all { country ->
           when (source) {
-            SexVideoSource.XVIDEOS, SexVideoSource.XNXX, SexVideoSource.XHAMSTER ->
+            SexVideoSource.HQPORNER, SexVideoSource.XVIDEOS, SexVideoSource.XNXX, SexVideoSource.XHAMSTER ->
               true // no tags in the list — keyword search already applied
             else -> SexVideoGenres.mentionsCountry(tags, item.title, country)
           }
@@ -780,6 +814,155 @@ class SexVideoApiClient(
   }
 
   // ------------------------------------------------------------------
+  // HQPorner (HTML scraping — 1.0.39)
+  // ------------------------------------------------------------------
+
+  private suspend fun hqpornerSearch(
+    keyword: String,
+    genre: SexVideoGenre?,
+    page: Int = 1,
+  ): List<SexVideoItem> {
+    val q = (listOf(keyword) + listOfNotNull(genre?.key)).filter { it.isNotBlank() }.joinToString(" ").trim()
+    // 1.0.39: 1-based `p` — verified live 2026-12-04 (p=1 vs p=2:
+    // 46 vs 46 cards, zero overlap).
+    val url = "https://hqporner.com/?q=" + encode(q) + "&p=${page.coerceAtLeast(1)}"
+    return parseHQPornerCards(fetchText(url))
+  }
+
+  private suspend fun hqpornerTop(page: Int = 1): List<SexVideoItem> {
+    // 1.0.39: /top + /top/<n> — verified live 2026-12-04 (page 1
+    // vs /2: 46 vs 46 cards, zero overlap).
+    val url =
+      if (page <= 1) "https://hqporner.com/top"
+      else "https://hqporner.com/top/${page.coerceAtLeast(1)}"
+    return parseHQPornerCards(fetchText(url))
+  }
+
+  private suspend fun hqpornerNewest(page: Int = 1): List<SexVideoItem> {
+    // 1.0.39: the homepage IS the newest listing — verified live
+    // 2026-12-04 (46 cards, zero overlap with /top; /2: 24 cards,
+    // zero overlap with page 1).
+    val url =
+      if (page <= 1) "https://hqporner.com/"
+      else "https://hqporner.com/${page.coerceAtLeast(1)}"
+    return parseHQPornerCards(fetchText(url))
+  }
+
+  /**
+   * `div.img-container a[href^=/hdporn/]` cards: title from the
+   * thumb's alt (fallback: the card's h2, then the slug), thumb
+   * from `img[src]` (`_main.jpg`, protocol-relative), duration
+   * from the card's `span.meta_data` ("37m 37s"). Cards carry NO
+   * views and NO publish date — views 0 / publishedAt null, never
+   * faked. NOTE: cards are FLAT siblings, not wrapped in a
+   * per-card div — the h2 div and the meta div FOLLOW the
+   * img-container, so title/duration come from
+   * [nextElementSibling], never from a shared parent (a parent
+   * walk returns the whole list container and the FIRST card's
+   * values for every item — verified live 2026-12-04).
+   */
+  private fun parseHQPornerCards(html: String): List<SexVideoItem> {
+    val doc = Jsoup.parse(html)
+    val byUrl = LinkedHashMap<String, SexVideoItem>()
+    for (link in doc.select("div.img-container a[href^=\"/hdporn/\"]")) {
+      val href = link.attr("href").trim()
+      if (href.isBlank()) continue
+      val pageUrl = "https://hqporner.com$href"
+      val img = link.selectFirst("img")
+      val slug = href.substringAfter("/hdporn/").substringBefore(".html").trim()
+      val titleDiv = link.parent()?.nextElementSibling()
+      val metaDiv = titleDiv?.nextElementSibling()
+      val title =
+        img?.attr("alt")?.trim()?.takeIf { it.isNotBlank() }
+          ?: titleDiv?.selectFirst("h2")?.text()?.trim()?.takeIf { it.isNotBlank() }
+          ?: slug.substringAfter("-", "").replace('_', ' ').replace('-', ' ').trim()
+      if (title.isBlank()) continue
+      val rawId = Regex("/hdporn/(\\d+)-").find(pageUrl)?.groupValues?.getOrNull(1).orEmpty()
+      if (rawId.isBlank()) continue
+      val thumb = img?.attr("src")?.trim()?.takeIf { it.isNotBlank() }?.let { makeAbsoluteUrl(it) }
+      val durationText = metaDiv?.selectFirst("span.meta_data")?.text()?.trim().orEmpty()
+      byUrl.getOrPut(pageUrl) {
+        SexVideoItem(
+          source = SexVideoSource.HQPORNER,
+          rawId = rawId,
+          title = title,
+          pageUrl = pageUrl,
+          thumbUrl = thumb,
+          durationSeconds = parseHQPornerDuration(durationText),
+          views = 0L,
+          ratingPercent = null,
+          publishedAtUnix = null,
+          tags = emptyList(),
+        )
+      }
+    }
+    return byUrl.values.toList()
+  }
+
+  /** "37m 37s" -> 2257; "1h 5m 3s" -> 3903; "45s" -> 45. */
+  private fun parseHQPornerDuration(raw: String): Int? {
+    val text = raw.trim()
+    if (text.isEmpty()) return null
+    if (text.contains(':')) return parseDuration(text)
+    var total = 0
+    var found = false
+    for (match in Regex("(\\d+)\\s*([hms])").findAll(text)) {
+      val value = match.groupValues[1].toIntOrNull() ?: continue
+      total +=
+        when (match.groupValues[2]) {
+          "h" -> value * 3600
+          "m" -> value * 60
+          else -> value
+        }
+      found = true
+    }
+    return total.takeIf { found && it > 0 }
+  }
+
+  /**
+   * Direct MP4s for one HQPorner video, via the mydaddy embed:
+   * video page -> `altplayer.php?i=//mydaddy.cc/video/<hash>/`
+   * -> mydaddy page -> bigcdn.cc `<source src=".../<q>.mp4">`.
+   * The mydaddy fetch REQUIRES the video-page Referer (verified:
+   * without it the page carries no MP4s). `&alt` is the fallback
+   * when the first embed page yields nothing. 720p cap applies.
+   */
+  private suspend fun hqpornerVideoLinks(pageUrl: String): List<SexVideoLink> {
+    val html = runCatching { fetchText(pageUrl) }.getOrNull() ?: return emptyList()
+    val cdnPath =
+      Regex("url: '/blocks/altplayer\\.php\\?i=//([^']+)'").find(html)?.groupValues?.getOrNull(1)
+        ?: Regex("/blocks/(?:alt|native)player\\.php\\?i=//([^'\"]+)").find(html)?.groupValues?.getOrNull(1)
+        ?: return emptyList()
+    val embedUrl = "https://$cdnPath"
+    val first = runCatching { fetchTextWithReferer(embedUrl, pageUrl) }.getOrNull().orEmpty()
+    val links = extractHQPornerMp4s(first)
+    if (links.isNotEmpty()) return links
+    val alt = runCatching { fetchTextWithReferer("$embedUrl&alt", pageUrl) }.getOrNull().orEmpty()
+    return extractHQPornerMp4s(alt)
+  }
+
+  private fun extractHQPornerMp4s(html: String): List<SexVideoLink> {
+    val out = ArrayList<SexVideoLink>()
+    val mp4Regex = Regex("//[a-z0-9]+\\.bigcdn\\.cc/pubs/[a-z0-9.]+/(\\d+)\\.mp4")
+    for (match in mp4Regex.findAll(html)) {
+      val height = match.groupValues[1].toIntOrNull() ?: continue
+      if (height > MAX_ADULT_HEIGHT) continue
+      val url = "https:" + match.value
+      if (out.none { it.url == url }) {
+        out.add(
+          SexVideoLink(
+            url = url,
+            qualityLabel = normalizeQualityLabel("${height}p"),
+            height = height,
+            isDirectMp4 = true,
+          ),
+        )
+      }
+    }
+    return out.sortedByDescending { it.height ?: 0 }
+  }
+
+  // ------------------------------------------------------------------
   // XVideos / XNXX (HTML scraping — same card family)
   // ------------------------------------------------------------------
 
@@ -1061,6 +1244,32 @@ class SexVideoApiClient(
     return okHttpClient.fetchTextCancellable(request)
   }
 
+  /**
+   * Same as [fetchText] plus a Referer. HQPorner's mydaddy embed
+   * page carries no MP4s without the video-page Referer (verified
+   * live 2026-12-04) — the plain fetch is not enough there.
+   */
+  private suspend fun fetchTextWithReferer(url: String, referer: String): String {
+    val request =
+      Request.Builder()
+        .url(url)
+        .header("Accept", "text/html,application/json;q=0.9,*/*;q=0.8")
+        .header("User-Agent", CHROME_USER_AGENT)
+        .header("Referer", referer)
+        .build()
+    return okHttpClient.fetchTextCancellable(request)
+  }
+
+  /** "//host/path" -> "https://host/path"; "/path" -> hqporner + path. */
+  private fun makeAbsoluteUrl(raw: String): String {
+    val trimmed = raw.trim()
+    return when {
+      trimmed.startsWith("//") -> "https:$trimmed"
+      trimmed.startsWith("/") -> "https://hqporner.com$trimmed"
+      else -> trimmed
+    }
+  }
+
   private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
 
   /** "10:55" -> 655; "1:02:03" -> 3723; anything else -> null. */
@@ -1177,6 +1386,8 @@ class SexVideoApiClient(
     val phNewest: List<SexVideoItem>,
     val redTube: List<SexVideoItem>,
     val eporner: List<SexVideoItem>,
+    val hqpornerTop: List<SexVideoItem>,
+    val hqpornerNewest: List<SexVideoItem>,
     val xVideosNew: List<SexVideoItem>,
     val xHamsterNewest: List<SexVideoItem>,
   )
