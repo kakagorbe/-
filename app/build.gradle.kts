@@ -166,6 +166,10 @@ dependencies {
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
+  // 1.0.20 (Glass — true blur): Haze 1.5.4, the last stable Haze on
+  // Compose 1.7 — see gradle/libs.versions.toml. Only GlassBackground /
+  // glassBackdropBlur use it; nothing else changes.
+  implementation(libs.haze)
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.datastore.preferences)
