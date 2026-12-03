@@ -333,18 +333,12 @@ fun HomeScreen(
                       sectionKey = "genre_${uiState.selectedGenre.genreName}",
                       title = "$genreResultsPrefix $selectedGenreLabel",
                       items = genreFilteredItems,
-                      maxItems = 20,
+                      maxItems = 30,
                       showEpisodeBadge = false,
                       parallaxOffset = parallaxOffset,
                       sharedTransitionScope = sharedTransitionScope,
                       animatedVisibilityScope = animatedVisibilityScope,
                       onSeeAllClick = {
-                        onNavigateToSection(
-                          SectionKind.GENRE,
-                          uiState.selectedGenre.genreName.orEmpty(),
-                        )
-                      },
-                      onEndCardClick = {
                         onNavigateToSection(
                           SectionKind.GENRE,
                           uiState.selectedGenre.genreName.orEmpty(),
@@ -359,13 +353,12 @@ fun HomeScreen(
                   sectionKey = "trending",
                   title = trendingTitle,
                   items = trendingItems,
-                  maxItems = 20,
+                  maxItems = 30,
                   showEpisodeBadge = false,
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
                   onSeeAllClick = { onNavigateToSection(SectionKind.TRENDING, "") },
-                  onEndCardClick = { onNavigateToSection(SectionKind.TRENDING, "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
 
@@ -382,13 +375,12 @@ fun HomeScreen(
                   sectionKey = "latest",
                   title = latestTitle,
                   items = latestItems,
-                  maxItems = 20,
+                  maxItems = 30,
                   showEpisodeBadge = true,
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
                   onSeeAllClick = { onNavigateToSection(SectionKind.LATEST, "") },
-                  onEndCardClick = { onNavigateToSection(SectionKind.LATEST, "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
 
@@ -405,13 +397,12 @@ fun HomeScreen(
                   sectionKey = "top_rated",
                   title = topRatedTitle,
                   items = topRatedItems,
-                  maxItems = 20,
+                  maxItems = 30,
                   showEpisodeBadge = false,
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
                   onSeeAllClick = { onNavigateToSection(SectionKind.TOP_RATED, "") },
-                  onEndCardClick = { onNavigateToSection(SectionKind.TOP_RATED, "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
 
@@ -428,13 +419,12 @@ fun HomeScreen(
                   sectionKey = "weekly_release",
                   title = weeklyReleaseTitle,
                   items = weeklyReleaseItems,
-                  maxItems = 20,
+                  maxItems = 30,
                   showEpisodeBadge = true,
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
                   onSeeAllClick = { onNavigateToSection(SectionKind.WEEKLY_RELEASE, "") },
-                  onEndCardClick = { onNavigateToSection(SectionKind.WEEKLY_RELEASE, "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
 
@@ -451,13 +441,12 @@ fun HomeScreen(
                   sectionKey = "airing",
                   title = airingTitle,
                   items = airingItems,
-                  maxItems = 20,
+                  maxItems = 30,
                   showEpisodeBadge = true,
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
                   onSeeAllClick = { onNavigateToSection(SectionKind.AIRING, "") },
-                  onEndCardClick = { onNavigateToSection(SectionKind.AIRING, "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
 
@@ -474,13 +463,12 @@ fun HomeScreen(
                   sectionKey = "completed",
                   title = completedTitle,
                   items = completedItems,
-                  maxItems = 20,
+                  maxItems = 30,
                   showEpisodeBadge = false,
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
                   onSeeAllClick = { onNavigateToSection(SectionKind.COMPLETED, "") },
-                  onEndCardClick = { onNavigateToSection(SectionKind.COMPLETED, "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
 
