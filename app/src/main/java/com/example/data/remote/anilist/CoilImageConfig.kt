@@ -9,6 +9,7 @@ import coil.memory.MemoryCache
 import coil.request.ErrorResult
 import coil.size.Precision
 import com.example.R
+import com.example.data.remote.common.NetworkModule
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -31,6 +32,12 @@ object CoilImageConfig {
     val imageLoader =
       ImageLoader.Builder(appContext)
         .crossfade(true)
+        // 1.0.41: posters through the shared streaming client, so the
+        // adult proxy selector routes adult poster hosts through the
+        // proxy (normal posters still go DIRECT — the selector only
+        // proxies adult hosts). Without this, Coil's own default
+        // client would fetch every adult poster direct (filtered).
+        .okHttpClient(NetworkModule.provideStreamingOkHttpClient())
         // m-D12: every image gets the same placeholder / error / fallback instead
         // of a blank hole while loading or on failure.
         .placeholder(R.drawable.ic_image_placeholder)
