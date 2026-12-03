@@ -1115,30 +1115,92 @@ class AnimeRepositoryImpl(
   ): NetworkResult<ResolvedStreamsResult> {
     // 1.0.17: adult ids never go through the normal fallback resolver —
     // the adult resolver (Hanime + WatchHentai fallback) owns them.
-    if (SourceIds.kindOf(anime.id) == SourceIds.SourceKind.HANIME) {
-      // 1.0.22: forward the player's exclusion — the adult branch used
-      // to drop it, so a failed Hanime re-resolve handed Hanime back
-      // again and the player gave up with the error card.
-      return adultResolver?.resolveStreams(
-        anime,
-        episodeNumber,
-        seasonNumber,
-        excludedSources = excludedSources,
-      )
-        ?: NetworkResult.Error(
-          NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
+    val result: NetworkResult<ResolvedStreamsResult> =
+      if (SourceIds.kindOf(anime.id) == SourceIds.SourceKind.HANIME) {
+        // 1.0.22: forward the player's exclusion — the adult branch used
+        // to drop it, so a failed Hanime re-resolve handed Hanime back
+        // again and the player gave up with the error card.
+        adultResolver?.resolveStreams(
+          anime,
+          episodeNumber,
+          seasonNumber,
+          excludedSources = excludedSources,
         )
-    }
-    // 1.0.2: dub removed — the audioType argument is accepted for binary
-    // compatibility with existing callers and ignored; only Persian-subtitled
-    // links are ever resolved (see StreamingFallbackResolver).
-    return streamingFallbackResolver.resolveWithFallback(
-      titleCandidates = titleCandidatesFor(anime),
+          ?: NetworkResult.Error(
+            NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
+          )
+      } else {
+        // 1.0.2: dub removed — the audioType argument is accepted for binary
+        // compatibility with existing callers and ignored; only Persian-subtitled
+        // links are ever resolved (see StreamingFallbackResolver).
+        streamingFallbackResolver.resolveWithFallback(
+          titleCandidates = titleCandidatesFor(anime),
+          episodeNumber = episodeNumber,
+          audioType = StreamAudioType.PERSIAN_SUB,
+          seasonNumber = seasonNumber,
+          excludedSources = excludedSources,
+          preferredAudioLanguage = preferredAudioLanguage,
+        )
+      }
+    // 1.0.24: identity proof for every resolved episode, on every path
+    // (details, player re-resolve, downloads, ADM) — see
+    // [verifyResolvedIdentity].
+    return verifyResolvedIdentity(
+      anime = anime,
+      result = result,
       episodeNumber = episodeNumber,
-      audioType = StreamAudioType.PERSIAN_SUB,
+      audioType = audioType,
       seasonNumber = seasonNumber,
-      excludedSources = excludedSources,
       preferredAudioLanguage = preferredAudioLanguage,
+      excludedSources = excludedSources,
+    )
+  }
+
+  /**
+   * 1.0.24: identity proof — a resolved episode is either PROVEN to be
+   * the requested title or it is not played. The served title is the
+   * title the winning source itself reported for the links
+   * (StreamLink.matchedTitle); it must match the details title in
+   * either direction at the streaming threshold (0.80, see
+   * [TitleNormalizer.isDuplicate]). A blank served title is unknown,
+   * never a mismatch: it plays as before, so a source that reports no
+   * title can never be blocked by missing metadata. On a proven
+   * mismatch the offending source is excluded and the resolve is tried
+   * once more without it; the retry is verified the same way, and the
+   * exclusion set only grows, so this always terminates. When no source
+   * is left, the honest error is returned instead of a different video.
+   */
+  private suspend fun verifyResolvedIdentity(
+    anime: Anime,
+    result: NetworkResult<ResolvedStreamsResult>,
+    episodeNumber: Int,
+    audioType: StreamAudioType,
+    seasonNumber: Int?,
+    preferredAudioLanguage: String?,
+    excludedSources: Set<StreamingSource>,
+  ): NetworkResult<ResolvedStreamsResult> {
+    if (result !is NetworkResult.Success) return result
+    val servedTitle =
+      result.data.links.firstOrNull { it.isDirectHlsOrVideo }?.matchedTitle
+        ?: result.data.links.firstOrNull()?.matchedTitle
+    val expectedTitle = anime.displayTitle
+    if (servedTitle.isNullOrBlank() || expectedTitle.isBlank()) return result
+    if (TitleNormalizer.isDuplicate(expectedTitle, servedTitle)) return result
+    val failedSource = result.data.activeSource
+    if (failedSource in excludedSources) {
+      return NetworkResult.Error(
+        NetworkFailure.SourceUnavailable(
+          "عنوان پخش‌شده با عنوان انتخاب‌شده مطابقت ندارد."
+        )
+      )
+    }
+    return resolveEpisodeStreams(
+      anime = anime,
+      episodeNumber = episodeNumber,
+      audioType = audioType,
+      seasonNumber = seasonNumber,
+      preferredAudioLanguage = preferredAudioLanguage,
+      excludedSources = excludedSources + failedSource,
     )
   }
 
