@@ -284,21 +284,21 @@ class SearchViewModel(
   // SearchModels.kt), so there is no selectFormat any more. Status +
   // year are the only advanced filters, and both are honoured by the
   // source calls below. 1.0.23: status/year moved into the filter
-  // bottom sheet (sample A, picked by the user) — selectStatus,
+  // sheet (sample A, picked by the user) — selectStatus,
   // selectYear and toggleAdvancedFilters are gone; the sheet's draft
-  // API (openFilterSheet / setDraftStatus / setDraftYear /
-  // applyFilterSheet) replaces them.
+  // API (openFilterPopup / setDraftStatus / setDraftYear /
+  // applyFilterPopup) replaces them.
 
   /**
-   * 1.0.23: open the filter bottom sheet (sample A, picked by the
-   * user). Draft selections are seeded from the applied ones, so
-   * Cancel/dismiss discards unapplied changes and the sheet reopens
+   * 1.0.35b: open the filter popup (sample 3 as a popup, picked by
+   * the user). Draft selections are seeded from the applied ones, so
+   * Cancel/dismiss discards unapplied changes and the popup reopens
    * on the applied state.
    */
-  fun openFilterSheet() {
+  fun openFilterPopup() {
     _uiState.update {
       it.copy(
-        isFilterSheetOpen = true,
+        isFilterPopupOpen = true,
         draftGenres = it.selectedGenres,
         draftCountries = it.selectedCountries,
         draftCountryExclude = it.countryExclude,
@@ -308,12 +308,12 @@ class SearchViewModel(
     }
   }
 
-  /** 1.0.23: close the sheet without applying (draft is discarded). */
-  fun closeFilterSheet() {
-    _uiState.update { it.copy(isFilterSheetOpen = false) }
+  /** 1.0.35b: close the popup without applying (draft is discarded). */
+  fun closeFilterPopup() {
+    _uiState.update { it.copy(isFilterPopupOpen = false) }
   }
 
-  /** 1.0.23: toggle one genre in the sheet draft (multi-select). */
+  /** 1.0.23: toggle one genre in the popup draft (multi-select). */
   fun toggleDraftGenre(genre: AnimeGenreOption) {
     if (genre.genreName == null) return
     _uiState.update {
@@ -325,7 +325,7 @@ class SearchViewModel(
     }
   }
 
-  /** 1.0.23: toggle one country in the sheet draft (multi-select). */
+  /** 1.0.23: toggle one country in the popup draft (multi-select). */
   fun toggleDraftCountry(country: AnimeCountryOption) {
     _uiState.update {
       it.copy(
@@ -336,34 +336,34 @@ class SearchViewModel(
     }
   }
 
-  /** 1.0.32: country mode inside the sheet draft — include vs "except". */
+  /** 1.0.32: country mode inside the popup draft — include vs "except". */
   fun setDraftCountryExclude(exclude: Boolean) {
     _uiState.update { it.copy(draftCountryExclude = exclude) }
   }
 
-  /** 1.0.23: status inside the sheet draft (single-select). */
+  /** 1.0.23: status inside the popup draft (single-select). */
   fun setDraftStatus(status: SearchStatusFilter) {
     _uiState.update { it.copy(draftStatus = status) }
   }
 
-  /** 1.0.23: year inside the sheet draft (single-select; null = all). */
+  /** 1.0.23: year inside the popup draft (single-select; null = all). */
   fun setDraftYear(year: Int?) {
     _uiState.update { it.copy(draftYear = year) }
   }
 
   /**
    * 1.0.23: Apply — copy the draft to the applied sets and close the
-   * sheet. Status/year/country are server-side criteria, so a change
+   * popup. Status/year/country are server-side criteria, so a change
    * refetches through criteriaFlow; genres are client-side only and
    * recompute from the already-fetched page (no refetch when only
    * genres changed — criteriaFlow emits nothing for an equal value).
    */
-  fun applyFilterSheet() {
+  fun applyFilterPopup() {
     nextPageJob?.cancel()
     val draft = _uiState.value
     _uiState.update {
       it.copy(
-        isFilterSheetOpen = false,
+        isFilterPopupOpen = false,
         selectedGenres = it.draftGenres,
         selectedCountries = it.draftCountries,
         countryExclude = it.draftCountryExclude,
@@ -382,8 +382,8 @@ class SearchViewModel(
     recomputeResultsFromRaw()
   }
 
-  /** 1.0.23: Reset — clear the sheet draft only (Apply still needed). */
-  fun resetFilterSheet() {
+  /** 1.0.35b: Reset — clear the popup draft only (Apply still needed). */
+  fun resetFilterPopup() {
     _uiState.update {
       it.copy(
         draftGenres = emptySet(),
