@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -120,6 +122,65 @@ class LibraryViewModel(
       libraryRepository.removeFromWatchlist(animeId)
     }
   }
+
+  // 1.0.20: library progress rings — completed-episode counts per anime.
+  // The count is the number of DISTINCT (season, episode) rows whose
+  // position passed WATCHED_THRESHOLD_PERCENT (EpisodeProgress.isCompleted)
+  // — the same read-time cut-off as the details episode tick. One
+  // observeEpisodeProgress flow per anime id currently in the watchlist
+  // or the history; an anime with no episode-progress rows at all is
+  // absent from the map, and the UI draws no ring for it (never a fake
+  // 0% or 100%). No new repository/DAO method — only the existing
+  // observeEpisodeProgress(animeId) is surfaced here.
+  val episodeProgressCounts: StateFlow<Map<Int, Int>> =
+    combine(rawWatchlist, continueWatching) { watchlist, history ->
+        val ids = LinkedHashSet<Int>()
+        watchlist.orEmpty().forEach { ids += it.animeId }
+        history.orEmpty().forEach { ids += it.animeId }
+        ids.toList()
+      }
+      .flatMapLatest { ids ->
+        if (ids.isEmpty()) {
+          flowOf(emptyMap())
+        } else {
+          combine(
+            ids.map { id ->
+              libraryRepository.observeEpisodeProgress(id).map { rows ->
+                id to
+                  rows.filter { it.isCompleted }
+                    .distinctBy { it.seasonNumber to it.episodeNumber }
+                    .size
+              }
+            }
+          ) { pairs ->
+            pairs.toMap()
+          }
+        }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyMap(),
+      )
+
+  // 1.0.20: known total episode counts per anime id, from the watchlist
+  // rows (episodesCount saved at add time). The history items carry no
+  // total themselves, so their rings read the total from this map; an
+  // anime that is not in the watchlist (or has no known total) gets no
+  // ring. Lives on rawWatchlist, not the filtered list, so an active
+  // status filter can never hide a history ring.
+  val totalEpisodesById: StateFlow<Map<Int, Int>> =
+    rawWatchlist
+      .map { list ->
+        list.orEmpty().mapNotNull { item ->
+          item.episodesCount?.takeIf { it > 0 }?.let { item.animeId to it }
+        }.toMap()
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyMap(),
+      )
 
   fun removeFromHistory(animeId: Int) {
     viewModelScope.launch {
