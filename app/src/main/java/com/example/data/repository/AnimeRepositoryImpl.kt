@@ -712,7 +712,7 @@ class AnimeRepositoryImpl(
     query: String,
     genres: Set<String>,
     countries: Set<String>,
-    sources: Set<com.example.data.remote.adult.SexVideoSource> = emptySet(),
+    sources: Set<com.example.data.remote.adult.SexVideoSource>,
   ): NetworkResult<com.example.data.remote.adult.SexVideoSearchOutcome> {
     val resolver = adultResolver
       ?: return NetworkResult.Error(
@@ -726,7 +726,7 @@ class AnimeRepositoryImpl(
     genres: Set<String>,
     countries: Set<String>,
     page: Int,
-    sources: Set<com.example.data.remote.adult.SexVideoSource> = emptySet(),
+    sources: Set<com.example.data.remote.adult.SexVideoSource>,
   ): NetworkResult<com.example.data.remote.adult.SexVideoSearchOutcome> {
     val resolver = adultResolver
       ?: return NetworkResult.Error(
