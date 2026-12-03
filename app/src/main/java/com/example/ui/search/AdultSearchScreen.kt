@@ -209,6 +209,32 @@ fun AdultSearchScreen(
           enabled = isUnlocked,
         )
         if (uiState.isFilterPopupOpen) {
+          val genreQuery = uiState.genreSearchQuery.trim()
+          // 1.0.35: the genre list depends on the tab — the live Hanime
+          // catalog tags (with counts) on the hentai tab, the fixed proven
+          // sex-video vocabulary (no counts) on the sex-video tab.
+          val visibleSexVideoGenres =
+            if (uiState.tab == AdultSearchTab.SEX_VIDEO) {
+              SexVideoGenres.GENRES.filter { genre ->
+                genreQuery.isBlank() ||
+                  genre.key.contains(genreQuery, ignoreCase = true) ||
+                  genre.label.contains(genreQuery, ignoreCase = true)
+              }
+            } else {
+              emptyList()
+            }
+          val visibleGenres =
+            uiState.genreCounts.filter { genre ->
+              genreQuery.isBlank() ||
+                genre.tag.contains(genreQuery, ignoreCase = true)
+            }
+          val countryQuery = uiState.countrySearchQuery.trim()
+          val visibleCountries =
+            SexVideoGenres.COUNTRIES.filter { country ->
+              countryQuery.isBlank() ||
+                country.term.contains(countryQuery, ignoreCase = true) ||
+                country.persianName.contains(countryQuery, ignoreCase = true)
+            }
           FilterPopup(
             title = stringResource(R.string.adult_search_filter_title),
             onDismiss = viewModel::closeFilterPopup,
