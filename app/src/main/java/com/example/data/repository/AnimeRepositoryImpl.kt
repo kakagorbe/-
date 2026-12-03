@@ -667,6 +667,7 @@ class AnimeRepositoryImpl(
         newest = hanimeFeeds?.newest ?: emptyList(),
         sexVideoTrending = sexVideoFeeds?.trending ?: emptyList(),
         sexVideoNewest = sexVideoFeeds?.newest ?: emptyList(),
+        sexVideoFullVideo = sexVideoFeeds?.fullVideo ?: emptyList(),
       ),
     )
   }
@@ -700,6 +701,7 @@ class AnimeRepositoryImpl(
         newest = hanimeFeeds?.newest ?: emptyList(),
         sexVideoTrending = sexVideoFeeds?.trending ?: emptyList(),
         sexVideoNewest = sexVideoFeeds?.newest ?: emptyList(),
+        sexVideoFullVideo = sexVideoFeeds?.fullVideo ?: emptyList(),
       ),
     )
   }
@@ -708,12 +710,13 @@ class AnimeRepositoryImpl(
     query: String,
     genres: Set<String>,
     countries: Set<String>,
+    sources: Set<com.example.data.remote.adult.SexVideoSource> = emptySet(),
   ): NetworkResult<com.example.data.remote.adult.SexVideoSearchOutcome> {
     val resolver = adultResolver
       ?: return NetworkResult.Error(
         NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
       )
-    return resolver.searchSexVideo(query = query, genres = genres, countries = countries)
+    return resolver.searchSexVideo(query = query, genres = genres, countries = countries, sources = sources)
   }
 
   override suspend fun searchSexVideoCatalogPage(
@@ -721,12 +724,13 @@ class AnimeRepositoryImpl(
     genres: Set<String>,
     countries: Set<String>,
     page: Int,
+    sources: Set<com.example.data.remote.adult.SexVideoSource> = emptySet(),
   ): NetworkResult<com.example.data.remote.adult.SexVideoSearchOutcome> {
     val resolver = adultResolver
       ?: return NetworkResult.Error(
         NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
       )
-    return resolver.searchSexVideoPage(query = query, genres = genres, countries = countries, page = page)
+    return resolver.searchSexVideoPage(query = query, genres = genres, countries = countries, page = page, sources = sources)
   }
 
   override suspend fun getSexVideoFeedPage(
@@ -738,6 +742,16 @@ class AnimeRepositoryImpl(
         NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
       )
     return resolver.fetchSexVideoFeedPage(trending = trending, page = page)
+  }
+
+  override suspend fun getSexVideoFullVideoFeedPage(
+    page: Int,
+  ): NetworkResult<com.example.data.remote.adult.SexVideoFeedPage> {
+    val resolver = adultResolver
+      ?: return NetworkResult.Error(
+        NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
+      )
+    return resolver.fetchFullVideoFeedPage(page = page)
   }
 
   override suspend fun searchAdultCatalog(
