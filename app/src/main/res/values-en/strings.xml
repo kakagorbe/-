@@ -317,6 +317,7 @@
     <string name="player_buffering_timeout">Playback is stuck. Check your internet connection and try again.</string>
     <string name="player_buffering_timeout_fallback">Loading is taking too long; trying another quality…</string>
     <string name="player_quality_unknown">Unknown</string>
+    <string name="player_quality_standard">Standard</string>
     <string name="downloads_file_missing_msg">The video file was not found in device storage; you can download it again.</string>
 
     <!-- Phase 11 Remaining Fixes: Home, Browse, Search Filters, Details, Player, Settings, Cleanup -->
