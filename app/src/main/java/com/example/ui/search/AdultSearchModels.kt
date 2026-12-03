@@ -16,7 +16,7 @@ enum class AdultSearchTab {
  * search results, home, library, continue-watching or history.
  *
  * [genreCounts] covers the WHOLE Hanime catalog (not just the
- * filtered results), sorted by frequency — the filter sheet always
+ * filtered results), sorted by frequency — the filter popup always
  * shows every real genre with its true count. [results] are real
  * catalog titles only (Hanime primary; no WatchHentai search — a
  * WatchHentai-only title has no Hanime catalog id, so details and
@@ -41,7 +41,7 @@ data class AdultSearchUiState(
   val selectedGenres: Set<String> = emptySet(),
   val draftGenres: Set<String> = emptySet(),
   val genreSearchQuery: String = "",
-  val isFilterSheetOpen: Boolean = false,
+  val isFilterPopupOpen: Boolean = false,
   val isLoading: Boolean = false,
   val isCatalogLoading: Boolean = true,
   val results: List<Anime> = emptyList(),
