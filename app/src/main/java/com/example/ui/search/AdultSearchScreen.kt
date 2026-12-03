@@ -4,6 +4,8 @@ package com.example.ui.search
 
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,10 +45,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.distinctUntilChanged
 import com.example.R
+import com.example.data.remote.adult.SexVideoGenres
 import com.example.domain.model.Anime
 import com.example.ui.components.MehrLottieEmptyState
 import com.example.ui.components.MehrLottieLoadingBadge
@@ -89,6 +94,14 @@ import com.example.ui.theme.LocalMehrColors
  * the whole catalog by views, 20 titles at a time (end-reached
  * infinite scroll appends the next page). A failed catalog load shows
  * the silent «فیلترشکن بزن» state, like the home section.
+ *
+ * 1.0.35: the top switch (هنتای | فیلم ۱۸+) changes the searched
+ * side. The sex-video side searches the six 18+ movie sources with
+ * the same name query plus genre AND country filters; its genre list
+ * is the fixed proven vocabulary (no counts) and its country list
+ * the 18 proven nationality terms. The country group never appears
+ * on the hentai tab — Hanime carries no country data, so it is
+ * hidden there rather than faked. Each tab keeps its own filters.
  */
 @Composable
 fun AdultSearchScreen(
@@ -145,6 +158,15 @@ fun AdultSearchScreen(
       )
     }
 
+    // 1.0.35: the search-side switch (هنتای | فیلم ۱۸+). Same pill
+    // pattern as the details Related/Similar switch.
+    AdultSearchTabSwitch(
+      selected = uiState.tab,
+      onSelect = { tab -> if (isUnlocked) viewModel.selectTab(tab) },
+      modifier =
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp),
+    )
+
     Row(
       modifier =
         Modifier
@@ -178,7 +200,7 @@ fun AdultSearchScreen(
         enabled = isUnlocked,
       )
       BadgeIconButton(
-        count = uiState.activeGenreCount,
+        count = uiState.activeFilterCount,
         onClick = viewModel::openFilterSheet,
         modifier = Modifier.testTag("adult_search_filter_button"),
         enabled = isUnlocked,
@@ -190,16 +212,30 @@ fun AdultSearchScreen(
       }
     }
 
-    if (uiState.selectedGenres.isNotEmpty()) {
-      ActiveFilterChips(
-        chips =
-          uiState.selectedGenres.sorted().map { tag ->
+    if (uiState.selectedGenres.isNotEmpty() || uiState.selectedCountries.isNotEmpty()) {
+      val chips =
+        uiState.selectedGenres.sorted().map { tag ->
+          ActiveFilterChip(
+            key = "genre_$tag",
+            label =
+              if (uiState.tab == AdultSearchTab.SEX_VIDEO) {
+                SexVideoGenres.GENRE_BY_KEY[tag]?.label ?: tag
+              } else {
+                tag
+              },
+            onRemove = { viewModel.removeGenre(tag) },
+          )
+        } +
+          uiState.selectedCountries.sorted().map { term ->
             ActiveFilterChip(
-              key = tag,
-              label = tag,
-              onRemove = { viewModel.removeGenre(tag) },
+              key = "country_$term",
+              label =
+                SexVideoGenres.COUNTRY_BY_TERM[term]?.persianName ?: term,
+              onRemove = { viewModel.removeCountry(term) },
             )
-          },
+          }
+      ActiveFilterChips(
+        chips = chips,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
       )
     }
@@ -255,18 +291,20 @@ fun AdultSearchScreen(
         }
 
         uiState.results.isEmpty() -> {
+          val hasFilters =
+            uiState.selectedGenres.isNotEmpty() || uiState.selectedCountries.isNotEmpty()
           MehrLottieEmptyState(
             title = stringResource(R.string.search_empty_title),
             subtitle = stringResource(R.string.search_empty_subtitle),
             ctaLabel =
-              if (uiState.selectedGenres.isNotEmpty()) {
+              if (hasFilters) {
                 stringResource(R.string.search_filter_reset)
               } else {
                 null
               },
             onCtaClick =
-              if (uiState.selectedGenres.isNotEmpty()) {
-                viewModel::clearAllGenres
+              if (hasFilters) {
+                viewModel::clearAllFilters
               } else {
                 null
               },
@@ -305,8 +343,9 @@ fun AdultSearchScreen(
           // 1.0.32: scroll back to the top on a new search or a genre
           // change — same pattern as SearchScreen/BrowseScreen. The
           // query changes on every keystroke (300 ms debounce), so a
-          // new search always lands on the first row.
-          LaunchedEffect(uiState.query, uiState.selectedGenres) {
+          // new search always lands on the first row. 1.0.35: a tab
+          // switch or a country change resets the scroll too.
+          LaunchedEffect(uiState.query, uiState.selectedGenres, uiState.selectedCountries, uiState.tab) {
             listState.scrollToItem(0)
           }
 
@@ -354,10 +393,30 @@ fun AdultSearchScreen(
 
   if (uiState.isFilterSheetOpen) {
     val genreQuery = uiState.genreSearchQuery.trim()
+    // 1.0.35: the genre list depends on the tab — the live Hanime
+    // catalog tags (with counts) on the hentai tab, the fixed proven
+    // sex-video vocabulary (no counts) on the sex-video tab.
+    val visibleSexVideoGenres =
+      if (uiState.tab == AdultSearchTab.SEX_VIDEO) {
+        SexVideoGenres.GENRES.filter { genre ->
+          genreQuery.isBlank() ||
+            genre.key.contains(genreQuery, ignoreCase = true) ||
+            genre.label.contains(genreQuery, ignoreCase = true)
+        }
+      } else {
+        emptyList()
+      }
     val visibleGenres =
       uiState.genreCounts.filter { genre ->
         genreQuery.isBlank() ||
           genre.tag.contains(genreQuery, ignoreCase = true)
+      }
+    val countryQuery = uiState.countrySearchQuery.trim()
+    val visibleCountries =
+      SexVideoGenres.COUNTRIES.filter { country ->
+        countryQuery.isBlank() ||
+          country.term.contains(countryQuery, ignoreCase = true) ||
+          country.persianName.contains(countryQuery, ignoreCase = true)
       }
     FilterBottomSheet(
       title = stringResource(R.string.adult_search_filter_title),
@@ -371,7 +430,29 @@ fun AdultSearchScreen(
         onSearchQueryChange = viewModel::setGenreSearchQuery,
         searchHint = stringResource(R.string.adult_search_filter_search_hint),
       ) {
-        if (visibleGenres.isEmpty()) {
+        if (uiState.tab == AdultSearchTab.SEX_VIDEO) {
+          if (visibleSexVideoGenres.isEmpty()) {
+            Text(
+              text = stringResource(R.string.adult_search_no_genres),
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(vertical = 8.dp),
+            )
+          } else {
+            FilterChipFlow(
+              items =
+                visibleSexVideoGenres.map { genre ->
+                  FilterSheetItem(
+                    key = genre.key,
+                    label = genre.label,
+                    count = null,
+                    selected = genre.key in uiState.draftGenres,
+                    onToggle = { viewModel.toggleDraftGenre(genre.key) },
+                  )
+                },
+            )
+          }
+        } else if (visibleGenres.isEmpty()) {
           Text(
             text = stringResource(R.string.adult_search_no_genres),
             style = MaterialTheme.typography.bodyMedium,
@@ -392,6 +473,98 @@ fun AdultSearchScreen(
               },
           )
         }
+      }
+      // 1.0.35: the country group exists ONLY on the sex-video tab —
+      // hentai carries no country data, so it is hidden there rather
+      // than faked. The 18 countries are the proven nationality
+      // terms; labels are Persian, keys are the English terms.
+      if (uiState.tab == AdultSearchTab.SEX_VIDEO) {
+        FilterSheetGroup(
+          title = stringResource(R.string.adult_search_filter_country),
+          searchQuery = uiState.countrySearchQuery,
+          onSearchQueryChange = viewModel::setCountrySearchQuery,
+          searchHint = stringResource(R.string.adult_search_filter_country_search_hint),
+        ) {
+          if (visibleCountries.isEmpty()) {
+            Text(
+              text = stringResource(R.string.adult_search_no_countries),
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(vertical = 8.dp),
+            )
+          } else {
+            FilterChipFlow(
+              items =
+                visibleCountries.map { country ->
+                  FilterSheetItem(
+                    key = country.term,
+                    label = country.persianName,
+                    count = null,
+                    selected = country.term in uiState.draftCountries,
+                    onToggle = { viewModel.toggleDraftCountry(country.term) },
+                  )
+                },
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * 1.0.35: the search-side switch (هنتای | فیلم ۱۸+). Same pill
+ * pattern as the details Related/Similar switch: two equal pills,
+ * the selected one filled with the primary color.
+ */
+@Composable
+private fun AdultSearchTabSwitch(
+  selected: AdultSearchTab,
+  onSelect: (AdultSearchTab) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Row(
+    modifier = modifier,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    for (tab in AdultSearchTab.entries) {
+      val isSelected = tab == selected
+      val containerColor by
+        animateColorAsState(
+          targetValue =
+            if (isSelected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.surfaceContainerLow,
+          animationSpec = spring(),
+          label = "adult_search_tab_bg",
+        )
+      val textColor by
+        animateColorAsState(
+          targetValue =
+            if (isSelected) MaterialTheme.colorScheme.onPrimary
+            else MaterialTheme.colorScheme.onSurface,
+          animationSpec = spring(),
+          label = "adult_search_tab_text",
+        )
+      Surface(
+        onClick = { onSelect(tab) },
+        shape = RoundedCornerShape(100.dp),
+        color = containerColor,
+        modifier =
+          Modifier.weight(1f)
+            .testTag("adult_search_tab_${tab.name.lowercase()}"),
+      ) {
+        Text(
+          text =
+            stringResource(
+              if (tab == AdultSearchTab.HENTAI) R.string.adult_search_tab_hentai
+              else R.string.adult_search_tab_sex_video,
+            ),
+          style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+          color = textColor,
+          textAlign = TextAlign.Center,
+          maxLines = 1,
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+        )
       }
     }
   }
