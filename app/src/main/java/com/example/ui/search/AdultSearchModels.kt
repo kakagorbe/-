@@ -1,7 +1,14 @@
 package com.example.ui.search
 
 import com.example.data.remote.adult.AdultGenreCount
+import com.example.data.remote.adult.SexVideoGenres
 import com.example.domain.model.Anime
+
+/** 1.0.35: which side of the adults search is showing. */
+enum class AdultSearchTab {
+  HENTAI,
+  SEX_VIDEO,
+}
 
 /**
  * 1.0.23: adults search state. The screen is a separate, locked
@@ -17,6 +24,17 @@ import com.example.domain.model.Anime
  * dead result). Blank query + no genres shows the whole catalog by
  * views, 20 titles at a time ([hasMoreResults] tells the screen
  * there is another page to append).
+ *
+ * 1.0.35: the [SEX_VIDEO] tab searches the six sex-video sources
+ * instead. Its genre list is the fixed proven vocabulary
+ * ([SexVideoGenres.GENRES] — no counts, so the sheet shows no
+ * counts there), and its country list is the 18 proven nationality
+ * terms ([SexVideoGenres.COUNTRIES]). Hentai has NO country
+ * dimension (the live Hanime catalog carries zero nationality
+ * tags), so the country group only ever appears on the sex-video
+ * tab — never faked for hentai. Each tab keeps its own query,
+ * genres and countries; switching tabs re-runs the search for the
+ * newly shown side.
  */
 data class AdultSearchUiState(
   val query: String = "",
@@ -30,8 +48,27 @@ data class AdultSearchUiState(
   val hasMoreResults: Boolean = false,
   val genreCounts: List<AdultGenreCount> = emptyList(),
   val isUnreachable: Boolean = false,
+  // 1.0.35: sex-video tab state.
+  val tab: AdultSearchTab = AdultSearchTab.HENTAI,
+  val selectedCountries: Set<String> = emptySet(),
+  val draftCountries: Set<String> = emptySet(),
+  val countrySearchQuery: String = "",
+  // 1.0.35: per-tab saved selections — switching tabs saves the
+  // current tab's filters here and restores the other tab's, so the
+  // two vocabularies never leak into each other.
+  val savedHentaiGenres: Set<String> = emptySet(),
+  val savedSexVideoGenres: Set<String> = emptySet(),
+  val savedSexVideoCountries: Set<String> = emptySet(),
 ) {
   /** How many genres are active — the badge on the filter icon. */
   val activeGenreCount: Int
     get() = selectedGenres.size
+
+  /** 1.0.35: genres + countries active — the badge on the filter icon. */
+  val activeFilterCount: Int
+    get() = selectedGenres.size + selectedCountries.size
+
+  /** 1.0.35: the fixed proven sex-video genre keys for the sheet. */
+  val sexVideoGenreKeys: List<String>
+    get() = SexVideoGenres.GENRES.map { it.key }
 }
