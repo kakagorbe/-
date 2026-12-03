@@ -19,9 +19,11 @@ import androidx.work.workDataOf
 import com.example.R
 import com.example.data.local.SettingsDataStoreRepository
 import com.example.data.local.db.MehrAnimeDatabase
+import com.example.data.remote.common.AdultProxyHosts
 import com.example.data.remote.common.NetworkModule
 import com.example.data.remote.common.executeCancellable
 import com.example.data.remote.common.fetchTextCancellable
+import com.example.data.remote.streaming.SourceIds
 import com.example.data.remote.streaming.JsoupStreamingScraper
 import com.example.domain.model.DownloadExportResult
 import com.example.domain.model.DownloadLocation
@@ -80,6 +82,18 @@ class EpisodeDownloadWorker(
           entity.status == DownloadStatus.COMPLETED.raw
       ) {
         return@withContext Result.success()
+      }
+
+      // 1.0.41: adult downloads resume across restarts, when the
+      // in-memory host registry is empty — re-register this download's
+      // host first so its bytes go through the adult proxy. Gated on
+      // the title kind (Hanime / sex-video): normal downloads never
+      // land here.
+      val downloadKind = SourceIds.kindOf(entity.animeId)
+      if (downloadKind == SourceIds.SourceKind.HANIME ||
+          downloadKind == SourceIds.SourceKind.SEXVIDEO
+      ) {
+        AdultProxyHosts.rememberStreamHost(entity.streamUrl)
       }
 
       val downloadsDir = File(applicationContext.filesDir, "downloads").apply { mkdirs() }
