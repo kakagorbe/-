@@ -121,7 +121,7 @@ class HanimeApiClient(
           .header("Referer", "$HANIME_ORIGIN/")
           .header("User-Agent", CHROME_USER_AGENT)
           .build()
-      val body = okHttpClient.fetchTextCancellable(request)
+      val body = fetchCatalogBody(request)
       val items = parseCatalogJson(body)
       inMemoryCatalog = items
       inMemoryCatalogAtMs = System.currentTimeMillis()
@@ -136,15 +136,31 @@ class HanimeApiClient(
       throw e
     } catch (e: Exception) {
       val fallback = readDiskCache()
-      if (fallback != null &&
-        System.currentTimeMillis() - fallback.second < CATALOG_TTL_MS
-      ) {
+      if (fallback != null) {
+        // 1.0.43: serve a STALE disk cache (any age) instead of an
+        // empty section when the network fails on a slow proxy — the
+        // 4.5 MB dump is the most timeout-prone adult request, and
+        // yesterday's titles beat no titles. fromCache marks it.
         inMemoryCatalog = fallback.first
         inMemoryCatalogAtMs = fallback.second
         NetworkResult.Success(fallback.first, fromCache = true)
       } else {
         NetworkResult.Error(mapFailure(e))
       }
+    }
+  }
+
+  /**
+   * 1.0.43: one retry on timeout ONLY — the 4.5 MB catalog is the
+   * most timeout-prone adult request on a slow proxy. Other failures
+   * (no internet, HTTP errors) are not retried; they fall through
+   * to the stale-cache fallback above.
+   */
+  private suspend fun fetchCatalogBody(request: Request): String {
+    return try {
+      okHttpClient.fetchTextCancellable(request)
+    } catch (e: SocketTimeoutException) {
+      okHttpClient.fetchTextCancellable(request)
     }
   }
 
