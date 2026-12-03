@@ -149,6 +149,23 @@ interface AnimeRepository {
   ): NetworkResult<Anime>
 
   /**
+   * 1.0.29: "مرتبط‌ها" — sequels, movies and spin-offs of one title,
+   * from the same multi-source search that backs [searchAnime]
+   * (Filmjoo + Animex + Bolbol Jan) over the CLEANED base title, on a
+   * dedicated non-deduping path (the search merge would collapse
+   * season variants into one entry). Every item is a real [Anime]
+   * with its source id — tapping one opens its own details page.
+   * The title itself is excluded; at most 10 items come back,
+   * sequel seasons first. An empty list means "no related titles
+   * found" (the UI hides the section) — never an error, and nothing
+   * is invented. Adult (Hanime) ids always return an empty list: the
+   * adult catalog has no franchise search. A details error is
+   * returned as-is (the base title is unknown); a search failure on
+   * every query is SourceUnavailable.
+   */
+  suspend fun getRelatedAnime(animeId: Int): NetworkResult<List<Anime>>
+
+  /**
    * 1.0.10: the primary home call (see [SourceHomeFeeds]). The last
    * successful result is cached in memory for 5 minutes; [forceRefresh]
    * bypasses the cache. Any section failing comes back as an empty list
