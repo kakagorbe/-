@@ -113,6 +113,7 @@ fun SectionScreen(
       SectionKind.SEXVIDEO_TRENDING -> stringResource(R.string.sex_video_trending)
       SectionKind.SEXVIDEO_NEWEST -> stringResource(R.string.sex_video_newest)
       SectionKind.SEXVIDEO_FULL_VIDEO -> stringResource(R.string.sex_video_full_video)
+      SectionKind.SEXVIDEO_BRAZZERS -> stringResource(R.string.sex_video_brazzers)
       SectionKind.GENRE -> viewModel.genre
     }
 
