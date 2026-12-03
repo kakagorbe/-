@@ -17,9 +17,10 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawscope.drawOutline
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
@@ -177,7 +178,18 @@ fun Modifier.mangaHardShadow(
   this.drawBehind {
     val outline = shape.createOutline(size, layoutDirection, this)
     translate(left = offset.toPx(), top = offset.toPx()) {
-      drawOutline(outline, color)
+      // There is no single outline-drawing helper in this project's
+      // Compose version (BOM 2024.09.00 / Compose UI 1.7.x), so draw
+      // the outline explicitly per subtype. Exact same shape and
+      // colour as the outline the Shape produced — the Rounded case
+      // goes through a Path so all four corner radii survive.
+      when (outline) {
+        is Outline.Rectangle ->
+          drawRect(color, topLeft = outline.rect.topLeft, size = outline.rect.size)
+        is Outline.Rounded ->
+          drawPath(Path().apply { addRoundRect(outline.roundRect) }, color)
+        is Outline.Generic -> drawPath(outline.path, color)
+      }
     }
   }
 
