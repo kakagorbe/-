@@ -200,6 +200,8 @@ data class SexVideoFeeds(
   val newest: List<SexVideoItem>,
   /** 1.0.40: "full video 18+" row — FreePornVideos latest feed, "Full Video"-marked cards only. */
   val fullVideo: List<SexVideoItem> = emptyList(),
+  /** 1.0.42: "Brazzers" studio row — FreePornVideos ONLY, its /networks/brazzers-com/ feed (all full-length studio videos). */
+  val brazzers: List<SexVideoItem> = emptyList(),
 )
 
 /**
@@ -327,7 +329,7 @@ class SexVideoApiClient(
     return try {
       // One parallel round: each source page is fetched exactly once
       // and shared by the trending + newest derivations below.
-      val (phMostViewed, phNewest, redTube, eporner, hqTop, hqNew, fpvMostPopular, fpvLatest, xVideosNew, xHamsterNewest) =
+      val (phMostViewed, phNewest, redTube, eporner, hqTop, hqNew, fpvMostPopular, fpvLatest, fpvBrazzers, xVideosNew, xHamsterNewest) =
         coroutineScope {
           val phMv = async { runCatching { pornhubFeed(orderingMostViewed = true) }.getOrDefault(emptyList()) }
           val phNew = async { runCatching { pornhubFeed(orderingMostViewed = false) }.getOrDefault(emptyList()) }
@@ -337,9 +339,10 @@ class SexVideoApiClient(
           val hqN = async { runCatching { hqpornerNewest() }.getOrDefault(emptyList()) }
           val fpvMp = async { runCatching { freePornVideosMostPopular() }.getOrDefault(emptyList()) }
           val fpvLat = async { runCatching { freePornVideosLatest() }.getOrDefault(emptyList()) }
+          val fpvBrz = async { runCatching { freePornVideosBrazzers() }.getOrDefault(emptyList()) }
           val xv = async { runCatching { xVideosNew() }.getOrDefault(emptyList()) }
           val xh = async { runCatching { xHamsterNewest() }.getOrDefault(emptyList()) }
-          FeedPages(phMv.await(), phNew.await(), rt.await(), ep.await(), hqT.await(), hqN.await(), fpvMp.await(), fpvLat.await(), xv.await(), xh.await())
+          FeedPages(phMv.await(), phNew.await(), rt.await(), ep.await(), hqT.await(), hqN.await(), fpvMp.await(), fpvLat.await(), fpvBrz.await(), xv.await(), xh.await())
         }
       val trending =
         roundRobinMerge(
@@ -366,10 +369,14 @@ class SexVideoApiClient(
       // 1.0.40: "full video 18+" row — FreePornVideos ONLY, latest
       // feed filtered to the site's own "Full Video"-marked cards.
       val fullVideo = fpvLatest.filter { it.isFullVideo }.take(FEED_SIZE)
+      // 1.0.42: "Brazzers" studio row — FreePornVideos ONLY, its
+      // /networks/brazzers-com/ feed (all full-length studio videos,
+      // page order = the site's own Popular order).
+      val brazzers = fpvBrazzers.take(FEED_SIZE)
       if (trending.isEmpty() && newest.isEmpty()) {
         NetworkResult.Error(NetworkFailure.SourceUnavailable())
       } else {
-        NetworkResult.Success(SexVideoFeeds(trending = trending, newest = newest, fullVideo = fullVideo))
+        NetworkResult.Success(SexVideoFeeds(trending = trending, newest = newest, fullVideo = fullVideo, brazzers = brazzers))
       }
     } catch (e: CancellationException) {
       throw e
@@ -453,6 +460,29 @@ class SexVideoApiClient(
             compareByDescending<SexVideoItem> { it.publishedAtUnix ?: Long.MIN_VALUE }
               .thenByDescending { it.views },
           )
+      NetworkResult.Success(SexVideoPage(items = items, hasMore = raw.isNotEmpty()))
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(mapFailure(e))
+    }
+  }
+
+  /**
+   * One "Brazzers" studio page for its «مشاهده همه» section page
+   * (1.0.42): FreePornVideos ONLY, its /networks/brazzers-com/ feed
+   * (all full-length studio videos). Pages endlessly like the other
+   * sex-video sections: [SexVideoPage.hasMore] is judged on the RAW
+   * networks page.
+   */
+  suspend fun fetchBrazzersFeedPage(page: Int): NetworkResult<SexVideoPage> {
+    return try {
+      val raw = freePornVideosBrazzers(page)
+      val items =
+        raw.sortedWith(
+          compareByDescending<SexVideoItem> { it.publishedAtUnix ?: Long.MIN_VALUE }
+            .thenByDescending { it.views },
+        )
       NetworkResult.Success(SexVideoPage(items = items, hasMore = raw.isNotEmpty()))
     } catch (e: CancellationException) {
       throw e
@@ -1140,6 +1170,18 @@ class SexVideoApiClient(
     return parseFreePornVideosCards(fetchText(url))
   }
 
+  private suspend fun freePornVideosBrazzers(page: Int = 1): List<SexVideoItem> {
+    // 1.0.42: `/networks/brazzers-com/<1-based>/` — verified live
+    // 2026-12-04 (page 1 vs 2: 24 vs 24 videos, zero overlap;
+    // 258 pages; same `div.item` cards as the other FPV listings,
+    // so the shared parser reads them as-is; every card carries
+    // the "Full Video" prefix — full-length studio videos only).
+    val url =
+      if (page <= 1) "https://www.freepornvideos.xxx/networks/brazzers-com/"
+      else "https://www.freepornvideos.xxx/networks/brazzers-com/${page.coerceAtLeast(1)}/"
+    return parseFreePornVideosCards(fetchText(url))
+  }
+
   /**
    * `div.item` cards: `a.thumb_img[href^=/videos/]` (page URL +
    * title attr), `img[src]` thumb, `span.duration` ("16:09" or
@@ -1710,6 +1752,7 @@ class SexVideoApiClient(
     val hqpornerNewest: List<SexVideoItem>,
     val fpvMostPopular: List<SexVideoItem>,
     val fpvLatest: List<SexVideoItem>,
+    val fpvBrazzers: List<SexVideoItem>,
     val xVideosNew: List<SexVideoItem>,
     val xHamsterNewest: List<SexVideoItem>,
   )
