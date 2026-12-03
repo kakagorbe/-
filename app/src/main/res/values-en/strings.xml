@@ -253,6 +253,9 @@
     <string name="settings_about_version">Version %1$s</string>
     <string name="settings_about_desc">Mehr Anime is a cinematic anime and animation player with full Persian language support, Persian subtitles and offline downloads.</string>
     <string name="settings_about_maker">Maker</string>
+    <string name="settings_crash_log_title">Share crash report</string>
+    <string name="settings_crash_log_subtitle">Send the latest crash report file for review</string>
+    <string name="settings_crash_log_empty">No crash report recorded yet</string>
 
     <!-- Phase 9 Library Screen -->
     <string name="library_title">My Library</string>
