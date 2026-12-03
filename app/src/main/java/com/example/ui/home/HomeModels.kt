@@ -2,6 +2,7 @@ package com.example.ui.home
 
 import androidx.annotation.StringRes
 import com.example.R
+import com.example.data.remote.streaming.SourceIds
 import com.example.domain.model.Anime
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.repository.EpisodeProgress
@@ -105,6 +106,8 @@ fun buildNextUpItems(
   episodesCountByAnimeId: Map<Int, Int?>,
 ): List<NextUpItem> =
   continueWatching
+    // 1.0.17: adult ids never appear in the normal home rows.
+    .filter { SourceIds.kindOf(it.animeId) != SourceIds.SourceKind.HANIME }
     .filter { it.progressFraction * 100f >= EpisodeProgress.WATCHED_THRESHOLD_PERCENT }
     .mapNotNull { progress ->
       val nextEpisode = progress.episodeNumber + 1
@@ -148,6 +151,13 @@ data class HomeUiState(
   // Section keys ("trending", "latest", "top_rated", "weekly_release",
   // "airing", "completed") whose feed failed while other sections loaded.
   val failedSections: Set<String> = emptySet(),
+  // 1.0.17: adults section — manual-only, password-gated. Adult ids
+  // never appear in the normal home rows (see HomeViewModel).
+  val adultsTrending: List<Anime> = emptyList(),
+  val adultsNewest: List<Anime> = emptyList(),
+  val adultsStatus: AdultsStatus = AdultsStatus.IDLE,
+  val adultsPasswordDialog: AdultsPasswordDialog? = null,
+  val adultsPasswordError: AdultsPasswordError? = null,
   // 1.0.6: the dead `playability` map (1.0.2 probe results) was removed
   // here — the probe was deleted in 1.0.4 and nothing read or wrote it.
 ) {
@@ -156,4 +166,25 @@ data class HomeUiState(
 
   val activeAmbientColorHex: String?
     get() = activeHeroAnime?.accentColorHex
+}
+
+/** 1.0.17: adults-section load state. */
+enum class AdultsStatus {
+  IDLE,
+  CHECKING,
+  UNREACHABLE,
+  UNLOCKED,
+}
+
+/** 1.0.17: which password dialog the adults section shows (null = none). */
+enum class AdultsPasswordDialog {
+  CREATE,
+  ENTER,
+}
+
+/** 1.0.17: adults password field error (the dialog maps it to strings). */
+enum class AdultsPasswordError {
+  TOO_SHORT,
+  MISMATCH,
+  WRONG,
 }
