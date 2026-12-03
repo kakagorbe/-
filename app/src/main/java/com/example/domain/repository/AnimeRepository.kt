@@ -57,6 +57,12 @@ interface AnimeRepository {
     // /networks/brazzers-com/ feed. Empty when that feed returns
     // nothing — the row hides like the others.
     val sexVideoBrazzers: List<Anime> = emptyList(),
+    // 1.0.43: which side failed (a slow proxy times one side out
+    // while the other loads). The UI shows an honest retry state
+    // for the failed side instead of silently hiding its rows.
+    // Both true never reaches the UI (both failing is an Error).
+    val hanimeFailed: Boolean = false,
+    val sexVideoFailed: Boolean = false,
   )
 
   /**
