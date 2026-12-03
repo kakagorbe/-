@@ -3,16 +3,23 @@ package com.example.ui.downloads
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.domain.model.DownloadExportResult
 import com.example.domain.model.DownloadItem
 import com.example.domain.model.DownloadStatus
 import com.example.domain.repository.DownloadRepository
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -28,6 +35,12 @@ data class DownloadsUiState(
     get() = downloading.isEmpty() && paused.isEmpty() && failed.isEmpty() && completed.isEmpty()
 }
 
+/** 1.0.18: one "Save to phone" outcome for one download row. */
+data class DownloadExportEvent(
+  val downloadId: String,
+  val result: DownloadExportResult,
+)
+
 class DownloadsViewModel(
   private val downloadRepository: DownloadRepository,
 ) : ViewModel() {
@@ -39,6 +52,14 @@ class DownloadsViewModel(
   private var lastStorageComputeMs: Long = 0L
   private var lastStorageItemCount: Int = -1
   private var lastStorageCompletedCount: Int = -1
+
+  /** 1.0.18: ids currently being copied to the phone ("Save to phone"). */
+  private val _exportingIds = MutableStateFlow<Set<String>>(emptySet())
+  val exportingIds: StateFlow<Set<String>> = _exportingIds.asStateFlow()
+
+  /** 1.0.18: one-shot export outcomes, shown as toasts by the screen. */
+  private val _exportEvents = MutableSharedFlow<DownloadExportEvent>(extraBufferCapacity = 1)
+  val exportEvents: SharedFlow<DownloadExportEvent> = _exportEvents.asSharedFlow()
 
   val uiState: StateFlow<DownloadsUiState> =
     downloadRepository
@@ -124,6 +145,24 @@ class DownloadsViewModel(
 
   fun clearAllDownloads() {
     viewModelScope.launch { downloadRepository.clearAllDownloads() }
+  }
+
+  /**
+   * 1.0.18: copies a completed download to the public Downloads folder.
+   * A second tap while a copy is running is ignored; the outcome (saved
+   * / short reason) reaches the screen as an [DownloadExportEvent].
+   */
+  fun exportDownload(downloadId: String) {
+    if (downloadId in _exportingIds.value) return
+    viewModelScope.launch {
+      _exportingIds.update { it + downloadId }
+      try {
+        val result = withContext(Dispatchers.IO) { downloadRepository.exportDownload(downloadId) }
+        _exportEvents.emit(DownloadExportEvent(downloadId, result))
+      } finally {
+        _exportingIds.update { it - downloadId }
+      }
+    }
   }
 
   companion object {
