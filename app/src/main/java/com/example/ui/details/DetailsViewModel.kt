@@ -405,6 +405,61 @@ class DetailsViewModel(
   }
 
   /**
+   * 1.0.15: download via ADM, step 2 — same fresh resolve as
+   * [confirmDownloadQuality], but the resolved direct URL goes to ADM
+   * (emitted as [DownloadFeedbackEvent.SendToAdm]; the screen fires the
+   * intent) instead of the in-app downloader. The URL is resolved at tap
+   * time, never reused — Filmjoo tokens expire after ~6 h.
+   */
+  fun confirmDownloadWithAdm(qualityLabel: String) {
+    val dialog = (_uiState.value as? DetailsUiState.Success)?.downloadQualityDialog ?: return
+    dismissDownloadQualityDialog()
+    sendToAdm(episode = dialog.episode, preferredQualityLabel = qualityLabel)
+  }
+
+  /**
+   * 1.0.15: resolves the episode's direct link (subtitle only, same as
+   * [resolveAndDownload]) and hands the URL to ADM through the feedback
+   * flow. No in-app download is enqueued here.
+   */
+  fun sendToAdm(
+    episode: Episode,
+    preferredQualityLabel: String = "720p",
+  ) {
+    val current = _uiState.value as? DetailsUiState.Success ?: return
+    val anime = current.anime
+    resolveStreamJob?.cancel()
+    resolveStreamJob =
+      viewModelScope.launch {
+        _streamResolutionState.value =
+          StreamResolutionState.Resolving(episodeNumber = episode.episodeNumber)
+        val subResult =
+          withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
+            animeRepository.resolveEpisodeStreams(
+              anime = anime,
+              episodeNumber = episode.episodeNumber,
+              audioType = StreamAudioType.PERSIAN_SUB,
+              seasonNumber = effectiveSeasonNumber(episode),
+            )
+          }
+        val chosen = subResult?.let { pickDownloadable(it, preferredQualityLabel) }
+
+        _streamResolutionState.value = StreamResolutionState.Idle
+        if (chosen != null) {
+          _downloadFeedback.emit(
+            DownloadFeedbackEvent.SendToAdm(
+              url = chosen.url,
+              episode = episode,
+              qualityLabel = preferredQualityLabel,
+            )
+          )
+        } else {
+          _downloadFeedback.emit(DownloadFeedbackEvent.NoDirectLink)
+        }
+      }
+  }
+
+  /**
    * Download: subtitle only — no dub fallback any more. Picks the direct
    * link whose [StreamLink.qualityLabel] matches [preferredQualityLabel]
    * ("720p" by default: the saved playback quality passed in from the
