@@ -32,6 +32,15 @@ import kotlinx.coroutines.launch
  * re-fetches the catalog. Nothing here ever touches main search, home,
  * library, continue-watching or history: the state and the results
  * live only in this ViewModel.
+ *
+ * 1.0.35: the [AdultSearchTab.SEX_VIDEO] tab searches the six
+ * sex-video sources instead ([AnimeRepository.searchSexVideoCatalog]):
+ * name query + genres + countries (AND). Genres are the fixed proven
+ * vocabulary, countries the 18 proven nationality terms; the country
+ * group never appears on the hentai tab (Hanime carries no country
+ * data). Each tab keeps its own selections: switching tabs saves the
+ * current tab's genres/countries and restores the other tab's, so
+ * nothing from one vocabulary ever filters the other side.
  */
 @OptIn(FlowPreview::class)
 class AdultSearchViewModel(
@@ -82,12 +91,54 @@ class AdultSearchViewModel(
     searchQueryFlow.value = query
   }
 
-  /** (Re)load the catalog for the current query + genres. */
+  /**
+   * 1.0.35: switch the search side. The current tab's selections are
+   * saved and the other tab's restored, so a hentai genre can never
+   * filter a sex-video search (different vocabularies). The open
+   * filter sheet (if any) closes — its drafts belong to the old tab.
+   */
+  fun selectTab(tab: AdultSearchTab) {
+    val current = _uiState.value
+    if (current.tab == tab) return
+    val savedHentaiGenres =
+      if (current.tab == AdultSearchTab.HENTAI) current.selectedGenres else current.savedHentaiGenres
+    val savedSexVideoGenres =
+      if (current.tab == AdultSearchTab.SEX_VIDEO) current.selectedGenres else current.savedSexVideoGenres
+    val savedSexVideoCountries =
+      if (current.tab == AdultSearchTab.SEX_VIDEO) current.selectedCountries else current.savedSexVideoCountries
+    val restoredGenres =
+      if (tab == AdultSearchTab.HENTAI) savedHentaiGenres else savedSexVideoGenres
+    val restoredCountries =
+      if (tab == AdultSearchTab.HENTAI) emptySet() else savedSexVideoCountries
+    _uiState.update {
+      it.copy(
+        tab = tab,
+        savedHentaiGenres = savedHentaiGenres,
+        savedSexVideoGenres = savedSexVideoGenres,
+        savedSexVideoCountries = savedSexVideoCountries,
+        selectedGenres = restoredGenres,
+        selectedCountries = restoredCountries,
+        draftGenres = emptySet(),
+        draftCountries = emptySet(),
+        genreSearchQuery = "",
+        countrySearchQuery = "",
+        isFilterSheetOpen = false,
+        results = emptyList(),
+        hasMoreResults = false,
+      )
+    }
+    allResults = emptyList()
+    // Locked (password dialog still up): switch the tab visually,
+    // but do not search — unlock() runs the search.
+    if (_isUnlocked.value) refresh()
+  }
+
+  /** (Re)load for the current query + filters + tab. */
   fun refresh() {
     searchJob?.cancel()
     searchJob =
       viewModelScope.launch {
-        runSearch(_uiState.value.query, _uiState.value.selectedGenres)
+        runSearch()
       }
   }
 
@@ -119,6 +170,7 @@ class AdultSearchViewModel(
       it.copy(
         isFilterSheetOpen = true,
         draftGenres = it.selectedGenres,
+        draftCountries = it.selectedCountries,
       )
     }
   }
@@ -139,31 +191,44 @@ class AdultSearchViewModel(
     }
   }
 
+  /** 1.0.35: toggle one country in the sheet draft (multi-select). */
+  fun toggleDraftCountry(term: String) {
+    _uiState.update {
+      it.copy(
+        draftCountries =
+          if (term in it.draftCountries) it.draftCountries - term
+          else it.draftCountries + term,
+      )
+    }
+  }
+
   /** The quick search field inside the sheet (finds a genre). */
   fun setGenreSearchQuery(query: String) {
     _uiState.update { it.copy(genreSearchQuery = query) }
   }
 
+  /** 1.0.35: the quick search field inside the sheet (finds a country). */
+  fun setCountrySearchQuery(query: String) {
+    _uiState.update { it.copy(countrySearchQuery = query) }
+  }
+
   /** Apply — copy the draft to the applied set, close, re-search. */
   fun applyFilterSheet() {
-    val applied = _uiState.value
     _uiState.update {
       it.copy(
         isFilterSheetOpen = false,
         selectedGenres = it.draftGenres,
+        selectedCountries = it.draftCountries,
         genreSearchQuery = "",
+        countrySearchQuery = "",
       )
     }
-    searchJob?.cancel()
-    searchJob =
-      viewModelScope.launch {
-        runSearch(applied.query, applied.draftGenres)
-      }
+    refresh()
   }
 
   /** Reset — clear the sheet draft only (Apply still needed). */
   fun resetFilterSheet() {
-    _uiState.update { it.copy(draftGenres = emptySet()) }
+    _uiState.update { it.copy(draftGenres = emptySet(), draftCountries = emptySet()) }
   }
 
   /** Remove one applied genre chip (tapping its X) and re-search. */
@@ -171,22 +236,36 @@ class AdultSearchViewModel(
     if (tag !in _uiState.value.selectedGenres) return
     val remaining = _uiState.value.selectedGenres - tag
     _uiState.update { it.copy(selectedGenres = remaining) }
-    searchJob?.cancel()
-    searchJob =
-      viewModelScope.launch {
-        runSearch(_uiState.value.query, remaining)
-      }
+    refresh()
+  }
+
+  /** 1.0.35: remove one applied country chip and re-search. */
+  fun removeCountry(term: String) {
+    if (term !in _uiState.value.selectedCountries) return
+    val remaining = _uiState.value.selectedCountries - term
+    _uiState.update { it.copy(selectedCountries = remaining) }
+    refresh()
   }
 
   /** Clear all applied genres (empty-state CTA) and re-search. */
   fun clearAllGenres() {
     if (_uiState.value.selectedGenres.isEmpty()) return
     _uiState.update { it.copy(selectedGenres = emptySet()) }
-    searchJob?.cancel()
-    searchJob =
-      viewModelScope.launch {
-        runSearch(_uiState.value.query, emptySet())
-      }
+    refresh()
+  }
+
+  /** 1.0.35: clear all applied countries and re-search. */
+  fun clearAllCountries() {
+    if (_uiState.value.selectedCountries.isEmpty()) return
+    _uiState.update { it.copy(selectedCountries = emptySet()) }
+    refresh()
+  }
+
+  /** 1.0.35: clear every applied filter (genres + countries). */
+  fun clearAllFilters() {
+    if (_uiState.value.selectedGenres.isEmpty() && _uiState.value.selectedCountries.isEmpty()) return
+    _uiState.update { it.copy(selectedGenres = emptySet(), selectedCountries = emptySet()) }
+    refresh()
   }
 
   private fun observeDebouncedSearch() {
@@ -195,23 +274,66 @@ class AdultSearchViewModel(
         .debounce(SEARCH_DEBOUNCE_MS)
         .collect { query ->
           if (!_isUnlocked.value) return@collect
-          runSearch(query, _uiState.value.selectedGenres)
+          runSearch()
         }
     }
   }
 
   /**
-   * One search run. The first successful run also clears
-   * [AdultSearchUiState.isCatalogLoading] (the genre sheet needs
-   * the counts); a failure shows the silent «فیلترشکن بزن» state,
-   * like the home section — never a crash, never fake titles.
+   * One search run, for the current tab. The first successful run
+   * also clears [AdultSearchUiState.isCatalogLoading] (the genre
+   * sheet needs the counts); a failure shows the silent
+   * «فیلترشکن بزن» state, like the home section — never a crash,
+   * never fake titles.
+   *
+   * 1.0.35: the hentai tab searches the Hanime catalog (name +
+   * genres); the sex-video tab searches the six sex-video sources
+   * (name + genres + countries). The sex-video run never fills
+   * [AdultSearchUiState.genreCounts] — its genre list is the fixed
+   * proven vocabulary, shown without counts.
    */
-  private suspend fun runSearch(query: String, genres: Set<String>) {
+  private suspend fun runSearch() {
+    val state = _uiState.value
     val generation = ++searchGeneration
     _uiState.update { it.copy(isLoading = true, isUnreachable = false) }
+    if (state.tab == AdultSearchTab.SEX_VIDEO) {
+      when (
+        val result =
+          animeRepository.searchSexVideoCatalog(
+            query = state.query,
+            genres = state.selectedGenres,
+            countries = state.selectedCountries,
+          )
+      ) {
+        is NetworkResult.Success -> {
+          if (generation != searchGeneration) return
+          allResults = result.data.results
+          _uiState.update {
+            it.copy(
+              isLoading = false,
+              isCatalogLoading = false,
+              results = allResults.take(ADULT_SEARCH_PAGE_SIZE),
+              hasMoreResults = allResults.size > ADULT_SEARCH_PAGE_SIZE,
+              isUnreachable = false,
+            )
+          }
+        }
+        is NetworkResult.Error -> {
+          if (generation != searchGeneration) return
+          _uiState.update {
+            it.copy(
+              isLoading = false,
+              isCatalogLoading = false,
+              isUnreachable = true,
+            )
+          }
+        }
+      }
+      return
+    }
     when (
       val result =
-        animeRepository.searchAdultCatalog(query = query, genres = genres)
+        animeRepository.searchAdultCatalog(query = state.query, genres = state.selectedGenres)
     ) {
       is NetworkResult.Success -> {
         if (generation != searchGeneration) return
