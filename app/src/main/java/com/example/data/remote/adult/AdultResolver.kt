@@ -7,6 +7,7 @@ import com.example.data.remote.streaming.SourceIds
 import com.example.data.remote.streaming.StreamAudioType
 import com.example.data.remote.streaming.StreamLink
 import com.example.data.remote.streaming.StreamingSource
+import com.example.data.remote.streaming.TitleCleaner
 import com.example.data.remote.streaming.TitleNormalizer
 import com.example.data.remote.streaming.normalizeQualityLabel
 import com.example.domain.model.Anime
@@ -70,6 +71,16 @@ import kotlinx.coroutines.coroutineScope
  * episode-number checks are unchanged, and a title that exhausts
  * all sources now reports [NetworkFailure.NotAvailableInAnySource]
  * instead of the generic unknown error.
+ *
+ * 1.0.29: episodes with slightly different catalog names are grouped
+ * under ONE title in [fetchDetails] (see [groupedAnimeFor]): catalog
+ * items sharing a cleaned base title AND a series slug stem become
+ * one [Anime] with one episode per item, shown as a flat
+ * "همهٔ قسمت‌ها" list (Hanime carries no season data, so there is
+ * never a season split). [resolveStreams] plays the episode's own
+ * catalog item for grouped titles. The 1.0.24 identity proofs
+ * (isDuplicate ≥ 0.80, episode-must-exist, HStream double proof)
+ * and the fallback search behaviour from 1.0.28 are unchanged.
  */
 data class AdultFeeds(
   val trending: List<Anime>,
@@ -171,6 +182,17 @@ class AdultResolver(
     }
   }
 
+  /**
+   * 1.0.29: episodes with slightly different catalog names are
+   * grouped under ONE title: all catalog items sharing the grouped
+   * item's group key become episodes of a single [Anime] (flat
+   * "همهٔ قسمت‌ها" view — Hanime carries no season data, so there is
+   * never a season split). Episodes keep their real numbers, parsed
+   * from each item's slug; the shown title is the cleaned base
+   * title. A single-item group returns the item unchanged
+   * ([HanimeItem.toAnime]), so feeds/search and single-episode
+   * titles behave exactly as before.
+   */
   suspend fun fetchDetails(animeId: Int): NetworkResult<Anime> {
     return try {
       val rawId =
@@ -178,12 +200,144 @@ class AdultResolver(
           ?: return NetworkResult.Error(NetworkFailure.NotFound())
       val item = findItem(rawId)
         ?: return NetworkResult.Error(NetworkFailure.NotFound())
-      NetworkResult.Success(item.toAnime())
+      NetworkResult.Success(groupedAnimeFor(item) ?: item.toAnime())
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
       NetworkResult.Error(NetworkFailure.Unknown(e))
     }
+  }
+
+  /**
+   * 1.0.29: the grouped [Anime] for [item], or null when the item is
+   * alone in its group (or the catalog cannot be read — the caller
+   * then falls back to the single-episode [HanimeItem.toAnime]).
+   *
+   * Group key = cleaned base title + series slug stem (see
+   * [adultGroupKey]): two catalog items merge ONLY when both agree.
+   * Known risks, documented not hidden:
+   * - [parseEpisodeNumber] defaults to 1 for a slug with no trailing
+   *   number, so two number-less items would collide at episode 1;
+   *   the requested item wins the tie and the other is dropped, so
+   *   the episode list never carries a duplicate number (and when
+   *   the dedupe leaves a single episode, the group is abandoned
+   *   entirely — the old single-episode page).
+   * - two genuinely different series could share a stripped base
+   *   name ("X" vs "X 2" is a sequel, but "X" the remake vs "X" the
+   *   original is not) — the slug-stem half of the key is the guard:
+   *   different series have different slugs, so they only merge when
+   *   both the name AND the slug stem agree, which is the same
+   *   series' episode numbering in practice. When in doubt the key
+   *   does not match and the titles stay separate (a missed group is
+   *   the old single-episode page; a wrong group would play the wrong
+   *   video).
+   *
+   * The grouped title is the CLEANED base title (the display
+   * cleaning of 1.0.29, [TitleCleaner.cleanTitleForDisplay]) — the
+   * 1.0.24 identity proof still passes because the served title is
+   * the episode item's raw name, which contains the cleaned base
+   * (contains leg, 0.9, either direction).
+   */
+  private suspend fun groupedAnimeFor(item: HanimeItem): Anime? {
+    val items = catalogItems() ?: return null
+    val key = adultGroupKey(item)
+    val group = items.filter { adultGroupKey(it) == key }
+    if (group.size < 2) return null
+    val domainId = SourceIds.hanimeDomainId(item.id)
+    val episodes =
+      group
+        .sortedWith(
+          compareBy<HanimeItem> { parseEpisodeNumber(it.slug) }
+            // A number collision (number-less slugs default to 1):
+            // the item the user opened wins, then the most-viewed.
+            .thenByDescending { if (it.id == item.id) 1 else 0 }
+            .thenByDescending { it.views },
+        )
+        .distinctBy { parseEpisodeNumber(it.slug) }
+        .map { grouped ->
+          Episode(
+            animeId = domainId,
+            episodeNumber = parseEpisodeNumber(grouped.slug),
+            // Same as Animex: no per-episode title is known, so the
+            // title stays blank and the UI shows the episode number.
+            title = "",
+          )
+        }
+    if (episodes.size < 2) return null
+    val cleanTitle = TitleCleaner.cleanTitleForDisplay(item.name)
+    val base = item.toAnime()
+    return base.copy(
+      displayTitle = cleanTitle.ifBlank { item.name },
+      romajiTitle = cleanTitle.ifBlank { item.name },
+      synonyms =
+        group.map { it.name }.filter { it.isNotBlank() }.distinct(),
+      episodes = episodes,
+      episodesCount = episodes.size,
+    )
+  }
+
+  /**
+   * 1.0.29: grouping key for one catalog item — the cleaned base
+   * title (normalized for comparison) plus the series slug stem.
+   * The stem is the slug with its trailing episode number removed
+   * ("ane-wa-yanmama-junyuu-chuu-1" -> "ane-wa-yanmama-junyuu-chuu");
+   * a slug with no trailing number is its own stem. Both halves must
+   * agree for two items to merge (see [groupedAnimeFor]).
+   */
+  private fun adultGroupKey(item: HanimeItem): String {
+    val base =
+      TitleNormalizer.normalizeSearchText(
+        TitleCleaner.cleanTitleForDisplay(item.name),
+      )
+    return base + "|" + seriesSlugStem(item.slug)
+  }
+
+  /** Slug minus a trailing "-N" episode number; the slug itself when it has none. */
+  private fun seriesSlugStem(slug: String): String {
+    val trimmed = slug.trim()
+    val withoutNumber = Regex("-(\\d+)$").replace(trimmed, "")
+    return withoutNumber.ifBlank { trimmed }
+  }
+
+  /**
+   * 1.0.29: the whole Hanime catalog from the in-memory cache when
+   * present, else one cached-or-live fetch (same 30-min cache as
+   * [searchCatalog]). Null when the catalog cannot be read — the
+   * caller falls back to the single item it already has.
+   */
+  private suspend fun catalogItems(): List<HanimeItem>? {
+    return try {
+      hanime.cachedCatalog()?.let { return it }
+      when (val result = hanime.fetchCatalog()) {
+        is NetworkResult.Success -> result.data
+        is NetworkResult.Error -> null
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  /**
+   * 1.0.29: the catalog item for one episode of a grouped title: same
+   * group key as [baseItem] (see [adultGroupKey]) and the requested
+   * episode number parsed from its slug. Null when the catalog cannot
+   * be read or no such item exists — the caller falls back to the
+   * base item (the old behaviour) rather than failing the resolve.
+   * The 1.0.24 proofs are unchanged: the Hanime handshake still uses
+   * the picked item's slug, and the fallbacks still prove the title
+   * (0.80) AND the episode number.
+   */
+  private suspend fun itemForGroupedEpisode(
+    baseItem: HanimeItem,
+    episodeNumber: Int,
+  ): HanimeItem? {
+    val items = catalogItems() ?: return null
+    val key = adultGroupKey(baseItem)
+    return items
+      .filter { adultGroupKey(it) == key && parseEpisodeNumber(it.slug) == episodeNumber }
+      .maxByOrNull { it.views }
   }
 
   /**
@@ -292,8 +446,9 @@ class AdultResolver(
     excludedSources: Set<StreamingSource> = emptySet(),
   ): NetworkResult<ResolvedStreamsResult> {
     return try {
-      // Adult entries are single-episode titles with no season data, so
-      // seasonNumber is accepted for signature compatibility and ignored.
+      // Adult entries carry no season data (grouped titles have
+      // several episodes, still season-less), so seasonNumber is
+      // accepted for signature compatibility and ignored.
       // 1.0.22: honour the player's source exclusion — without it the
       // source-level fallback re-resolve hands Hanime back again and the
       // player's defensive check gives up with the error card, even
@@ -306,8 +461,18 @@ class AdultResolver(
         return NetworkResult.Error(NetworkFailure.SourceUnavailable())
       }
       val rawId = SourceIds.hanimeId(anime.id)
-      val item = rawId?.let { findItem(it) }
+      val baseItem = rawId?.let { findItem(it) }
         ?: return NetworkResult.Error(NetworkFailure.NotFound())
+      // 1.0.29: a grouped title plays the EPISODE's own catalog item,
+      // not the item the details page was opened from — the Hanime
+      // handshake is by slug, and each episode has its own slug. A
+      // single-episode title is unchanged: its only item is itself.
+      val item =
+        if (anime.episodes.size > 1) {
+          itemForGroupedEpisode(baseItem, episodeNumber) ?: baseItem
+        } else {
+          baseItem
+        }
       val hanimeAttempt =
         if (StreamingSource.HANIME in excludedSources) null
         else tryHanime(anime, item)
