@@ -105,7 +105,8 @@ fun DetailsHeroHeader(
             animatedVisibilityScope = animatedVisibilityScope,
           )
     ) {
-      val safeTitle = anime.displayTitle.ifBlank { stringResource(R.string.anime_untitled) }
+      // 1.0.29: cleaned title — no season suffix in the hero.
+      val safeTitle = anime.cleanTitle.ifBlank { stringResource(R.string.anime_untitled) }
       AsyncImage(
         model = anime.bannerImageUrl ?: anime.coverImageUrl,
         contentDescription = safeTitle,
@@ -228,7 +229,8 @@ fun DetailsHeroHeader(
       horizontalArrangement = Arrangement.spacedBy(16.dp),
       verticalAlignment = Alignment.Bottom,
     ) {
-      val safeTitle = anime.displayTitle.ifBlank { stringResource(R.string.anime_untitled) }
+      // 1.0.29: cleaned title — no season suffix in the hero.
+      val safeTitle = anime.cleanTitle.ifBlank { stringResource(R.string.anime_untitled) }
       // Overlapping 2:3 Poster receiving Liquid Morph transition
       AsyncImage(
         model = anime.coverImageUrl,
@@ -345,7 +347,11 @@ fun DetailsHeroHeader(
           overflow = TextOverflow.Ellipsis,
         )
 
-        anime.romajiTitle.takeIf { it.isNotBlank() && it != anime.displayTitle }?.let { romaji ->
+        // 1.0.29: the subtitle hides when the romaji equals the title
+        // being shown (cleaned) OR the raw title — a suffixed romaji
+        // ("X Season 2") must not smuggle the season back under the
+        // cleaned title.
+        anime.romajiTitle.takeIf { it.isNotBlank() && it != anime.cleanTitle && it != anime.displayTitle }?.let { romaji ->
           Text(
             text = romaji,
             style = MaterialTheme.typography.bodySmall,
