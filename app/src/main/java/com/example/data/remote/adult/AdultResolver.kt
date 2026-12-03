@@ -313,6 +313,25 @@ class AdultResolver(
     }
   }
 
+  /**
+   * 1.0.42: one "Brazzers" studio page — FreePornVideos ONLY, its
+   * /networks/brazzers-com/ feed. Pages endlessly like the other
+   * sex-video sections.
+   */
+  suspend fun fetchBrazzersFeedPage(
+    page: Int,
+  ): NetworkResult<SexVideoFeedPage> {
+    return try {
+      val resolver = sexVideo
+        ?: return NetworkResult.Error(NetworkFailure.SourceUnavailable())
+      resolver.fetchBrazzersFeedPage(page)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(NetworkFailure.Unknown(e))
+    }
+  }
+
   /** 1.0.35: sex-video details from the resolver registry. */
   suspend fun fetchSexVideoDetails(domainId: Int): NetworkResult<Anime> {
     return try {
