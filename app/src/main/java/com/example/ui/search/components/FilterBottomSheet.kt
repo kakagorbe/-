@@ -12,10 +12,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
@@ -57,8 +60,12 @@ import com.example.ui.home.components.toPersianNumber
  *   flipping above the button when there is no room below, and
  *   dismissing on an outside tap or back press. 320dp wide (a bit
  *   wider than the download menu's 280dp — filter chips need the
- *   room); the menu scrolls internally when its content exceeds
- *   the available height.
+ *   room); 28dp corners (much rounder than the menu default 4dp).
+ *   The middle (the groups) is capped at 280dp and scrolls
+ *   internally — about 10 chips in view, the rest by scrolling —
+ *   so the popup never stretches to the bottom of the screen,
+ *   however long the genre/country lists are. Header and footer
+ *   stay fixed while the middle scrolls.
  * - Header: title + X (close = Cancel — the draft is discarded).
  * - Middle: the caller's groups (multi-select chips, single-select
  *   chips, an in-popup search field).
@@ -82,12 +89,36 @@ data class FilterSheetItem(
 )
 
 /**
+ * 1.0.35e: max height of the popup's scrollable middle, measured
+ * from the live layout — popup width 320dp, 16dp side padding, so
+ * the content is 288dp wide. A Material3 FilterChip is 32dp tall
+ * and [FilterChipFlow] spaces rows 8dp apart (40dp row pitch);
+ * the first (genre) group costs ~104dp for its title + in-popup
+ * search field + spacer. 280dp therefore shows the title, the
+ * search field and ~4 chip rows — about 10–12 chips — and the
+ * rest scrolls. Total popup height stays ~400dp (header + capped
+ * middle + footer), compact on any phone. [Modifier.heightIn] only
+ * caps: shorter filter sets keep the popup small.
+ */
+private val FILTER_POPUP_CONTENT_MAX_HEIGHT = 280.dp
+
+/** Corner radius of the popup surface — 28dp (Material3 extraLarge),
+ * clearly rounder than the DropdownMenu default (4dp). */
+private val FILTER_POPUP_CORNER_RADIUS = 28.dp
+
+/**
  * The popup shell. [content] is the scrollable middle (groups built
  * with [FilterSheetGroup] + [FilterChipFlow]). The caller composes
  * this only while the popup is open; [DropdownMenu] handles the
  * anchoring (below the button, flipping above when there is no
- * room), outside-tap and back-press dismissal, and the internal
- * scroll when the content exceeds the available height.
+ * room), outside-tap and back-press dismissal.
+ *
+ * 1.0.35e: the middle is capped at [FILTER_POPUP_CONTENT_MAX_HEIGHT]
+ * and scrolls inside it — about 10 chips in view, the rest reached
+ * by scrolling — so the popup stays compact no matter how long the
+ * genre/country lists are. Header (title + X) and footer (Reset /
+ * Apply) stay fixed outside the scroll area. Corners are 28dp,
+ * much rounder than the menu default (4dp).
  */
 @Composable
 fun FilterPopup(
@@ -102,6 +133,7 @@ fun FilterPopup(
     expanded = true,
     onDismissRequest = onDismiss,
     modifier = Modifier.width(320.dp).testTag(testTag),
+    shape = RoundedCornerShape(FILTER_POPUP_CORNER_RADIUS),
   ) {
     Row(
       modifier =
@@ -126,6 +158,8 @@ fun FilterPopup(
       modifier =
         Modifier
           .fillMaxWidth()
+          .heightIn(max = FILTER_POPUP_CONTENT_MAX_HEIGHT)
+          .verticalScroll(rememberScrollState())
           .padding(horizontal = 16.dp),
     ) {
       content()
