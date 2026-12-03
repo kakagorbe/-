@@ -116,6 +116,9 @@ fun HomeScreen(
   val completedTitle = stringResource(R.string.section_completed)
   val adultsTitle = stringResource(R.string.section_adults)
   val adultsNewestTitle = stringResource(R.string.adults_newest)
+  // 1.0.35: sex-video rows (same Adults gate).
+  val sexVideoTitle = stringResource(R.string.sex_video_trending)
+  val sexVideoNewestTitle = stringResource(R.string.sex_video_newest)
   val genreResultsPrefix = stringResource(R.string.genre_results_prefix)
   val selectedGenreLabel =
     uiState.selectedGenre.customLabel
@@ -489,6 +492,8 @@ fun HomeScreen(
                   onOpenAnimeDetails = onOpenAnimeDetails,
                   adultsTitle = adultsTitle,
                   adultsNewestTitle = adultsNewestTitle,
+                  sexVideoTitle = sexVideoTitle,
+                  sexVideoNewestTitle = sexVideoNewestTitle,
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
