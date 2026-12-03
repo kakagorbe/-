@@ -264,6 +264,10 @@
     <string name="settings_adult_proxy_address_hint">Example: 103.237.102.191:11111</string>
     <string name="settings_adult_proxy_address_invalid">Invalid address — use the \"host:port\" form</string>
 
+    <!-- 1.0.43: automatic VPN detection. -->
+    <string name="settings_auto_detect_vpn_title">Auto-detect VPN</string>
+    <string name="settings_auto_detect_vpn_subtitle">When a VPN is on, the in-app proxy turns off and the Adults section connects directly</string>
+
     <!-- 1.0.41: ZEUS backup proxies + best-proxy test. -->
     <string name="settings_backup_country_label">Backup proxy country</string>
     <string name="settings_backup_public_note">Backup proxies are public and shared; they can be slow or stop working</string>
@@ -599,6 +603,9 @@
     <string name="adults_refresh">Refresh</string>
     <string name="adults_hint_idle">Tap refresh to load the list</string>
     <string name="adults_vpn_message">Turn on the VPN</string>
+    <!-- 1.0.43: one adult side failed while the other loaded. -->
+    <string name="adults_hanime_load_failed">Hentai failed to load — the proxy may be slow</string>
+    <string name="adults_sexvideo_load_failed">18+ movies failed to load — the proxy may be slow</string>
     <string name="adults_password_title_enter">Enter password</string>
     <string name="adults_password_hint">Password</string>
     <string name="adults_password_wrong">Wrong password</string>
