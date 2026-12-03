@@ -175,4 +175,8 @@ data class UserSettings(
   // in the chain); the primary stays second as its fallback.
   val backupProxyCountry: String = "DE",
   val backupProxySelection: String = "",
+  // 1.0.43: automatic VPN detection (default ON) — when the public
+  // IP is not Iranian (a VPN is on), the in-app proxy turns off for
+  // adult traffic and everything goes direct through the VPN.
+  val autoDetectVpn: Boolean = true,
 )
