@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Cached
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.DeleteForever
@@ -69,8 +70,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import com.example.CrashLogger
 import com.example.R
 import com.example.data.remote.common.ConnectivityProbe
 import com.example.data.remote.common.ConnectivityProbeResult
@@ -92,6 +95,7 @@ import com.example.ui.theme.LocalMehrColors
 import com.example.ui.theme.themePreviewAccent
 import com.example.ui.theme.themePreviewSecondary
 import com.example.ui.theme.toFontFamily
+import java.io.File
 
 private enum class SettingsLegalDialog {
   ABOUT_US,
@@ -118,6 +122,7 @@ fun SettingsScreen(
   val context = LocalContext.current
   val folderSavedMsg = stringResource(R.string.settings_download_location_folder_saved)
   val folderFailedMsg = stringResource(R.string.settings_download_location_folder_failed)
+  val crashLogEmptyMsg = stringResource(R.string.settings_crash_log_empty)
 
   // 1.0.18: system folder picker for a custom download location. The
   // persistable permission is taken here (the UI layer owns the platform
@@ -140,6 +145,49 @@ fun SettingsScreen(
         toastState.show(folderFailedMsg)
       }
     }
+
+  // 1.0.30: share the latest crash log so Amin can send the stack
+  // trace without Developer options. CrashLogger writes it to the
+  // public Downloads folder at crash time (timestamped file, since
+  // 1.0.30); the MediaStore Uri is shared directly when one exists.
+  // Otherwise the internal latest log is copied into the FileProvider
+  // downloads/ dir and shared from there. No log yet -> toast, no
+  // chooser. Never throws.
+  fun shareCrashLog() {
+    val shared =
+      runCatching {
+        val publicUri = CrashLogger.latestPublicLogUri(context)
+        if (publicUri != null) {
+          val intent =
+            Intent(Intent.ACTION_SEND).apply {
+              type = "text/plain"
+              putExtra(Intent.EXTRA_STREAM, publicUri)
+              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+          context.startActivity(
+            Intent.createChooser(intent, context.getString(R.string.settings_crash_log_title))
+          )
+          return@runCatching true
+        }
+        val source = CrashLogger.logFile(context).takeIf { it.exists() } ?: return@runCatching false
+        val dir = File(context.filesDir, "downloads").apply { mkdirs() }
+        val copy = File(dir, CrashLogger.FILE_NAME)
+        source.copyTo(copy, overwrite = true)
+        val uri =
+          FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", copy)
+        val intent =
+          Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+        context.startActivity(
+          Intent.createChooser(intent, context.getString(R.string.settings_crash_log_title))
+        )
+        true
+      }.getOrDefault(false)
+    if (!shared) toastState.show(crashLogEmptyMsg)
+  }
 
   LaunchedEffect(Unit) {
     viewModel.events.collect { message ->
@@ -598,6 +646,17 @@ fun SettingsScreen(
                 subtitle = stringResource(R.string.settings_terms_subtitle),
                 onClick = { activeLegalDialog = SettingsLegalDialog.TERMS },
                 testTag = "settings_action_terms",
+              )
+
+              SettingsGroupDivider()
+
+              // 1.0.30: share the latest crash log.
+              SettingsActionRow(
+                icon = Icons.Outlined.BugReport,
+                title = stringResource(R.string.settings_crash_log_title),
+                subtitle = stringResource(R.string.settings_crash_log_subtitle),
+                onClick = { shareCrashLog() },
+                testTag = "settings_action_crash_log",
               )
             }
           }
