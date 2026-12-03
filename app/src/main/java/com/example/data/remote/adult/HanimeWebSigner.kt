@@ -2,10 +2,12 @@ package com.example.data.remote.adult
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.webkit.HttpAuthHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.example.data.remote.common.AdultProxyConfigHolder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -61,6 +63,13 @@ class HanimeWebSigner(
   private val appContext: Context,
 ) {
   suspend fun sign(): HanimeSignature? {
+    // 1.0.41: the signer WebView loads vendor.js from hanime-cdn.com —
+    // with the adult proxy on, the WebView itself must use it (WebView
+    // ignores OkHttp). The active proxy (pinned/test winner, else the
+    // primary) is applied; null clears it. Best effort: a failure
+    // just signs as before. (MainShell also applies it on Settings
+    // change; this covers a process started straight in the player.)
+    AdultWebViewProxy.ensureForSign(AdultProxyConfigHolder.current.webViewEndpoint())
     // 1.0.28: resolve the live vendor script first (one cheap GET on
     // IO). The old hardcoded vendor.js 404s, which used to burn the
     // whole 15 s sign poll — and the Hanime attempt — for every title.
@@ -191,6 +200,26 @@ class HanimeWebSigner(
             error: WebResourceError,
           ) {
             if (request.isForMainFrame && cont.isActive) cont.resume(false)
+          }
+
+          // 1.0.41: proxy auth for the WebView override. Chromium asks
+          // here when the proxy (HTTP or SOCKS) wants credentials —
+          // the rule itself never carries them. Only a host in the
+          // live proxy state is answered, from that endpoint's
+          // credentials; anything else is cancelled, never answered
+          // from thin air. Credentials are never logged.
+          override fun onReceivedHttpAuthRequest(
+            view: WebView,
+            handler: HttpAuthHandler,
+            host: String,
+            realm: String,
+          ) {
+            val endpoint =
+              AdultProxyConfigHolder.current.credentialsForHost(host)
+            val user = endpoint?.username
+            val pass = endpoint?.password
+            if (user != null && pass != null) handler.proceed(user, pass)
+            else handler.cancel()
           }
         }
       try {
