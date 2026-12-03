@@ -475,6 +475,9 @@
     <string name="details_report_broken_link_done">گزارشت ثبت شد، ممنون</string>
     <string name="details_report_broken_link_failed">ثبت گزارش ناموفق بود؛ دوباره تلاش کنید.</string>
     <string name="details_download_quality_title">کیفیت دانلود</string>
+    <string name="details_download_menu_method_title">روش دانلود</string>
+    <string name="details_download_menu_internal_title">دانلود داخلی</string>
+    <string name="details_download_menu_internal_subtitle">دانلود با خود برنامه</string>
     <string name="action_download">دانلود</string>
 
     <!-- 1.0.5: playback skip (E), search/browse (F), library/details (G), playback sources (H) -->
