@@ -12,7 +12,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -39,7 +39,10 @@ fun AdultsPasswordDialog(
   onDismiss: () -> Unit,
   onDontKnowPassword: () -> Unit,
 ) {
-  var password by remember { mutableStateOf("") }
+  // 1.0.22: rememberSaveable, not remember — MainActivity recreates
+  // on rotation, and the typed password must survive it like the
+  // dialog itself (whose visibility lives in the ViewModel) does.
+  var password by rememberSaveable { mutableStateOf("") }
   AlertDialog(
     onDismissRequest = onDismiss,
     title = {
