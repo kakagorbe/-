@@ -66,6 +66,7 @@
     <string name="home_error_title">خطا در دریافت اطلاعات</string>
     <string name="episode_prefix">قسمت</string>
     <string name="genre_all">همه</string>
+    <string name="country_all">همه کشورها</string>
     <string name="genre_action">اکشن</string>
     <string name="genre_romance">عاشقانه</string>
     <string name="genre_fantasy">فانتزی</string>
@@ -268,6 +269,9 @@
     <string name="downloads_empty_subtitle">در صفحه جزئیات هر انیمه، آیکون دانلود کنار قسمت را بزنید تا دانلود پس‌زمینه آغاز شود.</string>
     <string name="downloads_started_msg">دانلود قسمت %1$s آغاز شد.</string>
     <string name="downloads_no_direct_link_msg">لینک مستقیم دانلود برای این قسمت یافت نشد؛ می‌توانید از پخش‌کننده بدون تبلیغ استفاده کنید.</string>
+    <string name="download_send_to_adm">ارسال به ADM</string>
+    <string name="downloads_sent_to_adm_msg">به ADM فرستاده شد</string>
+    <string name="downloads_adm_not_installed_msg">برنامه ADM نصب نیست؛ دانلود با خود برنامه انجام می‌شود</string>
     <string name="downloads_status_failed">خطا در دانلود</string>
     <string name="downloads_section_failed">ناموفق</string>
     <string name="downloads_delete_confirm_msg">آیا مطمئن هستید که می‌خواهید دانلود «%1$s» را حذف کنید؟ فایل دانلودشده نیز حذف می‌شود.</string>
