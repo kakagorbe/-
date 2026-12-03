@@ -50,7 +50,10 @@ import com.example.R
 import com.example.ui.home.components.neonEdgeGlow
 import com.example.ui.home.components.rememberNeonPulseAlpha
 import com.example.ui.search.SearchViewMode
+import com.example.ui.theme.CutCornerShape
 import com.example.ui.theme.LocalMehrColors
+import com.example.ui.theme.glassBackdropBlur
+import com.example.ui.theme.isNeonTheme
 
 @Composable
 fun GlassSearchTopBar(
@@ -69,7 +72,12 @@ fun GlassSearchTopBar(
   val keyboardController = LocalSoftwareKeyboardController.current
   var isFocused by remember { mutableStateOf(false) }
   val pulseAlpha = rememberNeonPulseAlpha(minAlpha = 0.45f, maxAlpha = 0.90f)
-  val pillShape = RoundedCornerShape(100.dp)
+  // 1.0.20 (Neon): the search bar takes the 10px chamfer. The focus
+  // glow below takes the same shape automatically. Other themes keep
+  // the pill.
+  val pillShape =
+    if (isNeonTheme()) CutCornerShape(10.dp)
+    else RoundedCornerShape(100.dp)
 
   Row(
     modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -98,6 +106,9 @@ fun GlassSearchTopBar(
       modifier =
         Modifier.weight(1f)
           .heightIn(min = 52.dp)
+          // 1.0.20 (Glass): real 10dp backdrop blur, before the focus
+          // glow so the glow stays on top. No-op in other themes.
+          .glassBackdropBlur(shape = pillShape)
           .then(
             if (isFocused) {
               Modifier.neonEdgeGlow(
