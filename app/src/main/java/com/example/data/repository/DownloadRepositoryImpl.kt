@@ -11,12 +11,15 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.example.data.download.EpisodeDownloadWorker
+import com.example.data.download.exportToPublicDownloads
 import com.example.data.local.db.dao.DownloadDao
 import com.example.data.local.db.entity.DownloadItemEntity
 import com.example.data.remote.streaming.JsoupStreamingScraper
 import com.example.data.remote.streaming.StreamAudioType
 import com.example.data.remote.streaming.StreamLink
 import com.example.domain.model.Anime
+import com.example.domain.model.DownloadExportFailure
+import com.example.domain.model.DownloadExportResult
 import com.example.domain.model.DownloadItem
 import com.example.domain.model.DownloadStatus
 import com.example.domain.model.Episode
@@ -234,6 +237,27 @@ class DownloadRepositoryImpl(
         }
       } ?: 0L
     }.getOrDefault(0L)
+
+  /**
+   * 1.0.18: "Save to phone" — copies a completed download's file to the
+   * public Downloads folder. Only COMPLETED rows with a file still on
+   * disk qualify; anything else reports SOURCE_MISSING and the screen
+   * shows a short reason instead of pretending it worked. No active
+   * worker can be writing this file: a COMPLETED row has no worker (a
+   * re-download flips the row to DOWNLOADING first).
+   */
+  override suspend fun exportDownload(downloadId: String): DownloadExportResult =
+    withContext(Dispatchers.IO) {
+      val existing = runCatching { downloadDao.getById(downloadId) }.getOrNull()
+        ?: return@withContext DownloadExportResult.Failed(DownloadExportFailure.SOURCE_MISSING)
+      if (existing.status != DownloadStatus.COMPLETED.raw) {
+        return@withContext DownloadExportResult.Failed(DownloadExportFailure.SOURCE_MISSING)
+      }
+      val file =
+        existing.localFilePath?.let(::File)?.takeIf { it.exists() && it.isFile }
+          ?: return@withContext DownloadExportResult.Failed(DownloadExportFailure.SOURCE_MISSING)
+      exportToPublicDownloads(appContext, file)
+    }
 
   /**
    * Cancels the unique work for [downloadId] and waits (up to ~5s) until no
