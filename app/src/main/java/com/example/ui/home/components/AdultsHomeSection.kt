@@ -56,6 +56,10 @@ fun LazyListScope.AdultsHomeSection(
   onOpenAnimeDetails: (Anime, String) -> Unit,
   adultsTitle: String,
   adultsNewestTitle: String,
+  // 1.0.35: sex-video rows (18+ movies, six sources merged) — same
+  // password gate as the hentai rows above.
+  sexVideoTitle: String,
+  sexVideoNewestTitle: String,
   parallaxOffset: ParallaxOffset = ParallaxOffset(),
   sharedTransitionScope: SharedTransitionScope? = null,
   animatedVisibilityScope: AnimatedVisibilityScope? = null,
@@ -161,6 +165,42 @@ fun LazyListScope.AdultsHomeSection(
           },
         onAnimeClick = onOpenAnimeDetails,
       )
+      // 1.0.35: sex-video rows — rendered only when the sources
+      // actually returned videos (an empty row would look broken).
+      if (state.sexVideoTrending.isNotEmpty()) {
+        animePosterCarouselSection(
+          sectionKey = "sexvideo_trending",
+          title = sexVideoTitle,
+          items = state.sexVideoTrending,
+          maxItems = 30,
+          showEpisodeBadge = false,
+          parallaxOffset = parallaxOffset,
+          sharedTransitionScope = sharedTransitionScope,
+          animatedVisibilityScope = animatedVisibilityScope,
+          onSeeAllClick =
+            onOpenAdultsSection?.let { openSection ->
+              { openSection(SectionKind.SEXVIDEO_TRENDING) }
+            },
+          onAnimeClick = onOpenAnimeDetails,
+        )
+      }
+      if (state.sexVideoNewest.isNotEmpty()) {
+        animePosterCarouselSection(
+          sectionKey = "sexvideo_newest",
+          title = sexVideoNewestTitle,
+          items = state.sexVideoNewest,
+          maxItems = 30,
+          showEpisodeBadge = false,
+          parallaxOffset = parallaxOffset,
+          sharedTransitionScope = sharedTransitionScope,
+          animatedVisibilityScope = animatedVisibilityScope,
+          onSeeAllClick =
+            onOpenAdultsSection?.let { openSection ->
+              { openSection(SectionKind.SEXVIDEO_NEWEST) }
+            },
+          onAnimeClick = onOpenAnimeDetails,
+        )
+      }
     }
   }
 }
