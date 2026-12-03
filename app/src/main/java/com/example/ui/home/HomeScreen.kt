@@ -70,6 +70,7 @@ import com.example.domain.model.ContinueWatchingProgress
 import com.example.ui.components.MehrLottieEmptyState
 import com.example.ui.components.MehrLottieLoadingBadge
 import com.example.ui.home.components.AdultsHomeSection
+import com.example.ui.home.components.AdultsPasswordDialog
 import com.example.ui.home.components.AmbientHomeTopBar
 import com.example.ui.home.components.ContinueWatchingSection
 import com.example.ui.home.components.GenreChipsShimmerSkeleton
@@ -108,6 +109,8 @@ fun HomeScreen(
   val weeklyReleaseTitle = stringResource(R.string.section_weekly_release)
   val airingTitle = stringResource(R.string.section_airing)
   val completedTitle = stringResource(R.string.section_completed)
+  val adultsTitle = stringResource(R.string.section_adults)
+  val adultsNewestTitle = stringResource(R.string.adults_newest)
   val genreResultsPrefix = stringResource(R.string.genre_results_prefix)
   val selectedGenreLabel =
     uiState.selectedGenre.customLabel
@@ -479,18 +482,33 @@ fun HomeScreen(
                 AdultsHomeSection(
                   state = uiState,
                   onRefreshClick = { viewModel.onAdultsRefreshClicked() },
-                  onPasswordEntered = { password, repeatPassword ->
-                    viewModel.onAdultsPasswordEntered(password, repeatPassword)
-                  },
-                  onPasswordDismissed = { viewModel.onAdultsPasswordDialogDismissed() },
-                  onForgotPassword = { viewModel.onAdultsForgotPassword() },
                   onOpenAnimeDetails = onOpenAnimeDetails,
+                  adultsTitle = adultsTitle,
+                  adultsNewestTitle = adultsNewestTitle,
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
                 )
               }
             }
+          }
+
+          // 1.0.20b: adults password dialog — moved here from
+          // AdultsHomeSection (a LazyListScope extension cannot call a
+          // @Composable). Rendered in @Composable context, after the
+          // list; a dialog is a window, so its position in the
+          // composition does not move it on screen.
+          val adultsPasswordDialog = uiState.adultsPasswordDialog
+          if (adultsPasswordDialog != null) {
+            AdultsPasswordDialog(
+              mode = adultsPasswordDialog,
+              error = uiState.adultsPasswordError,
+              onConfirm = { password, repeatPassword ->
+                viewModel.onAdultsPasswordEntered(password, repeatPassword)
+              },
+              onDismiss = { viewModel.onAdultsPasswordDialogDismissed() },
+              onForgotPassword = { viewModel.onAdultsForgotPassword() },
+            )
           }
         }
       }
