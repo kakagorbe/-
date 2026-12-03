@@ -594,9 +594,11 @@
     <!-- 1.0.35: sex-video (18+ movies) -->
     <string name="sex_video_trending">فیلم‌های ۱۸+ پربازدید</string>
     <string name="sex_video_newest">تازه‌ترین فیلم‌های ۱۸+</string>
+    <string name="sex_video_full_video">full video 18+</string>
     <string name="adult_search_tab_hentai">هنتای</string>
     <string name="adult_search_tab_sex_video">فیلم ۱۸+</string>
     <string name="adult_search_filter_country">کشور</string>
     <string name="adult_search_filter_country_search_hint">جستجوی کشور…</string>
+    <string name="adult_search_filter_source">منبع</string>
     <string name="adult_search_no_countries">کشوری پیدا نشد</string>
 </resources>
