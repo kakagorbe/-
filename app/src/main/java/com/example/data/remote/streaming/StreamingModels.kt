@@ -98,6 +98,15 @@ enum class StreamingSource(
     persianName = "بزرگسالان",
     baseUrl = "https://xhamster.com",
     priority = 14,
+  ),
+  // 1.0.39: HQPorner — 4th in the sex-video order (after Eporner,
+  // before XVideos), but priority 15: priorities are only the
+  // failure-text order and must never be renumbered (the sex-video
+  // order comes from SexVideoSource.entries, not from here).
+  HQPORNER(
+    persianName = "بزرگسالان",
+    baseUrl = "https://hqporner.com",
+    priority = 15,
   );
 
   companion object {
