@@ -19,12 +19,15 @@ package com.example.data.remote.streaming
 object SourceIds {
   const val FILMJOO_BASE = 1_000_000
   const val BOLBOL_BASE = 2_000_000
+  const val HANIME_BASE = 3_000_000
 
   fun filmjooDomainId(mediaId: Int): Int = -(FILMJOO_BASE + mediaId)
 
   fun bolbolDomainId(postId: Int): Int = -(BOLBOL_BASE + postId)
 
   fun animexDomainId(animexId: Int): Int = -animexId
+
+  fun hanimeDomainId(hanimeId: Int): Int = -(HANIME_BASE + hanimeId)
 
   /** Inverse of [filmjooDomainId], or null when [domainId] is not a Filmjoo id. */
   fun filmjooMediaId(domainId: Int): Int? =
@@ -38,10 +41,15 @@ object SourceIds {
   fun animexId(domainId: Int): Int? =
     if (domainId in -999_999..-1) -domainId else null
 
+  /** Inverse of [hanimeDomainId], or null when [domainId] is not a Hanime id. */
+  fun hanimeId(domainId: Int): Int? =
+    if (domainId in -3_999_999..-3_000_001) -domainId - HANIME_BASE else null
+
   enum class SourceKind {
     FILMJOO,
     BOLBOL_JAN,
     ANIMEX,
+    HANIME,
     LEGACY_ANILIST,
   }
 
@@ -55,6 +63,7 @@ object SourceIds {
       domainId > 0 -> SourceKind.LEGACY_ANILIST
       filmjooMediaId(domainId) != null -> SourceKind.FILMJOO
       bolbolPostId(domainId) != null -> SourceKind.BOLBOL_JAN
+      hanimeId(domainId) != null -> SourceKind.HANIME
       animexId(domainId) != null -> SourceKind.ANIMEX
       else -> null
     }
