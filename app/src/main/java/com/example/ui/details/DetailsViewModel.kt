@@ -21,6 +21,7 @@ import com.example.domain.repository.AnimeRepository
 import com.example.domain.repository.DownloadRepository
 import com.example.domain.repository.EpisodeProgress
 import com.example.domain.repository.LibraryRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -91,7 +92,22 @@ class DetailsViewModel(
       viewModelScope.launch {
         _uiState.value = DetailsUiState.Loading
 
-        when (val result = animeRepository.getAnimeDetails(animeId, forceRefresh = forceRefresh)) {
+        // 1.0.30: a throw from the details load used to kill this
+        // coroutine and crash the app — normal and adult titles alike,
+        // both go through this same load (the related load below was
+        // guarded the same way). A throw now shows the generic error
+        // state instead; the crash itself is still recorded by
+        // CrashLogger, so the exact cause is no longer lost.
+        val result =
+          try {
+            animeRepository.getAnimeDetails(animeId, forceRefresh = forceRefresh)
+          } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            _uiState.value = DetailsUiState.Error(NetworkFailure.Unknown(t).persianMessage)
+            return@launch
+          }
+
+        when (result) {
           is NetworkResult.Error -> {
             _uiState.value = DetailsUiState.Error(result.failure.persianMessage)
           }
@@ -110,27 +126,36 @@ class DetailsViewModel(
             // simply stays hidden). Adults get an empty list from
             // the repository itself (Hanime ids), so no special
             // casing is needed here.
-            val related =
-              when (val relatedResult = animeRepository.getRelatedAnime(animeId)) {
-                is NetworkResult.Success -> relatedResult.data
-                is NetworkResult.Error -> emptyList()
+            // 1.0.30: a THROW here (a source client, a parse, a
+            // weird title — cleanTitle is a TitleCleaner getter) used
+            // to kill this coroutine and crash the app; the Error
+            // result above only covers failures the repository
+            // returns. Any throw now yields an empty related list,
+            // exactly like a returned Error.
+            val relations: List<RelatedAnime> =
+              try {
+                val loaded =
+                  when (val relatedResult = animeRepository.getRelatedAnime(animeId)) {
+                    is NetworkResult.Success -> relatedResult.data
+                    is NetworkResult.Error -> emptyList()
+                  }
+                loaded.map { relatedAnime ->
+                  RelatedAnime(
+                    id = relatedAnime.id,
+                    relationType = "RELATED",
+                    relationLabelRes = R.string.related_titles,
+                    title = relatedAnime.cleanTitle,
+                    coverImageUrl = relatedAnime.coverImageUrl,
+                    format = relatedAnime.format,
+                    episodesCount = relatedAnime.episodesCount,
+                    seasonYear = relatedAnime.seasonYear,
+                  )
+                }
+              } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                emptyList()
               }
-            val anime =
-              result.data.copy(
-                relations =
-                  related.map { relatedAnime ->
-                    RelatedAnime(
-                      id = relatedAnime.id,
-                      relationType = "RELATED",
-                      relationLabelRes = R.string.related_titles,
-                      title = relatedAnime.cleanTitle,
-                      coverImageUrl = relatedAnime.coverImageUrl,
-                      format = relatedAnime.format,
-                      episodesCount = relatedAnime.episodesCount,
-                      seasonYear = relatedAnime.seasonYear,
-                    )
-                  },
-              )
+            val anime = result.data.copy(relations = relations)
             // M-P1: season tabs are derived from this anime's relations, so they
             // must be rebuilt for every anime, not reused from a previous one.
             cachedSeasonTabs = buildSeasonTabs(anime)
