@@ -3,6 +3,8 @@ package com.example.ui.search
 import androidx.annotation.StringRes
 import com.example.R
 import com.example.domain.model.Anime
+import com.example.ui.home.AnimeCountryOption
+import com.example.ui.home.AnimeGenreOption
 import com.example.ui.navigation.SearchPreset
 import java.util.Calendar
 
@@ -48,7 +50,34 @@ data class SearchUiState(
   val selectedFilter: SearchFilterChip = SearchFilterChip.ALL,
   val selectedStatus: SearchStatusFilter = SearchStatusFilter.ALL,
   val selectedYear: Int? = null,
-  val isAdvancedFiltersExpanded: Boolean = false,
+  // 1.0.23: the filter bottom sheet (sample A — bottom sheet, picked by
+  // the user) replaces the inline advanced-filters panel: genre +
+  // country + status + year live in the sheet, as draft until Apply.
+  // The Tune icon opens the sheet; the badge counts all four groups.
+  val isFilterSheetOpen: Boolean = false,
+  // 1.0.23: genre list — the live Animex list when it lands (same
+  // source as Browse), the static list until then. The "All" option
+  // (genreName == null) is never offered in the sheet: multi-select
+  // with Apply/Reset has no use for it.
+  val availableGenres: List<AnimeGenreOption> = AnimeGenreOption.defaultGenres,
+  // 1.0.23: country list — the animex WP taxonomy (same source as
+  // Browse); no static fallback exists, so the country group stays
+  // hidden until it lands.
+  val availableCountries: List<AnimeCountryOption> = emptyList(),
+  // 1.0.23: applied genre + country filters (multi-select, AND).
+  // Genre: an item must carry ALL selected genres. Country: an item
+  // must carry one of the selected countries. Both follow the
+  // seasonYear rule (see SearchViewModel.applyFilter): an item that
+  // carries no data for a field passes that field through instead of
+  // being dropped for data it never had.
+  val selectedGenres: Set<AnimeGenreOption> = emptySet(),
+  val selectedCountries: Set<AnimeCountryOption> = emptySet(),
+  // 1.0.23: draft selections inside the sheet — Apply copies them to
+  // the applied sets above; Cancel/dismiss throws them away.
+  val draftGenres: Set<AnimeGenreOption> = emptySet(),
+  val draftCountries: Set<AnimeCountryOption> = emptySet(),
+  val draftStatus: SearchStatusFilter = SearchStatusFilter.ALL,
+  val draftYear: Int? = null,
   val activePreset: SearchPreset = SearchPreset.TRENDING,
   val activeGenre: String = "",
   val activeGenreLabel: String = "",
@@ -62,7 +91,9 @@ data class SearchUiState(
 ) {
   val activeAdvancedFilterCount: Int
     get() =
-      (if (selectedStatus != SearchStatusFilter.ALL) 1 else 0) +
+      selectedGenres.size +
+        selectedCountries.size +
+        (if (selectedStatus != SearchStatusFilter.ALL) 1 else 0) +
         (if (selectedYear != null) 1 else 0)
 
   companion object {
