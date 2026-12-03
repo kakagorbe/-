@@ -26,6 +26,16 @@ enum class StreamingSource(
     // downloads over mobile data without a VPN.
     baseUrl = "https://animex.pro",
     priority = 3,
+  ),
+  HANIME(
+    persianName = "بزرگسالان",
+    baseUrl = "https://hanime.tv",
+    priority = 4,
+  ),
+  WATCHHENTAI(
+    persianName = "بزرگسالان",
+    baseUrl = "https://watchhentai.net",
+    priority = 5,
   );
 
   companion object {
