@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,7 +86,11 @@ import com.example.ui.search.SearchScreen
 import com.example.ui.search.SearchViewModel
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.SettingsViewModel
+import com.example.ui.theme.LocalGlassHazeState
 import com.example.ui.theme.LocalMehrColors
+import com.example.ui.theme.ThemeScreenOverlays
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
@@ -234,7 +239,18 @@ fun MainShell(
   val effectiveQualityLabel =
     if (settings.dataSaverEnabled) "480p" else settings.defaultQuality.label
 
+  // 1.0.20 (Glass — true blur): one Haze state for the whole shell. The
+  // source is the NavHost content (the screens); the effects are the
+  // floating pill nav + the glass cards inside the screens. In any other
+  // theme the state stays unprovided (null) and every glass modifier is
+  // a no-op. rememberHazeState() itself is cheap (no layers until used).
+  val isGlassTheme = settings.themeMode == AppThemeMode.GLASS_LIGHT
+  val glassHazeState = rememberHazeState()
+
   Box(modifier = modifier.fillMaxSize()) {
+    CompositionLocalProvider(
+      LocalGlassHazeState provides if (isGlassTheme) glassHazeState else null
+    ) {
     Scaffold(
       modifier =
         Modifier.fillMaxSize().drawBehind {
@@ -274,7 +290,24 @@ fun MainShell(
         }
       },
     ) { innerPadding ->
-      SharedTransitionLayout(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+      // 1.0.20 (Glass): the content runs under the floating pill nav
+      // (no bottom padding) so the nav actually has scrolling content
+      // behind it to blur, and the whole NavHost is the Haze source for
+      // the nav + the glass cards. In other themes the padding is
+      // exactly as before.
+      SharedTransitionLayout(
+        modifier =
+          Modifier.fillMaxSize()
+            .padding(
+              top = innerPadding.calculateTopPadding(),
+              bottom =
+                if (isGlassTheme) 0.dp else innerPadding.calculateBottomPadding(),
+            )
+            .then(
+              if (isGlassTheme) Modifier.hazeSource(state = glassHazeState)
+              else Modifier
+            )
+      ) {
         NavHost(
           navController = navController,
           startDestination = MehrRoutes.HOME,
@@ -476,6 +509,15 @@ fun MainShell(
         }
       }
     }
+    }
+
+    // 1.0.20 (Neon/Manga/Royal): full-screen sample overlays — Neon
+    // scanlines, Manga halftone, double-gold screen frame. Plain
+    // Boxes: they never take taps (content underneath stays
+    // clickable) and sit above the screens but below the splash
+    // overlay and any dialog/menu (separate windows). No-op in
+    // every other theme.
+    ThemeScreenOverlays()
 
     // 1.0.5 (group H): splash shortened from 2s to ~1.2s (750ms hold + 450ms
     // exit); intro tweens scaled down to match so the animation still
