@@ -845,9 +845,11 @@ class AnimexApiClient(
         // even though it was perfectly usable.
         if (source.has("access") && source.optString("access") != "free") continue
         if (source.optBoolean("locked", false)) continue
-        val quality = source.optString("resolution").takeIf { it.isNotBlank() }
-          ?: source.optString("label").takeIf { it.isNotBlank() }
-          ?: "standard"
+        // 1.0.16: the resolution (or label) as reported, canonicalised;
+        // "" when the source says nothing usable — never a guessed label.
+        val quality =
+          normalizeQualityLabel(source.optString("resolution"))
+            .ifBlank { normalizeQualityLabel(source.optString("label")) }
         val episodes = source.optJSONArray("episodes") ?: JSONArray()
         for (j in 0 until episodes.length()) {
           val ep = episodes.optJSONObject(j) ?: continue
