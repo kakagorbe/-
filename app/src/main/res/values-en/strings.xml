@@ -474,6 +474,9 @@
     <string name="details_report_broken_link_done">Report saved.</string>
     <string name="details_report_broken_link_failed">Could not save the report; please try again.</string>
     <string name="details_download_quality_title">Download quality</string>
+    <string name="details_download_menu_method_title">Download method</string>
+    <string name="details_download_menu_internal_title">In-app download</string>
+    <string name="details_download_menu_internal_subtitle">Download with the app itself</string>
     <string name="action_download">Download</string>
 
     <!-- 1.0.5: playback skip (E), search/browse (F), library/details (G), playback sources (H) -->
