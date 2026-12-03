@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -44,6 +45,7 @@ import com.example.LocaleHelper
 import com.example.R
 import com.example.data.local.SettingsDataStoreRepository
 import com.example.data.local.db.MehrAnimeDatabase
+import com.example.data.download.detectContainerOf
 import com.example.data.local.db.dao.DownloadDao
 import com.example.data.remote.common.NetworkModule
 import com.example.data.remote.aniskip.AniSkipApiClient
@@ -80,6 +82,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import okhttp3.Request
 
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
@@ -665,7 +669,7 @@ class PlayerActivity : ComponentActivity() {
         PlayerQualityOption(
           url = url,
           qualityLabel =
-            labels.getOrNull(idx).orEmpty().ifBlank { getString(R.string.player_quality_standard) },
+            labels.getOrNull(idx).orEmpty().ifBlank { getString(R.string.player_quality_unknown) },
           referer = referers.getOrNull(idx).orEmpty(),
           userAgent =
             userAgents.getOrNull(idx).orEmpty().ifBlank { JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT },
@@ -1095,12 +1099,25 @@ class PlayerActivity : ComponentActivity() {
     }
   }
 
-  // ---- External player (1.0.5) -----------------------------------------
-  // Hands the current stream to another video app through ACTION_VIEW +
+  // ---- External player (1.0.5, reworked 1.0.16) -------------------------
+  // Hands the current episode to another video app through ACTION_VIEW +
   // a system chooser, so MX Player / VLC / mpv-android (or any video
   // app) can play it. The in-app player pauses itself via onPause when
   // the external app comes to the foreground, so nothing keeps playing
   // behind it; returning here resumes from the saved position as usual.
+  //
+  // 1.0.16 — the LOCAL downloaded file comes first. The subtitle (and
+  // every audio track) is already inside the file — Filmjoo and animex
+  // files are mkv with an embedded subtitle track — so MX Player only
+  // has to be handed the file itself; its own subtitle/audio menus then
+  // work (toggle, colour, delay, track switching are MX's UI). The
+  // download is a byte copy, so no audio track is ever stripped or
+  // downmixed; a file with a single audio track (every Filmjoo file)
+  // simply has nothing to switch — that is the source's file, not a
+  // missing feature. There is NO intent extra that pre-selects an audio
+  // track in MX (verified against MX's official intent doc,
+  // sites.google.com/site/mxvpen/api, 2026-12-03): the user switches
+  // audio inside MX.
   //
   // Extras sent (verified against the players' own intent docs):
   // - "title" (String): "$animeTitle - $episodeTitle" — all three read it.
@@ -1109,63 +1126,145 @@ class PlayerActivity : ComponentActivity() {
   //   key, so VLC starts from the beginning instead (the user can seek
   //   there). One key cannot carry both types, and Int honours two of
   //   the three players.
-  // - Subtitles: sent when the selected quality carries a subtitle URL
-  //   (1.0.10, #10 — WIRED now). MX Player and mpv-android take "subs"
-  //   (Uri[]) + "subs.enable" (Uri[], the ones shown immediately) +
-  //   "subs.name" (String[]); VLC takes "subtitles_location" (String,
-  //   path of the subtitle file). The URL arrives on
-  //   PlayerQualityOption.subtitleUrl from StreamLink.subtitleUrl
-  //   (Filmjoo links carry subtitle_url); Animex/Bolbol links pass null
-  //   and this branch stays skipped, as before. Before 1.0.10 the
-  //   branch was dead and was removed in 1.0.6 — it could never run,
-  //   because no subtitle URL reached the player layer.
+  // - Subtitles: for a LOCAL file there are no "subs" extras — the track
+  //   is inside the file. For a stream, "subs" is only sent when the
+  //   selected quality carries a separate subtitle URL (Filmjoo, rarely;
+  //   the live API returns an empty subtitle_url for the titles
+  //   checked), and then only as a LOCAL FileProvider Uri: MX ignores a
+  //   remote http Uri in "subs" (that is why the subtitle never showed
+  //   before 1.0.16). MX Player and mpv-android take "subs" (Uri[]) +
+  //   "subs.enable" (Uri[], the ones shown immediately — a Uri array,
+  //   NOT a boolean) + "subs.name" (String[]) + "subs.filename"
+  //   (String[]); VLC takes "subtitles_location" (String, the remote
+  //   URL, kept from 1.0.10).
   // - Headers are NOT sent: no documented extra carries Referer /
   //   User-Agent to MX Player, VLC or mpv-android. Links that only
   //   work with the in-app headers may therefore fail outside — the
   //   tokenised direct links used here normally do not need them.
-  // - MIME type: HLS playlists go as "application/x-mpegURL", .mkv as
-  //   "video/x-matroska", everything else as "video/*" (the chooser
-  //   then offers every video app, not just the ones above).
+  // - MIME type: HLS playlists go as "application/x-mpegURL"; the
+  //   container the source really serves decides the rest — Filmjoo and
+  //   animex serve mkv bytes behind a .mp4-looking URL, so they go as
+  //   "video/x-matroska"; Bolbol serves real mp4. ("video/*" on an mkv
+  //   stream hid the embedded subtitle track from MX before 1.0.16.)
   private fun openWithExternalPlayer(subtitleUrl: String? = null) {
-    val option = qualityOptions.getOrNull(selectedQualityIndexState) ?: return
-    val videoUri = Uri.parse(option.url)
-    val mimeType =
-      when {
-        option.url.contains(".m3u8", ignoreCase = true) -> "application/x-mpegURL"
-        option.url.contains(".mkv", ignoreCase = true) -> "video/x-matroska"
-        else -> "video/*"
-      }
-    val positionMs =
-      if (::exoPlayer.isInitialized) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
-    val intent =
-      Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(videoUri, mimeType)
-        putExtra("title", "$animeTitle - $episodeTitle")
-        putExtra("position", positionMs.toInt())
-        // 1.0.10 (#10): subtitles, only when the selected quality carries
-        // a URL (Filmjoo); null (Animex/Bolbol/local file) skips this.
+    // 1.0.16: the work runs in a coroutine — the local-file lookup is a
+    // Room call and a separate subtitle file (streaming case) is fetched
+    // over the network; neither may run on the main thread.
+    lifecycleScope.launch {
+      val option = qualityOptions.getOrNull(selectedQualityIndexState)
+      val positionMs =
+        if (::exoPlayer.isInitialized) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
+      val title = "$animeTitle - $episodeTitle"
+
+      // The downloaded file for this episode, when it exists and is the
+      // same quality as the one playing. The download id is per episode
+      // + audio type (no quality in it), so a 480p file must never stand
+      // in for a 1080p stream; a file that is already playing is its own
+      // option (its URL starts with "file:"), so it always qualifies.
+      val downloadId = "${animeId}_ep_${episodeNumber}_${audioType.name}"
+      val downloaded = runCatching { downloadDao.getById(downloadId) }.getOrNull()
+      val localFile =
+        downloaded?.localFilePath?.let(::File)?.takeIf { it.exists() }
+          ?.takeIf { downloaded.status == DownloadStatus.COMPLETED.raw }
+          ?.takeIf {
+            option == null || option.url.startsWith("file:") ||
+              downloaded.qualityLabel == option.qualityLabel
+          }
+
+      val intent = Intent(Intent.ACTION_VIEW)
+      if (localFile != null) {
+        // Local file: the container is sniffed from the file's own
+        // bytes, not its name — a .mp4 name on mkv bytes (downloads
+        // finished before 1.0.16) must not mislead the MIME type.
+        val container = detectContainerOf(localFile)
+        val uri = FileProvider.getUriForFile(
+          this@PlayerActivity,
+          "$packageName.fileprovider",
+          localFile,
+        )
+        intent.setDataAndType(uri, container?.mimeType ?: "video/*")
+        // No "subs" extras: the subtitle track is inside the file.
+      } else if (option != null) {
+        // Streaming: hand over the remote URL with the MIME of the
+        // container the source really serves (see the KDoc above).
+        val mimeType =
+          when {
+            option.url.contains(".m3u8", ignoreCase = true) -> MimeTypes.APPLICATION_M3U8
+            currentSource == StreamingSource.BOLBOL_JAN -> "video/mp4"
+            option.url.contains(".mkv", ignoreCase = true) -> "video/x-matroska"
+            currentSource == StreamingSource.FILMJOO ||
+              currentSource == StreamingSource.ANIMEX -> "video/x-matroska"
+            else -> "video/*"
+          }
+        intent.setDataAndType(Uri.parse(option.url), mimeType)
+        // A separate subtitle file is downloaded to the app cache first
+        // and handed over as a LOCAL FileProvider Uri (see the KDoc).
         if (!subtitleUrl.isNullOrBlank()) {
-          val subtitleUri = Uri.parse(subtitleUrl)
-          putExtra("subs", arrayOf(subtitleUri))
-          putExtra("subs.enable", arrayOf(subtitleUri))
-          putExtra("subs.name", arrayOf("$animeTitle - $episodeTitle"))
-          putExtra("subtitles_location", subtitleUrl)
+          downloadSubtitleToCache(subtitleUrl)?.let { (uri, fileName) ->
+            intent.putExtra("subs", arrayOf(uri))
+            intent.putExtra("subs.enable", arrayOf(uri))
+            intent.putExtra("subs.name", arrayOf(getString(R.string.badge_persian_sub)))
+            intent.putExtra("subs.filename", arrayOf(fileName))
+          }
+          // VLC's own extra (kept from 1.0.10): the remote URL.
+          intent.putExtra("subtitles_location", subtitleUrl)
         }
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      } else {
+        return@launch
       }
-    try {
-      startActivity(
-        Intent.createChooser(intent, getString(R.string.player_external_player))
-      )
-    } catch (e: ActivityNotFoundException) {
-      // No video app installed at all (the chooser itself throws):
-      // same toast path as the other player failures.
-      Toast.makeText(
-        this,
-        getString(R.string.player_external_player_not_found),
-        Toast.LENGTH_SHORT,
-      ).show()
+
+      intent.putExtra("title", title)
+      intent.putExtra("position", positionMs.toInt())
+      intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      try {
+        startActivity(
+          Intent.createChooser(intent, getString(R.string.player_external_player))
+        )
+      } catch (e: ActivityNotFoundException) {
+        // No video app installed at all (the chooser itself throws):
+        // same toast path as the other player failures.
+        Toast.makeText(
+          this@PlayerActivity,
+          getString(R.string.player_external_player_not_found),
+          Toast.LENGTH_SHORT,
+        ).show()
+      }
     }
+  }
+
+  /**
+   * 1.0.16: downloads a separate subtitle file (only Filmjoo ever sends
+   * one) into the app cache and returns its FileProvider Uri + file
+   * name, or null on any failure. MX Player ignores a remote http Uri
+   * in the "subs" extra, so the file must be local. Never throws and
+   * never blocks playback: a failure just means no subtitle extra is
+   * sent. The cache file is private to the app (never shown to the
+   * user as a sidecar .srt next to the video).
+   */
+  private suspend fun downloadSubtitleToCache(subtitleUrl: String): Pair<Uri, String>? {
+    return runCatching {
+      withContext(Dispatchers.IO) {
+        val rawName = subtitleUrl.substringAfterLast('/').substringBefore('?')
+        val fileName = rawName
+          .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+          .takeIf { it.contains('.') } ?: "subtitle.srt"
+        val dir = File(cacheDir, "subtitles").apply { mkdirs() }
+        val file = File(dir, fileName)
+        val request = Request.Builder().url(subtitleUrl).build()
+        NetworkModule.provideStreamingOkHttpClient().newCall(request).execute().use { response ->
+          if (!response.isSuccessful) return@withContext null
+          val body = response.body ?: return@withContext null
+          file.outputStream().use { out -> body.byteStream().copyTo(out) }
+        }
+        if (!file.exists() || file.length() == 0L) return@withContext null
+        val uri = FileProvider.getUriForFile(
+          this@PlayerActivity,
+          "$packageName.fileprovider",
+          file,
+        )
+        uri to fileName
+      }
+    }.getOrNull()
   }
 
   private fun applyBrightness(value: Float) {
