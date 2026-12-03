@@ -35,6 +35,27 @@ enum class StreamingSource(
 }
 
 /**
+ * 1.0.16: canonicalises a source-reported quality string to the one
+ * true label the UI shows ("1080P" / "1080" become "1080p", "2160" /
+ * "4k" become "4K", …). A source that says nothing usable yields ""
+ * (unknown) — NEVER a guessed label: the old "standard" fallback
+ * pretended a quality the file might not have. Callers display "" as
+ * R.string.player_quality_unknown, and the download worker replaces it
+ * with the probed real quality once the file is on disk.
+ */
+fun normalizeQualityLabel(raw: String?): String {
+  val text = raw?.trim().orEmpty()
+  return when {
+    text.contains("2160", ignoreCase = true) || text.contains("4k", ignoreCase = true) -> "4K"
+    text.contains("1080") -> "1080p"
+    text.contains("720") -> "720p"
+    text.contains("480") -> "480p"
+    text.contains("360") -> "360p"
+    else -> ""
+  }
+}
+
+/**
  * Audio type of a stream link.
  *
  * 1.0.2: Persian dub was removed from the app entirely — the data layer only
