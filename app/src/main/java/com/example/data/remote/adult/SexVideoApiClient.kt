@@ -58,7 +58,7 @@ import org.jsoup.Jsoup
  *    (no verified browse page: `/new/1/` 404s).
  * 6. xHamster — HTML + embedded JSON: search `/search/<q>` and
  *    `/newest` pages carry `videoThumbProps` video objects (id,
- *    duration, created, title, pageURL, thumbURL, views); video page
+ *    duration, created, title, pageURL, thumbURL, imageURL, views); video page
  *    carries direct `480p.h264.mp4` (+ HLS manifest fallback).
  *
  * DROPPED after live probing (never shipped broken): YouPorn API
@@ -614,13 +614,14 @@ class SexVideoApiClient(
           arr.optJSONObject(j)?.optString("tag_name")?.takeIf { it.isNotBlank() }?.let { tags.add(it) }
         }
       }
+      val defaultThumb = video.optString("default_thumb").takeIf { it.isNotBlank() }
       out.add(
         SexVideoItem(
           source = SexVideoSource.REDTUBE,
           rawId = videoId,
           title = title,
           pageUrl = url,
-          thumbUrl = video.optString("default_thumb").takeIf { it.isNotBlank() },
+          thumbUrl = redTubeBigThumb(video, defaultThumb) ?: defaultThumb,
           durationSeconds = parseDuration(video.optString("duration")),
           views = video.optLong("views", 0L),
           ratingPercent = video.optString("rating").toDoubleOrNull()?.toInt(),
@@ -630,6 +631,30 @@ class SexVideoApiClient(
       )
     }
     return out
+  }
+
+  /**
+   * 1.0.38: `default_thumb` is only 180x135. `thumbs[]` carries the
+   * same 16 frames in 5 sizes; `big` is 432x324. Return the `big`
+   * entry whose frame number matches `default_thumb`'s trailing
+   * frame number, so the poster is the same scene, just bigger.
+   * Frame-0 defaults have no same-frame `big` (`thumbs[]` is frames
+   * 1-16): those keep the 180x135 default rather than showing a
+   * different scene's frame 1.
+   */
+  private fun redTubeBigThumb(video: JSONObject, defaultThumb: String?): String? {
+    if (defaultThumb.isNullOrBlank() || !defaultThumb.endsWith(".jpg")) return null
+    val frame = defaultThumb.substringBeforeLast(".jpg").takeLastWhile { it.isDigit() }
+    if (frame.isBlank() || frame == "0") return null
+    val thumbs = video.optJSONArray("thumbs") ?: return null
+    for (i in 0 until thumbs.length()) {
+      val entry = thumbs.optJSONObject(i) ?: continue
+      if (entry.optString("size") != "big") continue
+      val src = entry.optString("src").takeIf { it.isNotBlank() } ?: continue
+      if (!src.endsWith(".jpg")) continue
+      if (src.substringBeforeLast(".jpg").takeLastWhile { it.isDigit() } == frame) return src
+    }
+    return null
   }
 
   private suspend fun redTubeVideoLinks(item: SexVideoItem): List<SexVideoLink> {
@@ -825,7 +850,7 @@ class SexVideoApiClient(
           rawId = rawId,
           title = title,
           pageUrl = pageUrl,
-          thumbUrl = thumb?.takeIf { !it.contains("lightbox-blank") },
+          thumbUrl = thumb?.takeIf { !it.contains("lightbox-blank") }?.let { upgradeXVideosThumb(it) },
           durationSeconds = parseDuration(durationText),
           views = parseCompactCount(metadataText),
           ratingPercent = null,
@@ -836,6 +861,17 @@ class SexVideoApiClient(
     }
     return byUrl.values.toList()
   }
+
+  /**
+   * 1.0.38: XVideos/XNXX card thumbs are `_t.jpg` (600x337); the
+   * same frame exists as `_p.jpg` (1280x720). Only rewrite URLs
+   * that actually end in `_t.jpg`; anything else is left alone.
+   * `_p` 404s for ~1 in 8 XVideos and ~1 in 2 XNXX thumbs, so the
+   * Coil interceptor in CoilImageConfig retries a failed `_p.jpg`
+   * with the `_t.jpg` URL — never ship `_p` without that fallback.
+   */
+  private fun upgradeXVideosThumb(url: String): String =
+    if (url.endsWith("_t.jpg")) url.removeSuffix("_t.jpg") + "_p.jpg" else url
 
   private suspend fun xVideosVideoLinks(pageUrl: String): List<SexVideoLink> {
     val html = fetchText(pageUrl)
@@ -902,7 +938,7 @@ class SexVideoApiClient(
     val out = LinkedHashMap<String, SexVideoItem>()
     val objRegex =
       Regex(
-        "\"id\":(\\d+),\"duration\":(\\d+),\"created\":(\\d+),\"title\":\"((?:[^\"\\\\]|\\\\.)*)\",\"thumbId\":\\d+,\"videoType\":\"video\",\"pageURL\":\"(https://xhamster\\.com/videos/[^\"]+)\",\"thumbURL\":\"([^\"]+)\"",
+        "\"id\":(\\d+),\"duration\":(\\d+),\"created\":(\\d+),\"title\":\"((?:[^\"\\\\]|\\\\.)*)\",\"thumbId\":\\d+,\"videoType\":\"video\",\"pageURL\":\"(https://xhamster\\.com/videos/[^\"]+)\",\"thumbURL\":\"([^\"]+)\"(?:,\"imageURL\":\"([^\"]+)\")?",
       )
     for (match in objRegex.findAll(html)) {
       val pageUrl = match.groupValues[5]
@@ -912,7 +948,12 @@ class SexVideoApiClient(
           rawId = match.groupValues[1],
           title = jsonUnescape(match.groupValues[4]),
           pageUrl = pageUrl,
-          thumbUrl = match.groupValues[6].takeIf { it.isNotBlank() },
+          thumbUrl =
+            xHamsterThumbUrl(
+              thumbUrl = match.groupValues[6].takeIf { it.isNotBlank() },
+              imageUrl = match.groupValues[7].takeIf { it.isNotBlank() },
+              createdUnix = match.groupValues[3].toLongOrNull(),
+            ),
           durationSeconds = match.groupValues[2].toIntOrNull(),
           views = 0L,
           ratingPercent = null,
@@ -930,18 +971,44 @@ class SexVideoApiClient(
     val title = obj.optString("title").trim()
     val id = obj.optString("id").trim()
     if (pageUrl.isBlank() || title.isBlank() || id.isBlank()) return null
+    val created = obj.optLong("created", 0L).takeIf { it > 0 }
     return SexVideoItem(
       source = SexVideoSource.XHAMSTER,
       rawId = id,
       title = title,
       pageUrl = pageUrl,
-      thumbUrl = obj.optString("thumbURL").takeIf { it.isNotBlank() },
+      thumbUrl =
+        xHamsterThumbUrl(
+          thumbUrl = obj.optString("thumbURL").takeIf { it.isNotBlank() },
+          imageUrl = obj.optString("imageURL").takeIf { it.isNotBlank() },
+          createdUnix = created,
+        ),
       durationSeconds = obj.optInt("duration", 0).takeIf { it > 0 },
       views = obj.optLong("views", 0L),
       ratingPercent = null,
-      publishedAtUnix = obj.optLong("created", 0L).takeIf { it > 0 },
+      publishedAtUnix = created,
       tags = emptyList(),
     )
+  }
+
+  /**
+   * 1.0.38: `imageURL` is the site's own og:image at 1280x720, vs
+   * `thumbURL` at 526x298 — but for old/low-res videos `imageURL`
+   * can be SMALLER than `thumbURL` (2013-2015 uploads measured
+   * smaller). Trust it only for recent videos (created >= 2019-01-01);
+   * older or undated videos keep `thumbURL`.
+   */
+  private fun xHamsterThumbUrl(
+    thumbUrl: String?,
+    imageUrl: String?,
+    createdUnix: Long?,
+  ): String? {
+    if (imageUrl != null && createdUnix != null &&
+      createdUnix >= XHAMSTER_IMAGE_URL_MIN_CREATED_UNIX
+    ) {
+      return imageUrl
+    }
+    return thumbUrl
   }
 
   private suspend fun xHamsterVideoLinks(pageUrl: String): List<SexVideoLink> {
@@ -1118,6 +1185,10 @@ class SexVideoApiClient(
     // App-wide adult cap (same as Hanime/HentaiMama): nothing above
     // 720p is ever offered.
     const val MAX_ADULT_HEIGHT = 720
+    // 1.0.38: xHamster `imageURL` is only trusted for videos created
+    // on/after 2019-01-01 (Unix 1546300800) — older uploads can have
+    // a smaller `imageURL` than `thumbURL`.
+    const val XHAMSTER_IMAGE_URL_MIN_CREATED_UNIX = 1_546_300_800L
     // 1.0.36: the old 150-result search cap is gone — search pages
     // endlessly while SexVideoPage.hasMore is true.
     const val FEED_SIZE = 30
