@@ -154,6 +154,11 @@ class SettingsViewModel(
     viewModelScope.launch { settingsRepository.updatePlaybackSource3Enabled(enabled) }
   }
 
+  // 1.0.25: source 4 = AniVault.
+  fun setPlaybackSource4Enabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepository.updatePlaybackSource4Enabled(enabled) }
+  }
+
   @OptIn(ExperimentalCoilApi::class)
   fun clearImageCache() {
     viewModelScope.launch {
@@ -201,7 +206,7 @@ class SettingsViewModel(
   }
 
   /**
-   * 1.0.4: probes the info server + the 3 playback servers in parallel
+   * 1.0.4: probes the info server + the 4 playback servers in parallel
    * (see ConnectivityProbe). A second tap while a test is running is
    * ignored. Previous results stay visible until the new ones arrive.
    */
