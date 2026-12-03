@@ -45,6 +45,19 @@ interface AnimeRepository {
     val newest: List<Anime> = emptyList(),
   )
 
+  /**
+   * 1.0.23: adults search — client-side search over the live Hanime
+   * catalog (name query + genre filter, AND). See
+   * [com.example.data.remote.adult.AdultResolver.searchCatalog]:
+   * results are real catalog titles only, genre counts cover the
+   * whole catalog, and nothing is invented. Manual-only: called only
+   * after the password gate unlocks the section.
+   */
+  suspend fun searchAdultCatalog(
+    query: String,
+    genres: Set<String>,
+  ): NetworkResult<com.example.data.remote.adult.AdultSearchOutcome>
+
   /** 1.0.17: true when the adult sources answer from this network. */
   suspend fun probeAdultReachability(): Boolean
 
