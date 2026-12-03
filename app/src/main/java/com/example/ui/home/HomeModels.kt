@@ -156,7 +156,7 @@ data class HomeUiState(
   val adultsTrending: List<Anime> = emptyList(),
   val adultsNewest: List<Anime> = emptyList(),
   val adultsStatus: AdultsStatus = AdultsStatus.IDLE,
-  val adultsPasswordDialog: AdultsPasswordDialog? = null,
+  val showAdultsPasswordDialog: Boolean = false,
   val adultsPasswordError: AdultsPasswordError? = null,
   // 1.0.6: the dead `playability` map (1.0.2 probe results) was removed
   // here — the probe was deleted in 1.0.4 and nothing read or wrote it.
@@ -176,15 +176,12 @@ enum class AdultsStatus {
   UNLOCKED,
 }
 
-/** 1.0.17: which password dialog the adults section shows (null = none). */
-enum class AdultsPasswordDialog {
-  CREATE,
-  ENTER,
-}
-
-/** 1.0.17: adults password field error (the dialog maps it to strings). */
+/**
+ * 1.0.21: adults password field error (the dialog maps it to a string).
+ * Only WRONG remains — the password is one fixed password for everyone
+ * (AdultPasswordStore), so there is no create/repeat flow and no
+ * too-short/mismatch error any more.
+ */
 enum class AdultsPasswordError {
-  TOO_SHORT,
-  MISMATCH,
   WRONG,
 }
