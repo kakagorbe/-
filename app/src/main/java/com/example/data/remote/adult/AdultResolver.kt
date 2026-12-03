@@ -58,6 +58,18 @@ import kotlinx.coroutines.coroutineScope
  * [excludedSources], and degrade gracefully when their client was
  * not provided (nullable constructor parameters). HStream links carry
  * no download URL — the download worker cannot download DASH.
+ *
+ * 1.0.28: two compounding bugs fixed. (A) The Hanime primary path
+ * was dead for every title — its WASM signer loaded a hardcoded
+ * `vendor.js` that now 404s, burning a 15 s poll per failed play;
+ * the signer now resolves the live hashed script from the hanime.tv
+ * homepage. (B) The trailing number on 94.5% of catalog titles
+ * ("… 1", "… Season 1") poisoned every fallback search (zero
+ * candidates before the matcher runs), so the fallbacks now search
+ * by the stripped title — the 0.80 identity proof and the
+ * episode-number checks are unchanged, and a title that exhausts
+ * all sources now reports [NetworkFailure.NotAvailableInAnySource]
+ * instead of the generic unknown error.
  */
 data class AdultFeeds(
   val trending: List<Anime>,
@@ -314,8 +326,11 @@ class AdultResolver(
         if (StreamingSource.HSTREAM in excludedSources || hStream == null) null
         else tryHStream(anime, episodeNumber, excludedSources)
       if (hstreamFallback is NetworkResult.Success) return hstreamFallback
+      // 1.0.28 (Fix 4): every source exhausted and Hanime produced
+      // no error of its own (signer null) — say so honestly instead
+      // of the generic "unexpected error".
       hanimeAttempt
-        ?: NetworkResult.Error(NetworkFailure.Unknown())
+        ?: NetworkResult.Error(NetworkFailure.NotAvailableInAnySource())
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -413,6 +428,17 @@ class AdultResolver(
    * ([TitleNormalizer.isDuplicate]) and must actually have the requested
    * episode number — otherwise this returns null and the caller shows
    * the honest error instead of playing a different title.
+   *
+   * 1.0.28 (Fix 2): the fallbacks search by the stripped title
+   * ([TitleNormalizer.stripTrailingNumber]) — the trailing " 1" /
+   * " Season 1" on 94.5% of catalog titles yields zero candidates
+   * otherwise. The 0.80 identity proof and the episode-number check
+   * are unchanged; the scoring uses the stripped title too, because
+   * scoring the suffixed title against the source's bare title scores
+   * ~0.48 and could never pass. (Fix 3): when the series path finds
+   * nothing, the search page's Videos tab is tried as a secondary
+   * path — a title with no series page can still exist as loose
+   * episode videos.
    */
   private suspend fun tryWatchHentai(
     anime: Anime,
@@ -420,21 +446,39 @@ class AdultResolver(
     excludedSources: Set<StreamingSource> = emptySet(),
   ): NetworkResult<ResolvedStreamsResult>? {
     return try {
+      val searchTitle = TitleNormalizer.stripTrailingNumber(anime.displayTitle)
+      tryWatchHentaiSeries(searchTitle, anime, episodeNumber, excludedSources)
+        ?: tryWatchHentaiVideos(searchTitle, anime, episodeNumber, excludedSources)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  /** Series-page path of [tryWatchHentai]: search -> best series -> episode list -> episode MP4. */
+  private suspend fun tryWatchHentaiSeries(
+    searchTitle: String,
+    anime: Anime,
+    episodeNumber: Int,
+    excludedSources: Set<StreamingSource>,
+  ): NetworkResult<ResolvedStreamsResult>? {
+    return try {
       val series =
-        when (val result = watchHentai.searchSeries(anime.displayTitle)) {
+        when (val result = watchHentai.searchSeries(searchTitle)) {
           is NetworkResult.Error -> return null
           is NetworkResult.Success -> result.data
         }
       if (series.isEmpty()) return null
       val best =
-        series.maxByOrNull { TitleNormalizer.score(anime.displayTitle, it.title) }
+        series.maxByOrNull { TitleNormalizer.score(searchTitle, it.title) }
           ?: return null
       // 1.0.24: identity proof — the picked series must PROVE it is the
       // requested title: either direction scores at the streaming
       // threshold (0.80, see TitleNormalizer.isDuplicate). A sequel or
       // similar-named title must never be silently substituted; no
       // passing candidate means no fallback at all.
-      if (!TitleNormalizer.isDuplicate(anime.displayTitle, best.title)) return null
+      if (!TitleNormalizer.isDuplicate(searchTitle, best.title)) return null
       val episodes =
         when (val result = watchHentai.fetchSeriesEpisodes(best.url)) {
           is NetworkResult.Error -> return null
@@ -493,6 +537,91 @@ class AdultResolver(
   }
 
   /**
+   * 1.0.28 (Fix 3): secondary WatchHentai path — the search page's
+   * Videos tab. Used only when the series path finds nothing: a title
+   * that exists only as loose episode videos has no series page, so
+   * the series search is empty. Same identity rules: the video's
+   * title part must prove the requested title and its slug episode
+   * number must equal the requested episode.
+   */
+  private suspend fun tryWatchHentaiVideos(
+    searchTitle: String,
+    anime: Anime,
+    episodeNumber: Int,
+    excludedSources: Set<StreamingSource>,
+  ): NetworkResult<ResolvedStreamsResult>? {
+    return try {
+      val videos =
+        when (val result = watchHentai.searchVideos(searchTitle)) {
+          is NetworkResult.Error -> return null
+          is NetworkResult.Success -> result.data
+        }
+      if (videos.isEmpty()) return null
+      val best =
+        videos.maxByOrNull {
+          TitleNormalizer.score(searchTitle, videoTitlePart(it.title))
+        }
+          ?: return null
+      val titlePart = videoTitlePart(best.title)
+      if (!TitleNormalizer.isDuplicate(searchTitle, titlePart)) return null
+      if (best.episodeNumber != episodeNumber) return null
+      val mp4 =
+        when (val result = watchHentai.fetchEpisodeMp4(best.url)) {
+          is NetworkResult.Error -> return null
+          is NetworkResult.Success -> result.data
+        }
+      if (mp4.isBlank()) return null
+      val link =
+        StreamLink(
+          url = mp4,
+          qualityLabel = "Auto",
+          isDirectHlsOrVideo = true,
+          audioType = StreamAudioType.PERSIAN_SUB,
+          source = StreamingSource.WATCHHENTAI,
+          headers =
+            mapOf(
+              "Referer" to "https://watchhentai.net/",
+              "User-Agent" to CHROME_USER_AGENT,
+            ),
+          // 1.0.24: the served title is the video's own title part,
+          // so the player and the repository can verify what was
+          // actually served instead of trusting the request.
+          matchedTitle = titlePart,
+          downloadUrl = mp4,
+          subtitleUrl = null,
+          audioLanguage = null,
+        )
+      NetworkResult.Success(
+        ResolvedStreamsResult(
+          links = listOf(link),
+          activeSource = StreamingSource.WATCHHENTAI,
+          attemptedSources =
+            buildList {
+              if (StreamingSource.HANIME !in excludedSources) {
+                add(StreamingSource.HANIME)
+              }
+              add(StreamingSource.WATCHHENTAI)
+            },
+        ),
+      )
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  /** "Ane wa Yanmama Junyuu-chuu – Episode 1" -> "Ane wa Yanmama Junyuu-chuu". */
+  private fun videoTitlePart(videoTitle: String): String =
+    videoTitle
+      .replace(
+        Regex("\\s*[\\u2013-]\\s*Episode\\s+\\d+\\s*$", RegexOption.IGNORE_CASE),
+        "",
+      )
+      .trim()
+      .ifBlank { videoTitle.trim() }
+
+  /**
    * HentaiMama fallback (1.0.25). Same shape as [tryWatchHentai]:
    * search -> best series -> episode list -> episode links. The
    * 1080p cap is enforced in the client ([HentaiMamaApiClient]
@@ -513,20 +642,24 @@ class AdultResolver(
   ): NetworkResult<ResolvedStreamsResult>? {
     return try {
       val client = hentaiMama ?: return null
+      // 1.0.28 (Fix 2): search by the stripped title (see
+      // [TitleNormalizer.stripTrailingNumber]); the trailing " 1" /
+      // " Season 1" yields zero candidates otherwise.
+      val searchTitle = TitleNormalizer.stripTrailingNumber(anime.displayTitle)
       val series =
-        when (val result = client.searchSeries(anime.displayTitle)) {
+        when (val result = client.searchSeries(searchTitle)) {
           is NetworkResult.Error -> return null
           is NetworkResult.Success -> result.data
         }
       if (series.isEmpty()) return null
       val best =
-        series.maxByOrNull { TitleNormalizer.score(anime.displayTitle, it.title) }
+        series.maxByOrNull { TitleNormalizer.score(searchTitle, it.title) }
           ?: return null
       // 1.0.24: identity proof — the picked series must PROVE it is
       // the requested title: either direction scores at the streaming
       // threshold (0.80, see TitleNormalizer.isDuplicate). A sequel
       // or similar-named title must never be silently substituted.
-      if (!TitleNormalizer.isDuplicate(anime.displayTitle, best.title)) return null
+      if (!TitleNormalizer.isDuplicate(searchTitle, best.title)) return null
       val episodes =
         when (val result = client.fetchSeriesEpisodes(best.url)) {
           is NetworkResult.Error -> return null
@@ -616,20 +749,24 @@ class AdultResolver(
   ): NetworkResult<ResolvedStreamsResult>? {
     return try {
       val client = hStream ?: return null
+      // 1.0.28 (Fix 2): search by the stripped title (see
+      // [TitleNormalizer.stripTrailingNumber]); the trailing " 1" /
+      // " Season 1" yields zero candidates otherwise.
+      val searchTitle = TitleNormalizer.stripTrailingNumber(anime.displayTitle)
       val videos =
-        when (val result = client.searchVideos(anime.displayTitle)) {
+        when (val result = client.searchVideos(searchTitle)) {
           is NetworkResult.Error -> return null
           is NetworkResult.Success -> result.data
         }
       if (videos.isEmpty()) return null
       val best =
-        videos.maxByOrNull { TitleNormalizer.score(anime.displayTitle, it.title) }
+        videos.maxByOrNull { TitleNormalizer.score(searchTitle, it.title) }
           ?: return null
       // 1.0.24: identity proof — the picked video must PROVE it is
       // the requested title: either direction scores at the streaming
       // threshold (0.80, see TitleNormalizer.isDuplicate). A sequel
       // or similar-named title must never be silently substituted.
-      if (!TitleNormalizer.isDuplicate(anime.displayTitle, best.title)) return null
+      if (!TitleNormalizer.isDuplicate(searchTitle, best.title)) return null
       // 1.0.24: the requested episode number must actually be the
       // picked video's own slug suffix — never fall back to another
       // episode of a (possibly different) series.
@@ -654,7 +791,7 @@ class AdultResolver(
       val apiTitlePart =
         apiTitle.replace(Regex("\\s*-\\s*\\d+\\s*$"), "").trim()
       val titleToCheck = apiTitlePart.ifBlank { apiTitle }
-      if (!TitleNormalizer.isDuplicate(anime.displayTitle, titleToCheck)) return null
+      if (!TitleNormalizer.isDuplicate(searchTitle, titleToCheck)) return null
       val streamLinks =
         episodeLinks.links.map { hstreamLink ->
           StreamLink(
