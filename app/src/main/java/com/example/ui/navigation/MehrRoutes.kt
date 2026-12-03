@@ -39,6 +39,9 @@ enum class SectionKind {
   GENRE,
   ADULTS_TRENDING,
   ADULTS_NEWEST,
+  // 1.0.35: sex-video "see all" pages (same Adults gate).
+  SEXVIDEO_TRENDING,
+  SEXVIDEO_NEWEST,
 }
 
 enum class LibraryTab {
