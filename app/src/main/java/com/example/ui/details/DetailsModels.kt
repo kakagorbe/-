@@ -18,6 +18,17 @@ sealed interface DownloadFeedbackEvent {
   data class Started(val episodeNumber: Int) : DownloadFeedbackEvent
 
   data object NoDirectLink : DownloadFeedbackEvent
+
+  /**
+   * 1.0.15: the episode's resolved direct URL, handed to ADM by the
+   * screen (see [AdmSender]). Carries the episode + quality so the
+   * screen can fall back to the in-app download when ADM is missing.
+   */
+  data class SendToAdm(
+    val url: String,
+    val episode: Episode,
+    val qualityLabel: String,
+  ) : DownloadFeedbackEvent
 }
 
 sealed interface StreamResolutionState {
