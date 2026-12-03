@@ -354,12 +354,13 @@
     <string name="search_filter_status">وضعیت</string>
     <string name="search_filter_year">سال انتشار</string>
     <string name="search_filter_reset">پاک‌کردن فیلترها</string>
-    <!-- 1.0.23: filter bottom sheet (normal search) + adults search -->
+    <!-- 1.0.35b: filter popup (normal search) + adults search -->
     <string name="search_filter_genre">ژانر</string>
     <string name="search_filter_country">کشور</string>
     <string name="search_filter_country_only">فقط این کشورها</string>
     <string name="search_filter_country_except">به جز این کشورها</string>
-    <string name="search_filter_sheet_title">فیلترها</string>
+    <string name="search_filter_popup_title">فیلترها</string>
+    <string name="search_filter_button">🎛️ فیلتر</string>
     <string name="filter_apply">اعمال فیلتر</string>
     <string name="search_filter_query_note">ژانر و کشور روی نتایج جستجو اعمال نمی‌شوند؛ برای فیلتر کردن، جستجو را پاک کن</string>
 
@@ -587,7 +588,7 @@
     <string name="adult_search_hint">جستجو با نام…</string>
     <string name="adult_search_entry_subtitle">جستجو با نام، ژانر و کشور — با رمز باز می‌شود</string>
     <string name="adult_search_locked_hint">برای جستجو در بخش بزرگسالان، اول رمز را وارد کن</string>
-    <string name="adult_search_filter_title">فیلتر ژانر</string>
+    <string name="adult_search_filter_title">فیلترها</string>
     <string name="adult_search_filter_search_hint">جستجوی ژانر…</string>
     <string name="adult_search_no_genres">ژانری پیدا نشد</string>
     <!-- 1.0.35: sex-video (18+ movies) -->
