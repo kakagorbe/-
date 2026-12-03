@@ -89,6 +89,24 @@ class EpisodeDownloadWorker(
       var targetFile: File? = null
 
       try {
+        // 1.0.25: fail fast on DASH manifests. The worker downloads
+        // direct files and HLS only — a `.mpd` URL used to fall through
+        // to downloadDirectVideo, which saved the XML manifest itself
+        // as a "completed" .mp4. No DASH link should ever reach here
+        // (DetailsViewModel filters them out of the menu, the in-app
+        // download and ADM), but if one does — an old queued row, a
+        // future caller — it must fail loudly with a clean message,
+        // never a fake completed file. The message is the existing
+        // "no direct link" string: there is no downloadable file for
+        // this episode, and playback is still available.
+        if (
+          entity.streamUrl.substringBefore('?').substringBefore('#')
+            .endsWith(".mpd", ignoreCase = true)
+        ) {
+          throw IllegalStateException(
+            applicationContext.getString(R.string.downloads_no_direct_link_msg)
+          )
+        }
         // For a fresh HLS download, resolve the media playlist first: the
         // presence of an #EXT-X-MAP init segment decides the container
         // (fMP4 -> .mp4, plain TS segments -> .ts). A resumed download keeps
