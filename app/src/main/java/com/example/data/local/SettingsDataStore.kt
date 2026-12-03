@@ -45,6 +45,8 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
     val PLAYBACK_SOURCE_1_ENABLED = booleanPreferencesKey("playback_source_1_enabled")
     val PLAYBACK_SOURCE_2_ENABLED = booleanPreferencesKey("playback_source_2_enabled")
     val PLAYBACK_SOURCE_3_ENABLED = booleanPreferencesKey("playback_source_3_enabled")
+    // 1.0.25: source 4 = AniVault.
+    val PLAYBACK_SOURCE_4_ENABLED = booleanPreferencesKey("playback_source_4_enabled")
     val SUBTITLE_FONT_SIZE = floatPreferencesKey("subtitle_font_size")
     val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
     val SUBTITLE_TEXT_COLOR = stringPreferencesKey("subtitle_text_color")
@@ -77,6 +79,7 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
           playbackSource1Enabled = prefs[Keys.PLAYBACK_SOURCE_1_ENABLED] ?: true,
           playbackSource2Enabled = prefs[Keys.PLAYBACK_SOURCE_2_ENABLED] ?: true,
           playbackSource3Enabled = prefs[Keys.PLAYBACK_SOURCE_3_ENABLED] ?: true,
+          playbackSource4Enabled = prefs[Keys.PLAYBACK_SOURCE_4_ENABLED] ?: true,
           // m-P12: clamp the persisted font size into the supported range on load.
           subtitleFontSizeSp = (prefs[Keys.SUBTITLE_FONT_SIZE] ?: 18f).coerceIn(14f, 28f),
           playbackSpeed = (prefs[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.0f),
@@ -132,6 +135,11 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
 
   override suspend fun updatePlaybackSource3Enabled(enabled: Boolean) {
     context.settingsDataStore.edit { prefs -> prefs[Keys.PLAYBACK_SOURCE_3_ENABLED] = enabled }
+  }
+
+  // 1.0.25: source 4 = AniVault.
+  override suspend fun updatePlaybackSource4Enabled(enabled: Boolean) {
+    context.settingsDataStore.edit { prefs -> prefs[Keys.PLAYBACK_SOURCE_4_ENABLED] = enabled }
   }
 
   override suspend fun updateEnableSubtitlesByDefault(enabled: Boolean) {
