@@ -155,6 +155,32 @@ class DetailsViewModel(
                 if (t is CancellationException) throw t
                 emptyList()
               }
+            // 1.0.34: Similar suggestions — same best-effort guard as
+            // Related: a throw yields an empty list, never a crash, and
+            // the details load still succeeds.
+            val similar: List<RelatedAnime> =
+              try {
+                val loaded =
+                  when (val similarResult = animeRepository.getSimilarAnime(animeId)) {
+                    is NetworkResult.Success -> similarResult.data
+                    is NetworkResult.Error -> emptyList()
+                  }
+                loaded.map { similarAnime ->
+                  RelatedAnime(
+                    id = similarAnime.id,
+                    relationType = "SIMILAR",
+                    relationLabelRes = R.string.details_similar_title,
+                    title = similarAnime.cleanTitle,
+                    coverImageUrl = similarAnime.coverImageUrl,
+                    format = similarAnime.format,
+                    episodesCount = similarAnime.episodesCount,
+                    seasonYear = similarAnime.seasonYear,
+                  )
+                }
+              } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                emptyList()
+              }
             val anime = result.data.copy(relations = relations)
             // M-P1: season tabs are derived from this anime's relations, so they
             // must be rebuilt for every anime, not reused from a previous one.
@@ -175,6 +201,7 @@ class DetailsViewModel(
                 currentSeasonNumber = currentSeasonNumber(),
                 selectedSeasonNumber = availableSeasons.firstOrNull(),
                 availableSeasons = availableSeasons,
+                similarAnime = similar,
               )
             observeLibraryForAnime(anime.id)
           }
