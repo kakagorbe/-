@@ -25,6 +25,22 @@ enum class SearchPreset {
   GENRE,
 }
 
+// 1.0.26: the full-page section lists ("see all" from a home row, or a
+// genre row). Same nine sections as the home rows + the adults rows —
+// the section page pages them 20 at a time instead of the home row's
+// fixed slice.
+enum class SectionKind {
+  TRENDING,
+  LATEST,
+  TOP_RATED,
+  WEEKLY_RELEASE,
+  AIRING,
+  COMPLETED,
+  GENRE,
+  ADULTS_TRENDING,
+  ADULTS_NEWEST,
+}
+
 enum class LibraryTab {
   WATCHLIST,
   HISTORY,
@@ -51,6 +67,12 @@ object MehrRoutes {
 
   const val ADULT_SEARCH = "search/adult"
 
+  const val SECTION_BASE = "section"
+  const val SECTION_ARG_KIND = "kind"
+  const val SECTION_ARG_GENRE = "genre"
+  const val SECTION =
+    "section/{$SECTION_ARG_KIND}?$SECTION_ARG_GENRE={$SECTION_ARG_GENRE}"
+
   fun detailsRoute(animeId: Int, sharedKey: String = "poster_$animeId"): String =
     "details/$animeId?$DETAILS_ARG_SHARED_KEY=${Uri.encode(sharedKey)}"
 
@@ -63,6 +85,9 @@ object MehrRoutes {
 
   fun libraryRoute(tab: LibraryTab = LibraryTab.WATCHLIST): String =
     "library?$LIBRARY_ARG_TAB=${tab.name}"
+
+  fun sectionRoute(kind: SectionKind, genre: String = ""): String =
+    "section/${kind.name}?$SECTION_ARG_GENRE=${Uri.encode(genre)}"
 }
 
 enum class MehrTopLevelDestination(
