@@ -77,7 +77,6 @@ import com.example.ui.home.components.rememberPosterPlaceholderPainter
 import com.example.ui.home.components.toPersianNumber
 import com.example.ui.search.components.ActiveFilterChip
 import com.example.ui.search.components.ActiveFilterChips
-import com.example.ui.search.components.FilterBottomSheet
 import com.example.ui.search.components.FilterChipFlow
 import com.example.ui.search.components.FilterSheetGroup
 import com.example.ui.search.components.FilterSheetItem
@@ -130,10 +129,124 @@ fun SearchScreen(
       onBackClick = onBackClick,
       onToggleViewMode = viewModel::toggleViewMode,
       activeFilterCount = uiState.activeAdvancedFilterCount,
-      // 1.0.23: the Tune button opens the filter bottom sheet (sample
-      // A, picked by the user) instead of expanding the inline panel.
-      onOpenFilterSheet = viewModel::openFilterSheet,
-    )
+      // 1.0.35b: the 🎛️ فیلتر pill opens the filter popup (sample 3
+      // as a popup, picked by the user) instead of the 1.0.23 bottom
+      // sheet. The popup's groups live here, as the top bar's trailing
+      // content lambda — the popup anchors to the pill in the bar.
+      onOpenFilterPopup = viewModel::openFilterPopup,
+      isFilterPopupOpen = uiState.isFilterPopupOpen,
+      onFilterPopupDismiss = viewModel::closeFilterPopup,
+      onFilterPopupReset = viewModel::resetFilterPopup,
+      onFilterPopupApply = viewModel::applyFilterPopup,
+      filterPopupTitle = stringResource(R.string.search_filter_popup_title),
+    ) {
+      // Genre + country + status + year. Genre and country are
+      // client-side ANDs with the seasonYear pass-through rule (see
+      // SearchViewModel.applyFilter): a query search is never wiped
+      // by them — they bite on the discover lists, whose items carry
+      // genres, and on the WP country branch, whose items carry
+      // both. The note below says so while a query is typed.
+      if (uiState.query.isNotBlank()) {
+        Text(
+          text = stringResource(R.string.search_filter_query_note),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+        )
+      }
+      FilterSheetGroup(title = stringResource(R.string.search_filter_genre)) {
+        FilterChipFlow(
+          items =
+            uiState.availableGenres
+              .filter { it.genreName != null }
+              .map { genre ->
+                FilterSheetItem(
+                  key = genre.genreName ?: "",
+                  label =
+                    genre.customLabel
+                      ?: genre.labelRes?.let { stringResource(it) }.orEmpty(),
+                  selected = genre in uiState.draftGenres,
+                  onToggle = { viewModel.toggleDraftGenre(genre) },
+                )
+              },
+        )
+      }
+      if (uiState.availableCountries.isNotEmpty()) {
+        FilterSheetGroup(title = stringResource(R.string.search_filter_country)) {
+          // 1.0.32: country mode — include vs "except these
+          // countries". Only shown once at least one country is
+          // picked: with no selection the mode changes nothing.
+          if (uiState.draftCountries.isNotEmpty()) {
+            FilterChipFlow(
+              items =
+                listOf(
+                  FilterSheetItem(
+                    key = "country_mode_include",
+                    label = stringResource(R.string.search_filter_country_only),
+                    selected = !uiState.draftCountryExclude,
+                    onToggle = { viewModel.setDraftCountryExclude(false) },
+                  ),
+                  FilterSheetItem(
+                    key = "country_mode_except",
+                    label = stringResource(R.string.search_filter_country_except),
+                    selected = uiState.draftCountryExclude,
+                    onToggle = { viewModel.setDraftCountryExclude(true) },
+                  ),
+                ),
+            )
+          }
+          FilterChipFlow(
+            items =
+              uiState.availableCountries.map { country ->
+                FilterSheetItem(
+                  key = country.id.toString(),
+                  label = country.name,
+                  selected = country in uiState.draftCountries,
+                  onToggle = { viewModel.toggleDraftCountry(country) },
+                )
+              },
+          )
+        }
+      }
+      FilterSheetGroup(title = stringResource(R.string.search_filter_status)) {
+        FilterChipFlow(
+          items =
+            SearchStatusFilter.entries.map { status ->
+              FilterSheetItem(
+                key = status.name,
+                label = stringResource(status.labelRes),
+                selected = status == uiState.draftStatus,
+                onToggle = { viewModel.setDraftStatus(status) },
+              )
+            },
+        )
+      }
+      FilterSheetGroup(title = stringResource(R.string.search_filter_year)) {
+        FilterChipFlow(
+          items =
+            buildList {
+              add(
+                FilterSheetItem(
+                  key = "year_all",
+                  label = stringResource(R.string.filter_all),
+                  selected = uiState.draftYear == null,
+                  onToggle = { viewModel.setDraftYear(null) },
+                ),
+              )
+              SearchUiState.availableYears.forEach { year ->
+                add(
+                  FilterSheetItem(
+                    key = "year_$year",
+                    label = toPersianNumber(year),
+                    selected = uiState.draftYear == year,
+                    onToggle = { viewModel.setDraftYear(year) },
+                  ),
+                )
+              }
+            },
+        )
+      }
+    }
 
     // 1.0.23: the adults search entry — a separate, clearly locked
     // row under the main search field. Tapping it NEVER mixes adult
@@ -217,7 +330,7 @@ fun SearchScreen(
 
     // 1.0.23: the applied filters as removable chips under the search
     // bar (tapping X removes one filter). The genre/country/status/
-    // year groups live in the bottom sheet now — the inline advanced
+    // year groups live in the filter popup now — the inline advanced
     // filters panel is gone (see SearchAdvancedFiltersPanel, unused
     // since this version).
     if (
@@ -493,123 +606,7 @@ fun SearchScreen(
       }
     }
 
-    // 1.0.23: the filter bottom sheet (sample A — bottom sheet,
-    // picked by the user). Genre + country + status + year, same
-    // design language as the adults-search genre sheet. Genre and
-    // country are client-side ANDs with the seasonYear pass-through
-    // rule (see SearchViewModel.applyFilter): a query search is
-    // never wiped by them — they bite on the discover lists, whose
-    // items carry genres, and on the WP country branch, whose items
-    // carry both. The note below says so while a query is typed.
-    if (uiState.isFilterSheetOpen) {
-      FilterBottomSheet(
-        title = stringResource(R.string.search_filter_sheet_title),
-        onDismiss = viewModel::closeFilterSheet,
-        onReset = viewModel::resetFilterSheet,
-        onApply = viewModel::applyFilterSheet,
-      ) {
-        if (uiState.query.isNotBlank()) {
-          Text(
-            text = stringResource(R.string.search_filter_query_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
-          )
-        }
-        FilterSheetGroup(title = stringResource(R.string.search_filter_genre)) {
-          FilterChipFlow(
-            items =
-              uiState.availableGenres
-                .filter { it.genreName != null }
-                .map { genre ->
-                  FilterSheetItem(
-                    key = genre.genreName ?: "",
-                    label =
-                      genre.customLabel
-                        ?: genre.labelRes?.let { stringResource(it) }.orEmpty(),
-                    selected = genre in uiState.draftGenres,
-                    onToggle = { viewModel.toggleDraftGenre(genre) },
-                  )
-                },
-          )
-        }
-        if (uiState.availableCountries.isNotEmpty()) {
-          FilterSheetGroup(title = stringResource(R.string.search_filter_country)) {
-            // 1.0.32: country mode — include vs "except these
-            // countries". Only shown once at least one country is
-            // picked: with no selection the mode changes nothing.
-            if (uiState.draftCountries.isNotEmpty()) {
-              FilterChipFlow(
-                items =
-                  listOf(
-                    FilterSheetItem(
-                      key = "country_mode_include",
-                      label = stringResource(R.string.search_filter_country_only),
-                      selected = !uiState.draftCountryExclude,
-                      onToggle = { viewModel.setDraftCountryExclude(false) },
-                    ),
-                    FilterSheetItem(
-                      key = "country_mode_except",
-                      label = stringResource(R.string.search_filter_country_except),
-                      selected = uiState.draftCountryExclude,
-                      onToggle = { viewModel.setDraftCountryExclude(true) },
-                    ),
-                  ),
-              )
-            }
-            FilterChipFlow(
-              items =
-                uiState.availableCountries.map { country ->
-                  FilterSheetItem(
-                    key = country.id.toString(),
-                    label = country.name,
-                    selected = country in uiState.draftCountries,
-                    onToggle = { viewModel.toggleDraftCountry(country) },
-                  )
-                },
-            )
-          }
-        }
-        FilterSheetGroup(title = stringResource(R.string.search_filter_status)) {
-          FilterChipFlow(
-            items =
-              SearchStatusFilter.entries.map { status ->
-                FilterSheetItem(
-                  key = status.name,
-                  label = stringResource(status.labelRes),
-                  selected = status == uiState.draftStatus,
-                  onToggle = { viewModel.setDraftStatus(status) },
-                )
-              },
-          )
-        }
-        FilterSheetGroup(title = stringResource(R.string.search_filter_year)) {
-          FilterChipFlow(
-            items =
-              buildList {
-                add(
-                  FilterSheetItem(
-                    key = "year_all",
-                    label = stringResource(R.string.filter_all),
-                    selected = uiState.draftYear == null,
-                    onToggle = { viewModel.setDraftYear(null) },
-                  ),
-                )
-                SearchUiState.availableYears.forEach { year ->
-                  add(
-                    FilterSheetItem(
-                      key = "year_$year",
-                      label = toPersianNumber(year),
-                      selected = uiState.draftYear == year,
-                      onToggle = { viewModel.setDraftYear(year) },
-                    ),
-                  )
-                }
-              },
-          )
-        }
-      }
-    }
+
   }
   }
 }
