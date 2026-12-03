@@ -30,6 +30,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.ui.home.AnimeGenreOption
+import com.example.ui.theme.CutCornerShape
+import com.example.ui.theme.isMangaTheme
+import com.example.ui.theme.isNeonTheme
+import com.example.ui.theme.mangaHardShadow
 
 @Composable
 fun HomeGenreChipsRow(
@@ -76,6 +80,7 @@ private fun HomeGenreChipsRowContent(
   modifier: Modifier = Modifier,
 ) {
   val pulseAlpha = rememberNeonPulseAlpha(minAlpha = 0.50f, maxAlpha = 0.95f)
+  val isManga = isMangaTheme()
   val rowState = rememberLazyListState()
   val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = rowState)
 
@@ -89,7 +94,12 @@ private fun HomeGenreChipsRowContent(
   ) {
     items(items = genres, key = { it.genreName ?: "all" }) { genre ->
       val selected = isSelected(genre)
-      val chipShape = RoundedCornerShape(100.dp)
+      // 1.0.20: the ACTIVE segment takes the Neon 10px chamfer; in
+      // Manga it takes the 2px 2px 0 #e62e2e hard shadow (placed
+      // BEFORE .clip() below, or the offset part is clipped away).
+      val chipShape =
+        if (selected && isNeonTheme()) CutCornerShape(10.dp)
+        else RoundedCornerShape(100.dp)
 
       val containerColor by
         animateColorAsState(
@@ -113,6 +123,13 @@ private fun HomeGenreChipsRowContent(
         modifier =
           Modifier.minimumInteractiveComponentSize()
             .heightIn(min = 40.dp)
+            .then(
+              if (selected && isManga) {
+                Modifier.mangaHardShadow(chipShape, offset = 2.dp)
+              } else {
+                Modifier
+              }
+            )
             .clip(chipShape)
             .then(
               if (selected) {
