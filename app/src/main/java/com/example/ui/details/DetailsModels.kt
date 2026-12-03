@@ -4,6 +4,7 @@ import com.example.data.remote.streaming.ResolvedStreamsResult
 import com.example.domain.model.Anime
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.model.DownloadItem
+import com.example.domain.model.RelatedAnime
 import com.example.domain.model.Episode
 import com.example.domain.model.WatchlistStatus
 import com.example.domain.repository.EpisodeProgress
@@ -111,6 +112,15 @@ fun Map<Pair<Int, Int>, EpisodeProgress>.progressFor(
     .maxByOrNull { it.updatedAtEpochMs }
 }
 
+/**
+ * 1.0.34: the Related section's two tabs — franchise Related (sequels,
+ * movies, spin-offs) and genre-based Similar suggestions.
+ */
+enum class DetailsRelatedTab {
+  RELATED,
+  SIMILAR,
+}
+
 sealed interface DetailsUiState {
   data object Loading : DetailsUiState
 
@@ -150,6 +160,14 @@ sealed interface DetailsUiState {
     val downloadMenuChoice: DownloadQualityChoice? = null,
     /** (effective season, episode) pairs whose broken link was already reported. */
     val reportedBrokenLinks: Set<Pair<Int, Int>> = emptySet(),
+    /**
+     * 1.0.34: genre-based Similar suggestions for the second tab
+     * ("پیشنهادی شبیه") — same [RelatedAnime] cards as Related, loaded
+     * best-effort next to it. Empty when the title has no genre data
+     * or nothing similar was found; the tab then shows an honest
+     * empty state instead of a fake list.
+     */
+    val similarAnime: List<RelatedAnime> = emptyList(),
   ) : DetailsUiState {
     /**
      * 1.0.29: the episodes the UI shows for [selectedSeasonNumber] —
