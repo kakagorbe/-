@@ -56,10 +56,12 @@ fun LazyListScope.AdultsHomeSection(
   onOpenAnimeDetails: (Anime, String) -> Unit,
   adultsTitle: String,
   adultsNewestTitle: String,
-  // 1.0.35: sex-video rows (18+ movies, six sources merged) — same
+  // 1.0.35: sex-video rows (18+ movies, eight sources merged) — same
   // password gate as the hentai rows above.
   sexVideoTitle: String,
   sexVideoNewestTitle: String,
+  // 1.0.40: "full video 18+" row — FreePornVideos ONLY.
+  sexVideoFullVideoTitle: String,
   parallaxOffset: ParallaxOffset = ParallaxOffset(),
   sharedTransitionScope: SharedTransitionScope? = null,
   animatedVisibilityScope: AnimatedVisibilityScope? = null,
@@ -197,6 +199,26 @@ fun LazyListScope.AdultsHomeSection(
           onSeeAllClick =
             onOpenAdultsSection?.let { openSection ->
               { openSection(SectionKind.SEXVIDEO_NEWEST) }
+            },
+          onAnimeClick = onOpenAnimeDetails,
+        )
+      }
+      // 1.0.40: "full video 18+" row — FreePornVideos ONLY (its
+      // latest feed, "Full Video"-marked cards). Rendered only when
+      // the feed actually returned full videos.
+      if (state.sexVideoFullVideo.isNotEmpty()) {
+        animePosterCarouselSection(
+          sectionKey = "sexvideo_full_video",
+          title = sexVideoFullVideoTitle,
+          items = state.sexVideoFullVideo,
+          maxItems = 30,
+          showEpisodeBadge = false,
+          parallaxOffset = parallaxOffset,
+          sharedTransitionScope = sharedTransitionScope,
+          animatedVisibilityScope = animatedVisibilityScope,
+          onSeeAllClick =
+            onOpenAdultsSection?.let { openSection ->
+              { openSection(SectionKind.SEXVIDEO_FULL_VIDEO) }
             },
           onAnimeClick = onOpenAnimeDetails,
         )
