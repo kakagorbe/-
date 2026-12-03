@@ -50,6 +50,14 @@ import kotlinx.coroutines.coroutineScope
  * number — no fuzzy guess, no first-episode substitution. A failed
  * proof returns null (no fallback) and the player shows the honest
  * error card instead of a different video.
+ *
+ * 1.0.25: two more fallbacks append after WatchHentai, in order:
+ * HentaiMama (direct MP4s, real 720p/480p ladder, 1080p capped out)
+ * then HStream (DASH 720p only, playback-only, real English .ass
+ * subtitle). Both follow the 1.0.24 identity rule exactly, honour
+ * [excludedSources], and degrade gracefully when their client was
+ * not provided (nullable constructor parameters). HStream links carry
+ * no download URL — the download worker cannot download DASH.
  */
 data class AdultFeeds(
   val trending: List<Anime>,
@@ -80,6 +88,10 @@ class AdultResolver(
   private val hanime: HanimeApiClient,
   private val watchHentai: WatchHentaiApiClient,
   private val signer: HanimeWebSigner?,
+  // 1.0.25: nullable so a missing client degrades gracefully — the
+  // chain simply skips that source instead of failing the resolve.
+  private val hentaiMama: HentaiMamaApiClient? = null,
+  private val hStream: HStreamApiClient? = null,
 ) {
   /** VPN-gate probe: true only when the Hanime guest dump answers. */
   suspend fun probeReachability(): Boolean {
@@ -243,7 +255,9 @@ class AdultResolver(
       // player's defensive check gives up with the error card, even
       // though WatchHentai could have served the episode.
       if (StreamingSource.HANIME in excludedSources &&
-        StreamingSource.WATCHHENTAI in excludedSources
+        StreamingSource.WATCHHENTAI in excludedSources &&
+        StreamingSource.HENTAIMAMA in excludedSources &&
+        StreamingSource.HSTREAM in excludedSources
       ) {
         return NetworkResult.Error(NetworkFailure.SourceUnavailable())
       }
@@ -258,6 +272,16 @@ class AdultResolver(
         if (StreamingSource.WATCHHENTAI in excludedSources) null
         else tryWatchHentai(anime, episodeNumber, excludedSources)
       if (fallback is NetworkResult.Success) return fallback
+      // 1.0.25: HentaiMama then HStream, in that order. A null client
+      // (not provided) skips its source, exactly like an exclusion.
+      val mamaFallback =
+        if (StreamingSource.HENTAIMAMA in excludedSources || hentaiMama == null) null
+        else tryHentaiMama(anime, episodeNumber, excludedSources)
+      if (mamaFallback is NetworkResult.Success) return mamaFallback
+      val hstreamFallback =
+        if (StreamingSource.HSTREAM in excludedSources || hStream == null) null
+        else tryHStream(anime, episodeNumber, excludedSources)
+      if (hstreamFallback is NetworkResult.Success) return hstreamFallback
       hanimeAttempt
         ?: NetworkResult.Error(NetworkFailure.Unknown())
     } catch (e: CancellationException) {
@@ -426,6 +450,220 @@ class AdultResolver(
                 add(StreamingSource.HANIME)
               }
               add(StreamingSource.WATCHHENTAI)
+            },
+        ),
+      )
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  /**
+   * HentaiMama fallback (1.0.25). Same shape as [tryWatchHentai]:
+   * search -> best series -> episode list -> episode links. The
+   * 1080p cap is enforced in the client ([HentaiMamaApiClient]
+   * drops 1080p at parse time), so only real 720p/480p MP4 links
+   * can arrive here. Subtitles are burned in — subtitleUrl stays
+   * null, never faked.
+   *
+   * 1.0.24 identity rule, unchanged: the picked series must PROVE
+   * it is the requested title ([TitleNormalizer.isDuplicate]) AND
+   * must actually have the requested episode number — otherwise
+   * this returns null and the caller shows the honest error
+   * instead of playing a different title.
+   */
+  private suspend fun tryHentaiMama(
+    anime: Anime,
+    episodeNumber: Int,
+    excludedSources: Set<StreamingSource> = emptySet(),
+  ): NetworkResult<ResolvedStreamsResult>? {
+    return try {
+      val client = hentaiMama ?: return null
+      val series =
+        when (val result = client.searchSeries(anime.displayTitle)) {
+          is NetworkResult.Error -> return null
+          is NetworkResult.Success -> result.data
+        }
+      if (series.isEmpty()) return null
+      val best =
+        series.maxByOrNull { TitleNormalizer.score(anime.displayTitle, it.title) }
+          ?: return null
+      // 1.0.24: identity proof — the picked series must PROVE it is
+      // the requested title: either direction scores at the streaming
+      // threshold (0.80, see TitleNormalizer.isDuplicate). A sequel
+      // or similar-named title must never be silently substituted.
+      if (!TitleNormalizer.isDuplicate(anime.displayTitle, best.title)) return null
+      val episodes =
+        when (val result = client.fetchSeriesEpisodes(best.url)) {
+          is NetworkResult.Error -> return null
+          is NetworkResult.Success -> result.data
+        }
+      // 1.0.24: the requested episode number must actually exist in
+      // the picked series — never fall back to the first episode of
+      // a (possibly different) series.
+      val episode =
+        episodes.firstOrNull { it.number == episodeNumber }
+          ?: return null
+      val links =
+        when (val result = client.fetchEpisodeLinks(episode.url)) {
+          is NetworkResult.Error -> return null
+          is NetworkResult.Success -> result.data
+        }
+      if (links.isEmpty()) return null
+      val streamLinks =
+        links.map { mamaLink ->
+          StreamLink(
+            url = mamaLink.url,
+            qualityLabel = mamaLink.qualityLabel,
+            isDirectHlsOrVideo = true,
+            audioType = StreamAudioType.PERSIAN_SUB,
+            source = StreamingSource.HENTAIMAMA,
+            headers =
+              mapOf(
+                "Referer" to "https://hentaimama.io/",
+                "User-Agent" to CHROME_USER_AGENT,
+              ),
+            // 1.0.24: the served title is the picked series' real
+            // title, so the player and the repository can verify what
+            // was actually served instead of trusting the request.
+            matchedTitle = best.title,
+            downloadUrl = mamaLink.url,
+            subtitleUrl = null,
+            audioLanguage = null,
+          )
+        }
+      NetworkResult.Success(
+        ResolvedStreamsResult(
+          links = streamLinks,
+          activeSource = StreamingSource.HENTAIMAMA,
+          attemptedSources =
+            buildList {
+              if (StreamingSource.HANIME !in excludedSources) {
+                add(StreamingSource.HANIME)
+              }
+              if (StreamingSource.WATCHHENTAI !in excludedSources) {
+                add(StreamingSource.WATCHHENTAI)
+              }
+              add(StreamingSource.HENTAIMAMA)
+            },
+        ),
+      )
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  /**
+   * HStream fallback (1.0.25). Same shape as [tryWatchHentai], but
+   * search returns per-episode video pages directly (no series
+   * page): search -> best video -> player API links. One 720p DASH
+   * manifest per CDN domain, in the API's failover order, each with
+   * its real English `eng.ass` subtitle.
+   *
+   * PLAYBACK-ONLY: the links are DASH manifests, which the download
+   * worker cannot download — `downloadUrl` is left null and the
+   * source tag ([StreamingSource.HSTREAM]) lets the integration
+   * layer disable downloads/ADM for them.
+   *
+   * 1.0.24 identity rule, unchanged, with HStream's double proof:
+   * the picked video's slug `-N` suffix must equal the requested
+   * episode number AND the player API's own title (e.g.
+   * "Bible Black - 1") must agree — its trailing episode number,
+   * when present, must match too, and its title part must prove
+   * the requested title ([TitleNormalizer.isDuplicate]). Any
+   * disagreement returns null.
+   */
+  private suspend fun tryHStream(
+    anime: Anime,
+    episodeNumber: Int,
+    excludedSources: Set<StreamingSource> = emptySet(),
+  ): NetworkResult<ResolvedStreamsResult>? {
+    return try {
+      val client = hStream ?: return null
+      val videos =
+        when (val result = client.searchVideos(anime.displayTitle)) {
+          is NetworkResult.Error -> return null
+          is NetworkResult.Success -> result.data
+        }
+      if (videos.isEmpty()) return null
+      val best =
+        videos.maxByOrNull { TitleNormalizer.score(anime.displayTitle, it.title) }
+          ?: return null
+      // 1.0.24: identity proof — the picked video must PROVE it is
+      // the requested title: either direction scores at the streaming
+      // threshold (0.80, see TitleNormalizer.isDuplicate). A sequel
+      // or similar-named title must never be silently substituted.
+      if (!TitleNormalizer.isDuplicate(anime.displayTitle, best.title)) return null
+      // 1.0.24: the requested episode number must actually be the
+      // picked video's own slug suffix — never fall back to another
+      // episode of a (possibly different) series.
+      if (best.episodeNumber != episodeNumber) return null
+      val episodeLinks =
+        when (val result = client.fetchEpisodeLinks(best.url)) {
+          is NetworkResult.Error -> return null
+          is NetworkResult.Success -> result.data
+        }
+      if (episodeLinks.links.isEmpty()) return null
+      // 1.0.24: the player API's own title must agree with the slug
+      // proof. "Bible Black - 1" proves both the title and episode
+      // 1; a trailing "- N" that disagrees with the requested
+      // episode, or a title part that is not the requested title,
+      // means the API served a different video.
+      val apiTitle = episodeLinks.title.trim()
+      if (apiTitle.isBlank()) return null
+      val apiEpisode =
+        Regex("-\\s*(\\d+)\\s*$").find(apiTitle)
+          ?.groupValues?.getOrNull(1)?.toIntOrNull()
+      if (apiEpisode != null && apiEpisode != episodeNumber) return null
+      val apiTitlePart =
+        apiTitle.replace(Regex("\\s*-\\s*\\d+\\s*$"), "").trim()
+      val titleToCheck = apiTitlePart.ifBlank { apiTitle }
+      if (!TitleNormalizer.isDuplicate(anime.displayTitle, titleToCheck)) return null
+      val streamLinks =
+        episodeLinks.links.map { hstreamLink ->
+          StreamLink(
+            url = hstreamLink.url,
+            qualityLabel = hstreamLink.qualityLabel,
+            isDirectHlsOrVideo = true,
+            audioType = StreamAudioType.PERSIAN_SUB,
+            source = StreamingSource.HSTREAM,
+            headers =
+              mapOf(
+                "Referer" to best.url,
+                "User-Agent" to CHROME_USER_AGENT,
+              ),
+            // 1.0.24: the served title is the player API's real
+            // title, so the player and the repository can verify
+            // what was actually served instead of trusting the
+            // request.
+            matchedTitle = apiTitle,
+            // Playback-only (DASH): no download URL — the download
+            // worker cannot download a manifest.
+            downloadUrl = null,
+            subtitleUrl = hstreamLink.subtitleUrl,
+            audioLanguage = null,
+          )
+        }
+      NetworkResult.Success(
+        ResolvedStreamsResult(
+          links = streamLinks,
+          activeSource = StreamingSource.HSTREAM,
+          attemptedSources =
+            buildList {
+              if (StreamingSource.HANIME !in excludedSources) {
+                add(StreamingSource.HANIME)
+              }
+              if (StreamingSource.WATCHHENTAI !in excludedSources) {
+                add(StreamingSource.WATCHHENTAI)
+              }
+              if (StreamingSource.HENTAIMAMA !in excludedSources) {
+                add(StreamingSource.HENTAIMAMA)
+              }
+              add(StreamingSource.HSTREAM)
             },
         ),
       )
