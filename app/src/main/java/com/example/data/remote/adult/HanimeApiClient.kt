@@ -50,6 +50,10 @@ private const val HANDSHAKE_URL = "https://auth.hanime.tv/api/v11/handshake"
 private const val CATALOG_CACHE_FILE = "hanime_catalog.json"
 private const val CATALOG_TTL_MS = 30L * 60L * 1000L
 private const val PROBE_TIMEOUT_MS = 8_000L
+// 1.0.22: per-attempt cap for one stream-URL probe (HEAD, then a 1-byte
+// Range GET). Links are probed concurrently, so the whole round costs
+// ~two attempts worst case, never one timeout per link in series.
+private const val PROBE_STREAM_TIMEOUT_MS = 6_000L
 
 // Handshake envelope constants from the reference implementation.
 private const val HANDSHAKE_KEY_MATERIAL = "htv-insecure-handshake-v1"
@@ -227,6 +231,47 @@ class HanimeApiClient(
           okHttpClient.executeCancellable(request)
         } ?: return false
       response.use { it.code == 200 || it.code == 206 }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  /**
+   * 1.0.22: liveness probe for one handshake stream URL. HEAD first
+   * (cheap, no body); when the host rejects HEAD, a 1-byte Range GET —
+   * the same request ExoPlayer will make — decides. True only on HTTP
+   * 2xx (HEAD) or 200/206 (Range GET) within [PROBE_STREAM_TIMEOUT_MS]
+   * per attempt. Same Referer + Chrome UA the player sends, so a
+   * Cloudflare challenge that would kill playback also fails the probe.
+   * Never throws (except coroutine cancellation): any failure means
+   * "dead".
+   */
+  suspend fun probeStreamUrl(url: String): Boolean {
+    return try {
+      val headRequest =
+        Request.Builder()
+          .url(url)
+          .head()
+          .header("Referer", "$HANIME_ORIGIN/")
+          .header("User-Agent", CHROME_USER_AGENT)
+          .build()
+      val headOk =
+        withTimeoutOrNull(PROBE_STREAM_TIMEOUT_MS) {
+          okHttpClient.executeCancellable(headRequest)
+        }?.use { it.isSuccessful } ?: false
+      if (headOk) return true
+      val rangeRequest =
+        Request.Builder()
+          .url(url)
+          .header("Range", "bytes=0-0")
+          .header("Referer", "$HANIME_ORIGIN/")
+          .header("User-Agent", CHROME_USER_AGENT)
+          .build()
+      withTimeoutOrNull(PROBE_STREAM_TIMEOUT_MS) {
+        okHttpClient.executeCancellable(rangeRequest)
+      }?.use { it.code == 200 || it.code == 206 } ?: false
     } catch (e: CancellationException) {
       throw e
     } catch (_: Exception) {
