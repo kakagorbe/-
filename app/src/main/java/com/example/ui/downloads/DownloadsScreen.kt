@@ -72,7 +72,9 @@ import com.example.ui.home.components.toPersianDigitsString
 import com.example.ui.home.components.toPersianNumber
 import com.example.ui.player.PlayerActivity
 import com.example.ui.player.PlayerQualityOption
+import com.example.ui.theme.GlassBackground
 import com.example.ui.theme.LocalMehrColors
+import com.example.ui.theme.glassBackdropBlur
 import java.io.File
 
 @Composable
@@ -157,7 +159,19 @@ fun DownloadsScreen(
     )
   }
 
-  Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+  // 1.0.20 (Glass): live blurred poster behind downloads — first
+  // downloaded cover (completed first, then downloading / paused /
+  // failed); null (plain Glass colour) while loading or empty.
+  val downloadsPosterUrl =
+    uiState.completed.firstOrNull()?.coverImageUrl
+      ?: uiState.downloading.firstOrNull()?.coverImageUrl
+      ?: uiState.paused.firstOrNull()?.coverImageUrl
+      ?: uiState.failed.firstOrNull()?.coverImageUrl
+  GlassBackground(
+    posterUrl = downloadsPosterUrl,
+    modifier = modifier,
+  ) {
+  Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     if (uiState.isLoading) {
       Column(
         modifier = Modifier.align(Alignment.Center),
@@ -202,7 +216,11 @@ fun DownloadsScreen(
           val mehrColors = LocalMehrColors.current
           val formattedStorage = formatStoragePersian(uiState.totalStorageBytes, unitMb, unitKb)
           Surface(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            modifier =
+              Modifier.fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                // 1.0.20 (Glass): real 10dp backdrop blur. No-op in other themes.
+                .glassBackdropBlur(shape = RoundedCornerShape(18.dp)),
             shape = RoundedCornerShape(18.dp),
             color = mehrColors.glassSurface,
             border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.42f)),
@@ -493,6 +511,7 @@ fun DownloadsScreen(
       modifier = Modifier.align(Alignment.TopCenter),
     )
   }
+  }
 }
 
 @Composable
@@ -520,6 +539,11 @@ private fun DownloadItemCard(
           if (isCompleted) Modifier.clickable(onClick = onPlayCompleted) else Modifier
         )
         .testTag("download_card_${item.id}"),
+        // 1.0.20 (performance): NO backdrop blur here — this row
+        // scrolls in a LazyColumn, and a Haze blur pass per visible
+        // row per scroll frame is real jank. The translucent
+        // glassSurface fill below is the light approximation: still
+        // glassy, no live blur.
     shape = cardShape,
     color = mehrColors.glassSurface,
     border =
