@@ -52,9 +52,16 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.data.local.SettingsDataStoreRepository
 import com.example.data.local.db.MehrAnimeDatabase
+import com.example.data.remote.common.AdultProxyConfigHolder
+import com.example.data.remote.common.AdultProxyState
 import com.example.data.remote.common.ConnectivityProbe
 import com.example.data.remote.common.NetworkModule
+import com.example.data.remote.common.ProxyEndpoint
+import com.example.data.remote.common.ZeusProxyList
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.data.remote.adult.AdultPasswordStore
+import com.example.data.remote.adult.AdultWebViewProxy
 import com.example.data.remote.adult.HanimeApiClient
 import com.example.data.remote.adult.HanimeWebSigner
 import com.example.data.remote.adult.HStreamApiClient
@@ -122,6 +129,36 @@ fun MainShell(
       splashTransitionState.targetState = false
       delay(450L)
       splashFinished = true
+    }
+  }
+
+  // 1.0.41: adult proxy — push the live Settings into the proxy
+  // holder (and the WebView override) whenever the toggle/address/
+  // country/selection changes. The OkHttp selector reads the holder
+  // per request, so a flip applies to the next adult request with
+  // no restart. An unparsable address degrades to proxy OFF, never
+  // a crash. The cached ZEUS list for the saved country is loaded
+  // here too (no network), so the fallback chain works even when
+  // Settings is never opened.
+  LaunchedEffect(
+    settings.adultProxyEnabled,
+    settings.adultProxyAddress,
+    settings.backupProxyCountry,
+    settings.backupProxySelection,
+  ) {
+    val state =
+      AdultProxyState(
+        enabled = settings.adultProxyEnabled,
+        primary = ProxyEndpoint.parse(settings.adultProxyAddress),
+        country = settings.backupProxyCountry,
+        selectedBackup = ProxyEndpoint.parse(settings.backupProxySelection),
+        countryProxies = AdultProxyConfigHolder.current.countryProxies,
+      )
+    NetworkModule.updateAdultProxyState(state)
+    AdultWebViewProxy.ensureForSign(state.webViewEndpoint())
+    withContext(Dispatchers.IO) {
+      val cached = ZeusProxyList.loadCached(appContext, settings.backupProxyCountry)
+      if (cached != null) NetworkModule.updateBackupProxies(cached)
     }
   }
 
