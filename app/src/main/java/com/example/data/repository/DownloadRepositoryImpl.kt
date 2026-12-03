@@ -12,6 +12,7 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.example.data.download.EpisodeDownloadWorker
 import com.example.data.download.exportToPublicDownloads
+import com.example.data.download.readableDownloadName
 import com.example.data.local.db.dao.DownloadDao
 import com.example.data.local.db.entity.DownloadItemEntity
 import com.example.data.remote.streaming.JsoupStreamingScraper
@@ -256,7 +257,19 @@ class DownloadRepositoryImpl(
       val file =
         existing.localFilePath?.let(::File)?.takeIf { it.exists() && it.isFile }
           ?: return@withContext DownloadExportResult.Failed(DownloadExportFailure.SOURCE_MISSING)
-      exportToPublicDownloads(appContext, file)
+      // 1.0.32: the public copy gets a readable name (title + episode +
+      // quality) in Download/MehrAnime — the private file keeps its
+      // own name, so resume still finds it.
+      exportToPublicDownloads(
+        appContext,
+        file,
+        readableDownloadName(
+          animeTitle = existing.animeTitle,
+          episodeNumber = existing.episodeNumber,
+          qualityLabel = existing.qualityLabel,
+          extension = file.extension,
+        ),
+      )
     }
 
   /**
