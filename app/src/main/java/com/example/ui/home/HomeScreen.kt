@@ -5,6 +5,8 @@
 
 package com.example.ui.home
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.BorderStroke
@@ -52,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -500,21 +503,21 @@ fun HomeScreen(
   }
 
   // 1.0.20c: adults password dialog — at the @Composable function body
-  // level, after the LazyColumn closes. The 1.0.20b move put it "after
-  // the list", but it was still inside the LazyColumn's LazyListScope
-  // content lambda (a non-@Composable scope), so the compiler still
-  // rejected the @Composable call. A dialog is a window, so its
+  // level, after the LazyColumn closes. A dialog is a window, so its
   // position in the composition does not move it on screen.
-  val adultsPasswordDialog = uiState.adultsPasswordDialog
-  if (adultsPasswordDialog != null) {
+  // 1.0.21: ENTER-only, one fixed password; "رمز رو بلد نیستم" opens
+  // the maker's Telegram (https://t.me/Aminnoo99) — the Telegram app
+  // when installed, otherwise the browser.
+  val context = LocalContext.current
+  if (uiState.showAdultsPasswordDialog) {
     AdultsPasswordDialog(
-      mode = adultsPasswordDialog,
       error = uiState.adultsPasswordError,
-      onConfirm = { password, repeatPassword ->
-        viewModel.onAdultsPasswordEntered(password, repeatPassword)
-      },
+      onConfirm = { password -> viewModel.onAdultsPasswordEntered(password) },
       onDismiss = { viewModel.onAdultsPasswordDialogDismissed() },
-      onForgotPassword = { viewModel.onAdultsForgotPassword() },
+      onDontKnowPassword = {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/Aminnoo99"))
+        context.startActivity(intent)
+      },
     )
   }
 }
