@@ -290,6 +290,8 @@
 
     <!-- 1.0.18: "Save to phone" — copy a finished download to the public Downloads folder -->
     <string name="downloads_export_save_to_phone">ذخیره در گوشی</string>
+    <string name="downloads_play_external">پخش با پلیر خارجی</string>
+    <string name="downloads_share_file">اشتراک‌گذاری فایل</string>
     <string name="downloads_export_saved">«%1$s» در پوشه دانلودهای گوشی ذخیره شد</string>
     <string name="downloads_export_failed_source">فایل دانلودشده پیدا نشد</string>
     <string name="downloads_export_failed_destination">پوشه دانلودها در دسترس نیست</string>
@@ -355,6 +357,8 @@
     <!-- 1.0.23: filter bottom sheet (normal search) + adults search -->
     <string name="search_filter_genre">ژانر</string>
     <string name="search_filter_country">کشور</string>
+    <string name="search_filter_country_only">فقط این کشورها</string>
+    <string name="search_filter_country_except">به جز این کشورها</string>
     <string name="search_filter_sheet_title">فیلترها</string>
     <string name="filter_apply">اعمال فیلتر</string>
     <string name="search_filter_query_note">ژانر و کشور روی نتایج جستجو اعمال نمی‌شوند؛ برای فیلتر کردن، جستجو را پاک کن</string>
