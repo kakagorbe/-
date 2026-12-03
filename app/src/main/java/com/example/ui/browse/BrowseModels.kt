@@ -3,6 +3,7 @@ package com.example.ui.browse
 import androidx.annotation.StringRes
 import com.example.R
 import com.example.domain.model.Anime
+import com.example.ui.home.AnimeCountryOption
 import com.example.ui.home.AnimeGenreOption
 import com.example.ui.search.SearchFilterChip
 import com.example.ui.search.SearchViewMode
@@ -46,6 +47,12 @@ data class BrowseUiState(
   // the single place that enforces them, on the fetched page.
   val excludedGenres: Set<AnimeGenreOption> = emptySet(),
   val selectedYear: Int? = null,
+  // 1.0.15: country filter — single-select, null = all countries. The
+  // list comes from the source taxonomy (BrowseViewModel.loadCountries);
+  // there is no static fallback list — until it lands the country row
+  // is hidden and browse works exactly as before.
+  val selectedCountry: AnimeCountryOption? = null,
+  val availableCountries: List<AnimeCountryOption> = emptyList(),
   val isFiltersExpanded: Boolean = false,
   val viewMode: SearchViewMode = SearchViewMode.GRID,
   val isLoading: Boolean = true,
