@@ -41,6 +41,11 @@ import kotlinx.coroutines.launch
  * data). Each tab keeps its own selections: switching tabs saves the
  * current tab's genres/countries and restores the other tab's, so
  * nothing from one vocabulary ever filters the other side.
+ *
+ * 1.0.36: the sex-video tab pages endlessly, like anime browse —
+ * [loadMore] fetches the next server page (same query + filters)
+ * when the cached list runs out, until no source has more pages.
+ * The hentai tab still slices its cached catalog only.
  */
 @OptIn(FlowPreview::class)
 class AdultSearchViewModel(
@@ -65,6 +70,26 @@ class AdultSearchViewModel(
   // holds only the visible window (first page), and [loadMore] slices
   // the next page from this list — no re-fetch per page.
   private var allResults: List<Anime> = emptyList()
+  // 1.0.36: sex-video endless paging — page 1 comes from runSearch;
+  // later pages are fetched by loadMore when the cached list runs
+  // out. [sexVideoHasMore] is the server's word (any source's raw
+  // page non-empty); [sexVideoSeenIds] dedupes across pages (one
+  // shared sticky card appears on XVideos page 1 and 2).
+  private var sexVideoNextPage = 2
+  private var sexVideoHasMore = false
+  private var sexVideoLoadingMore = false
+  private var sexVideoPageJob: Job? = null
+  private val sexVideoSeenIds = HashSet<Int>()
+
+  /** 1.0.36: forget the sex-video paging state (new search / tab switch). */
+  private fun resetSexVideoPaging() {
+    sexVideoPageJob?.cancel()
+    sexVideoPageJob = null
+    sexVideoNextPage = 2
+    sexVideoHasMore = false
+    sexVideoLoadingMore = false
+    sexVideoSeenIds.clear()
+  }
 
   init {
     observeDebouncedSearch()
@@ -128,6 +153,7 @@ class AdultSearchViewModel(
       )
     }
     allResults = emptyList()
+    resetSexVideoPaging()
     // Locked (password dialog still up): switch the tab visually,
     // but do not search — unlock() runs the search.
     if (_isUnlocked.value) refresh()
@@ -136,6 +162,7 @@ class AdultSearchViewModel(
   /** (Re)load for the current query + filters + tab. */
   fun refresh() {
     searchJob?.cancel()
+    sexVideoPageJob?.cancel()
     searchJob =
       viewModelScope.launch {
         runSearch()
@@ -151,8 +178,17 @@ class AdultSearchViewModel(
    * 1.0.26: append the next page of the current full result list.
    * Instant local slicing over [allResults] — no network, no loading
    * spinner. A no-op when everything is already visible.
+   *
+   * 1.0.36: on the sex-video tab the cached list runs out — then the
+   * next server page is fetched (same query + filters) and appended.
+   * A source failing or exhausting on a later page stops the paging
+   * silently and keeps the items, like the section pages.
    */
   fun loadMore() {
+    if (_uiState.value.tab == AdultSearchTab.SEX_VIDEO) {
+      loadMoreSexVideo()
+      return
+    }
     val visible = _uiState.value.results.size
     if (visible >= allResults.size) return
     val next = allResults.take(visible + ADULT_SEARCH_PAGE_SIZE)
@@ -162,6 +198,68 @@ class AdultSearchViewModel(
         hasMoreResults = allResults.size > next.size,
       )
     }
+  }
+
+  /** 1.0.36: sex-video load-more — slice the cache, else fetch the next server page. */
+  private fun loadMoreSexVideo() {
+    val visible = _uiState.value.results.size
+    // Cached remainder first — same instant slicing as before.
+    if (visible < allResults.size) {
+      val next = allResults.take(visible + ADULT_SEARCH_PAGE_SIZE)
+      _uiState.update {
+        it.copy(
+          results = next,
+          hasMoreResults = allResults.size > next.size || sexVideoHasMore,
+        )
+      }
+      return
+    }
+    if (!sexVideoHasMore || sexVideoLoadingMore) return
+    sexVideoLoadingMore = true
+    val generation = searchGeneration
+    val page = sexVideoNextPage
+    val query = _uiState.value.query
+    val genres = _uiState.value.selectedGenres
+    val countries = _uiState.value.selectedCountries
+    sexVideoPageJob?.cancel()
+    sexVideoPageJob =
+      viewModelScope.launch {
+        when (
+          val result =
+            animeRepository.searchSexVideoCatalogPage(
+              query = query,
+              genres = genres,
+              countries = countries,
+              page = page,
+            )
+        ) {
+          is NetworkResult.Success -> {
+            sexVideoLoadingMore = false
+            if (generation != searchGeneration) return@launch
+            val fresh =
+              result.data.results.filter { item -> sexVideoSeenIds.add(item.id) }
+            allResults = allResults + fresh
+            sexVideoNextPage = page + 1
+            sexVideoHasMore = result.data.hasMore
+            val nextVisible = allResults.take(_uiState.value.results.size + ADULT_SEARCH_PAGE_SIZE)
+            _uiState.update {
+              it.copy(
+                results = nextVisible,
+                hasMoreResults = allResults.size > nextVisible.size || sexVideoHasMore,
+              )
+            }
+          }
+          is NetworkResult.Error -> {
+            sexVideoLoadingMore = false
+            if (generation != searchGeneration) return@launch
+            // Silent stop: keep the items, no more pages.
+            sexVideoHasMore = false
+            _uiState.update {
+              it.copy(hasMoreResults = allResults.size > _uiState.value.results.size)
+            }
+          }
+        }
+      }
   }
 
   /** 1.0.35b: open the filter popup (draft seeded from applied). */
@@ -295,6 +393,9 @@ class AdultSearchViewModel(
   private suspend fun runSearch() {
     val state = _uiState.value
     val generation = ++searchGeneration
+    // 1.0.36: a new search drops any in-flight sex-video page fetch;
+    // the paging state is re-seeded from the page-1 result below.
+    sexVideoPageJob?.cancel()
     _uiState.update { it.copy(isLoading = true, isUnreachable = false) }
     if (state.tab == AdultSearchTab.SEX_VIDEO) {
       when (
@@ -308,18 +409,25 @@ class AdultSearchViewModel(
         is NetworkResult.Success -> {
           if (generation != searchGeneration) return
           allResults = result.data.results
+          sexVideoNextPage = 2
+          sexVideoHasMore = result.data.hasMore
+          sexVideoLoadingMore = false
+          sexVideoSeenIds.clear()
+          sexVideoSeenIds.addAll(allResults.map { it.id })
           _uiState.update {
             it.copy(
               isLoading = false,
               isCatalogLoading = false,
               results = allResults.take(ADULT_SEARCH_PAGE_SIZE),
-              hasMoreResults = allResults.size > ADULT_SEARCH_PAGE_SIZE,
+              hasMoreResults = allResults.size > ADULT_SEARCH_PAGE_SIZE || sexVideoHasMore,
               isUnreachable = false,
             )
           }
         }
         is NetworkResult.Error -> {
           if (generation != searchGeneration) return
+          sexVideoHasMore = false
+          sexVideoLoadingMore = false
           _uiState.update {
             it.copy(
               isLoading = false,
