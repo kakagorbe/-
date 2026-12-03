@@ -220,7 +220,19 @@ class EpisodeDownloadWorker(
         // itself always lands in private storage; this is a byte copy of
         // the finished file. Any failure keeps the private file and the
         // COMPLETED row — never fail a finished download.
-        publishFinishedDownloadIfNeeded(finalFile)
+        // 1.0.32: the published copy gets the readable name (same
+        // name the "Save to phone" button uses); the probed quality
+        // is the one that goes in it, like the stored row.
+        publishFinishedDownloadIfNeeded(
+          finalFile,
+          readableDownloadName(
+            animeTitle = entity.animeTitle,
+            episodeNumber = entity.episodeNumber,
+            qualityLabel =
+              probedLabel?.takeIf { it != entity.qualityLabel } ?: entity.qualityLabel,
+            extension = finalFile.extension,
+          ),
+        )
         showCompletedNotification(entity.animeTitle, entity.episodeTitle, downloadId.hashCode())
         Result.success()
       } catch (cancelled: CancellationException) {
@@ -835,7 +847,10 @@ class EpisodeDownloadWorker(
    * a finished download never fails because publishing did, and the
    * user can still export it by hand from the Downloads screen.
    */
-  private suspend fun publishFinishedDownloadIfNeeded(finishedFile: File) {
+  private suspend fun publishFinishedDownloadIfNeeded(
+    finishedFile: File,
+    displayName: String,
+  ) {
     runCatching {
       val settings = SettingsDataStoreRepository(applicationContext).settingsFlow.first()
       if (settings.downloadLocation == DownloadLocation.PRIVATE) return
@@ -846,6 +861,7 @@ class EpisodeDownloadWorker(
             finishedFile = finishedFile,
             location = settings.downloadLocation,
             customFolderUri = settings.customDownloadFolderUri,
+            displayName = displayName,
           )
       ) {
         null -> Unit // Private: nothing to publish.
