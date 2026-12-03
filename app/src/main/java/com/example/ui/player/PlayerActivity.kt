@@ -47,7 +47,9 @@ import com.example.data.local.SettingsDataStoreRepository
 import com.example.data.local.db.MehrAnimeDatabase
 import com.example.data.download.detectContainerOf
 import com.example.data.local.db.dao.DownloadDao
+import com.example.data.remote.common.AdultProxyHosts
 import com.example.data.remote.common.NetworkModule
+import com.example.data.remote.common.isAdultSource
 import com.example.data.remote.aniskip.AniSkipApiClient
 import com.example.data.remote.aniskip.SkipInterval
 import com.example.data.remote.common.NetworkResult
@@ -1724,6 +1726,13 @@ class PlayerActivity : ComponentActivity() {
     val option = qualityOptions.getOrNull(index) ?: return
     errorMessageState = null
     isBufferingState = true
+    // 1.0.41: adult playback bytes can come from hosts the static proxy
+    // list does not know (embed-page MP4 hosts, rotated CDNs) — remember
+    // this adult stream's host so the selector routes it through the
+    // proxy. Gated on the current source: normal anime never lands here.
+    if (currentSource?.isAdultSource == true) {
+      AdultProxyHosts.rememberStreamHost(option.url)
+    }
     // 1.0.4: a new load is a new buffering episode — restart the watchdog
     // clock for it (placed after the null return: no media, no watchdog).
     restartBufferingWatchdog()
