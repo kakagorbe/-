@@ -262,7 +262,7 @@ fun LazyListScope.animePosterCarouselSection(
             } else {
               val start = pullPx
               pullScope.launch {
-                Animatable(start).animateTo(0f, spring()) { pullPx = it.value }
+                Animatable(start).animateTo(0f, spring()) { pullPx = value }
               }
             }
           }
