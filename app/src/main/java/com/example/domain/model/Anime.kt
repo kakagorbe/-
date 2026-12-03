@@ -125,6 +125,13 @@ data class Anime(
   val averageScore: Int? = null,
   val popularity: Int = 0,
   val genres: List<String> = emptyList(),
+  /**
+   * 1.0.15: producing country (Persian name exactly as the source spells
+   * it, e.g. "ژاپن") — null when the source never reported one. Only the
+   * animex WP country path fills this in; every other mapper leaves it
+   * null, and null means "unknown", never a guessed country.
+   */
+  val countryOfOrigin: String? = null,
   val coverImageUrl: String? = null,
   val bannerImageUrl: String? = null,
   val accentColorHex: String? = null,
