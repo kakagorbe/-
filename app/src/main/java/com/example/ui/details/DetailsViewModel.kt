@@ -3,6 +3,7 @@ package com.example.ui.details
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.streaming.ResolvedStreamsResult
@@ -13,6 +14,7 @@ import com.example.domain.model.Anime
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.model.DownloadItem
 import com.example.domain.model.Episode
+import com.example.domain.model.RelatedAnime
 import com.example.domain.model.TitleMapping
 import com.example.domain.model.WatchlistStatus
 import com.example.domain.repository.AnimeRepository
@@ -94,20 +96,60 @@ class DetailsViewModel(
             _uiState.value = DetailsUiState.Error(result.failure.persianMessage)
           }
           is NetworkResult.Success -> {
-            // 1.0.3: unaired ("coming soon") episodes are not shown —
-            // only aired episodes matter. Filtered here so auto-play-next
-            // (which uses the same list) can never land on an unaired one.
+            // 1.0.29: unaired ("به‌زودی") episodes STAY in the list —
+            // airing titles list upcoming episodes as disabled rows
+            // (DetailsEpisodeCard renders them non-tappable, with the
+            // "به‌زودی" label). The 1.0.3 filter that dropped them here
+            // is gone; auto-play safety moved to the player intent
+            // (DetailsScreen builds episodeNumbers/episodeTitles from
+            // AIRED episodes only), so auto-play-next can still never
+            // land on an unaired one.
+            // 1.0.29: related titles — best-effort, never fatal: a
+            // related-load failure yields an empty list and the
+            // details load still succeeds (the "مرتبط‌ها" section
+            // simply stays hidden). Adults get an empty list from
+            // the repository itself (Hanime ids), so no special
+            // casing is needed here.
+            val related =
+              when (val relatedResult = animeRepository.getRelatedAnime(animeId)) {
+                is NetworkResult.Success -> relatedResult.data
+                is NetworkResult.Error -> emptyList()
+              }
             val anime =
-              result.data.copy(episodes = result.data.episodes.filter { it.isAired })
+              result.data.copy(
+                relations =
+                  related.map { relatedAnime ->
+                    RelatedAnime(
+                      id = relatedAnime.id,
+                      relationType = "RELATED",
+                      relationLabelRes = R.string.related_titles,
+                      title = relatedAnime.cleanTitle,
+                      coverImageUrl = relatedAnime.coverImageUrl,
+                      format = relatedAnime.format,
+                      episodesCount = relatedAnime.episodesCount,
+                      seasonYear = relatedAnime.seasonYear,
+                    )
+                  },
+              )
             // M-P1: season tabs are derived from this anime's relations, so they
             // must be rebuilt for every anime, not reused from a previous one.
             cachedSeasonTabs = buildSeasonTabs(anime)
+            // 1.0.29: in-page season selector — the seasons this anime's
+            // own episodes carry (Filmjoo server field, Bolbol S/E
+            // markers, animex group titles). Default = the first
+            // (smallest) season; null = all episodes, when no episode
+            // carries season info (season-blind titles stay one flat
+            // list, exactly as before).
+            val availableSeasons =
+              anime.episodes.mapNotNull { it.seasonNumber }.distinct().sorted()
             _uiState.value =
               DetailsUiState.Success(
                 anime = anime,
                 seasonTabs = cachedSeasonTabs,
                 selectedSeasonAnimeId = anime.id,
                 currentSeasonNumber = currentSeasonNumber(),
+                selectedSeasonNumber = availableSeasons.firstOrNull(),
+                availableSeasons = availableSeasons,
               )
             observeLibraryForAnime(anime.id)
           }
@@ -215,6 +257,35 @@ class DetailsViewModel(
     loadAnimeDetails(animeId = seasonAnimeId, forceRefresh = false)
   }
 
+  /**
+   * 1.0.29: in-page season selection — switches which season's episodes
+   * the details page shows WITHOUT reloading details (no
+   * [loadAnimeDetails] call: same anime, same episode list, only the
+   * filter changes). Unknown seasons are ignored; passing null shows
+   * all episodes (only meaningful when [availableSeasons] is empty —
+   * the selector hides then, so null normally never arrives here).
+   * The anchored download menu is closed for the same reason as in
+   * [selectSeason]: its episode row may disappear with the season.
+   * The cross-page PREQUEL/SEQUEL path above stays intact — seasons
+   * that ARE different Anime ids still go through [selectSeason] and
+   * reload. Resolve/download/report call sites already use
+   * [effectiveSeasonNumber], which now prefers this selection, so they
+   * follow it automatically.
+   */
+  fun selectSeasonNumber(seasonNumber: Int?) {
+    val current = _uiState.value as? DetailsUiState.Success ?: return
+    if (seasonNumber == current.selectedSeasonNumber) return
+    if (seasonNumber != null && seasonNumber !in current.availableSeasons) return
+    dismissDownloadMenu()
+    _uiState.update { state ->
+      if (state is DetailsUiState.Success) {
+        state.copy(selectedSeasonNumber = seasonNumber)
+      } else {
+        state
+      }
+    }
+  }
+
   fun retry() {
     loadAnimeDetails(animeId = activeAnimeId, forceRefresh = true)
   }
@@ -232,12 +303,18 @@ class DetailsViewModel(
 
   /**
    * Effective season for one episode: the season the episode itself carries
-   * ([Episode.seasonNumber]), otherwise this screen's season-tab position.
-   * Null means "unknown" — it is passed through to resolve/report as null,
-   * never coerced to season 1.
+   * ([Episode.seasonNumber]), otherwise this screen's in-page selection
+   * (1.0.29 — the user picked a season, so a season-blind episode
+   * resolves/downloads/reports as that season), otherwise this screen's
+   * season-tab position. Null means "unknown" — it is passed through to
+   * resolve/report as null, never coerced to season 1.
    */
-  private fun effectiveSeasonNumber(episode: Episode): Int? =
-    episode.seasonNumber ?: currentSeasonNumber()
+  private fun effectiveSeasonNumber(episode: Episode): Int? {
+    episode.seasonNumber?.let { return it }
+    val selected = (_uiState.value as? DetailsUiState.Success)?.selectedSeasonNumber
+    selected?.let { return it }
+    return currentSeasonNumber()
+  }
 
   /**
    * Episode tap: Persian subtitle only, one probe. The data layer always
