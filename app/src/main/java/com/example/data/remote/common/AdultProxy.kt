@@ -11,6 +11,9 @@ import java.net.SocketAddress
 import java.net.URI
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.Authenticator as OkHttpAuthenticator
 import okhttp3.Credentials
 import okhttp3.Request
@@ -101,8 +104,14 @@ data class AdultProxyState(
     return ordered
   }
 
-  /** The single proxy the WebView override takes, or null when off. */
-  fun webViewEndpoint(): ProxyEndpoint? = if (enabled) active else null
+  /** The single proxy the WebView override takes, or null when off.
+   *
+   * 1.0.43: also null while the VPN bypass is active (the device IP
+   * is not Iranian) — the WebView must go direct through the VPN
+   * like everything else. Both override call sites (MainShell and
+   * HanimeWebSigner) read this, so one check covers both. */
+  fun webViewEndpoint(): ProxyEndpoint? =
+    if (enabled && !AdultProxyConfigHolder.bypassActive) active else null
 
   /** Credentials for a proxy host:port, or null (OkHttp + JVM auth). */
   fun credentialsFor(host: String, port: Int): ProxyEndpoint? {
@@ -125,6 +134,43 @@ data class AdultProxyState(
 
 object AdultProxyConfigHolder {
   @Volatile var current: AdultProxyState = AdultProxyState()
+
+  /**
+   * 1.0.43: VPN bypass — true when the device's public IP is NOT
+   * Iranian (a VPN is on, see [VpnDetector]). While true, adult
+   * traffic goes DIRECT through the VPN instead of the in-app
+   * proxy. In-memory only, default false (proxy on). The master
+   * proxy toggle still wins: when it is OFF nothing is proxied
+   * anyway, bypass or not.
+   */
+  @Volatile var bypassActive: Boolean = false
+    private set
+
+  private val _bypassActiveFlow = MutableStateFlow(false)
+
+  /** Flow of [bypassActive] — MainShell re-applies the WebView override on change. */
+  val bypassActiveFlow: StateFlow<Boolean> = _bypassActiveFlow.asStateFlow()
+
+  /** Sets the bypass; only notifies when the value actually changes. */
+  fun updateBypass(active: Boolean) {
+    synchronized(this) {
+      if (bypassActive == active) return
+      bypassActive = active
+      _bypassActiveFlow.value = active
+    }
+  }
+
+  /**
+   * 1.0.43: whether automatic VPN detection is on (Settings toggle,
+   * default ON). Pushed by MainShell from the Settings. When OFF,
+   * [VpnDetector] does nothing and the bypass stays off — plain
+   * 1.0.41 behaviour.
+   */
+  @Volatile var autoDetectVpn: Boolean = true
+
+  fun updateAutoDetect(enabled: Boolean) {
+    autoDetectVpn = enabled
+  }
 
   /** Replaces the whole state (MainShell, on any Settings change). */
   fun update(state: AdultProxyState) {
@@ -251,7 +297,12 @@ class AdultProxySelector : ProxySelector() {
     return try {
       val state = AdultProxyConfigHolder.current
       val host = uri?.host?.lowercase().orEmpty()
-      if (!state.enabled || host.isBlank()) return listOf(Proxy.NO_PROXY)
+      // 1.0.43: VPN bypass — a non-Iranian IP means a VPN is on, so
+      // adult traffic goes DIRECT through it (no double hop through
+      // the in-app proxy).
+      if (!state.enabled || AdultProxyConfigHolder.bypassActive || host.isBlank()) {
+        return listOf(Proxy.NO_PROXY)
+      }
       if (!AdultProxyHosts.isAdultHost(host)) return listOf(Proxy.NO_PROXY)
       val chain = state.chain().map { it.toJavaProxy() }
       if (chain.isEmpty()) listOf(Proxy.NO_PROXY) else chain
