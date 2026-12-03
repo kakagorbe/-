@@ -630,6 +630,17 @@ class AnimeRepositoryImpl(
     }
   }
 
+  override suspend fun searchAdultCatalog(
+    query: String,
+    genres: Set<String>,
+  ): NetworkResult<com.example.data.remote.adult.AdultSearchOutcome> {
+    val resolver = adultResolver
+      ?: return NetworkResult.Error(
+        NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
+      )
+    return resolver.searchCatalog(query = query, genres = genres)
+  }
+
   override suspend fun getAnimeDetails(
     animeId: Int,
     forceRefresh: Boolean,
