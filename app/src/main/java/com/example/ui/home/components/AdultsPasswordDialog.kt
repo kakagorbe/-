@@ -21,58 +21,29 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.ui.home.AdultsPasswordDialog as AdultsPasswordMode
 import com.example.ui.home.AdultsPasswordError
 
 /**
- * 1.0.17: the adults-section password dialog. CREATE collects a password
- * + repeat; ENTER collects one password and offers "forgot password".
- * A wrong password keeps the dialog open with the error shown; the
- * lists stay hidden (the ViewModel only loads them on success).
+ * 1.0.21: the adults-section password dialog — ENTER-only. The password
+ * is one fixed password for everyone (AdultPasswordStore); there is no
+ * create/repeat flow and no forgot/clear flow any more. Under the field
+ * sits "رمز رو بلد نیستم", which sends the user to the maker on
+ * Telegram. A wrong password keeps the dialog open with the error
+ * shown; the lists stay hidden (the ViewModel only loads them on
+ * success).
  */
 @Composable
 fun AdultsPasswordDialog(
-  mode: AdultsPasswordMode,
   error: AdultsPasswordError?,
-  onConfirm: (String, String?) -> Unit,
+  onConfirm: (String) -> Unit,
   onDismiss: () -> Unit,
-  onForgotPassword: () -> Unit,
+  onDontKnowPassword: () -> Unit,
 ) {
   var password by remember { mutableStateOf("") }
-  var repeatPassword by remember { mutableStateOf("") }
-  var showResetConfirm by remember { mutableStateOf(false) }
-  val isCreate = mode == AdultsPasswordMode.CREATE
-  if (showResetConfirm) {
-    AlertDialog(
-      onDismissRequest = { showResetConfirm = false },
-      text = { Text(text = stringResource(R.string.adults_password_reset_confirm)) },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            showResetConfirm = false
-            onForgotPassword()
-          },
-        ) {
-          Text(text = stringResource(R.string.adults_password_confirm))
-        }
-      },
-      dismissButton = {
-        TextButton(onClick = { showResetConfirm = false }) {
-          Text(text = stringResource(R.string.action_cancel))
-        }
-      },
-    )
-  }
   AlertDialog(
     onDismissRequest = onDismiss,
     title = {
-      Text(
-        text =
-          stringResource(
-            if (isCreate) R.string.adults_password_title_create
-            else R.string.adults_password_title_enter
-          )
-      )
+      Text(text = stringResource(R.string.adults_password_title_enter))
     },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -85,44 +56,24 @@ fun AdultsPasswordDialog(
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
           modifier = Modifier.fillMaxWidth().testTag("adults_password_field"),
         )
-        if (isCreate) {
-          OutlinedTextField(
-            value = repeatPassword,
-            onValueChange = { repeatPassword = it },
-            label = { Text(text = stringResource(R.string.adults_password_repeat_hint)) },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            modifier = Modifier.fillMaxWidth().testTag("adults_password_repeat_field"),
-          )
-        }
         if (error != null) {
           Text(
-            text =
-              stringResource(
-                when (error) {
-                  AdultsPasswordError.TOO_SHORT -> R.string.adults_password_too_short
-                  AdultsPasswordError.MISMATCH -> R.string.adults_password_mismatch
-                  AdultsPasswordError.WRONG -> R.string.adults_password_wrong
-                }
-              ),
+            text = stringResource(R.string.adults_password_wrong),
             color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodyMedium,
           )
         }
-        if (!isCreate) {
-          TextButton(
-            onClick = { showResetConfirm = true },
-            modifier = Modifier.testTag("adults_password_forgot"),
-          ) {
-            Text(text = stringResource(R.string.adults_password_forgot))
-          }
+        TextButton(
+          onClick = onDontKnowPassword,
+          modifier = Modifier.testTag("adults_password_dont_know"),
+        ) {
+          Text(text = stringResource(R.string.adults_password_dont_know))
         }
       }
     },
     confirmButton = {
       TextButton(
-        onClick = { onConfirm(password, repeatPassword.takeIf { isCreate }) },
+        onClick = { onConfirm(password) },
         modifier = Modifier.testTag("adults_password_confirm"),
       ) {
         Text(text = stringResource(R.string.adults_password_confirm))
