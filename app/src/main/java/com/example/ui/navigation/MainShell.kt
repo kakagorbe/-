@@ -7,7 +7,6 @@ import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
@@ -325,7 +324,15 @@ fun MainShell(
       // behind it to blur, and the whole NavHost is the Haze source for
       // the nav + the glass cards. In other themes the padding is
       // exactly as before.
-      SharedTransitionLayout(
+      // 1.0.37 (crash fix): SharedTransitionLayout removed — it was the
+      // only LookaheadScope in the app, and with lazy lists inside it
+      // Compose UI 1.7.2 crashes with "Placement happened before
+      // lookahead" (Google issue 336140982) on plain scrolling. The
+      // NavHost takes the wrapper's modifiers directly; the fade
+      // enter/exit transitions are unchanged.
+      NavHost(
+        navController = navController,
+        startDestination = MehrRoutes.HOME,
         modifier =
           Modifier.fillMaxSize()
             .padding(
@@ -336,13 +343,8 @@ fun MainShell(
             .then(
               if (isGlassTheme) Modifier.hazeSource(state = glassHazeState)
               else Modifier
-            )
-      ) {
-        NavHost(
-          navController = navController,
-          startDestination = MehrRoutes.HOME,
-          modifier = Modifier.fillMaxSize(),
-          enterTransition = { fadeIn(animationSpec = tween(260)) },
+            ),
+        enterTransition = { fadeIn(animationSpec = tween(260)) },
           exitTransition = { fadeOut(animationSpec = tween(220)) },
           popEnterTransition = { EnterTransition.None },
           popExitTransition = { ExitTransition.None },
@@ -382,7 +384,6 @@ fun MainShell(
               onResumeWatching = { progress ->
                 openDetails(progress.animeId, "continue_poster_${progress.animeId}")
               },
-              sharedTransitionScope = this@SharedTransitionLayout,
               animatedVisibilityScope = this@composable,
             )
           }
@@ -401,7 +402,6 @@ fun MainShell(
                 navController.navigate(MehrRoutes.searchRoute()) { launchSingleTop = true }
               },
               onOpenAnimeDetails = { anime, sharedKey -> openDetails(anime.id, sharedKey) },
-              sharedTransitionScope = this@SharedTransitionLayout,
               animatedVisibilityScope = this@composable,
             )
           }
@@ -457,7 +457,6 @@ fun MainShell(
               // 1.0.23: the adults search entry → the locked adults
               // search screen (password gate there).
               onOpenAdultSearch = { navController.navigate(MehrRoutes.ADULT_SEARCH) },
-              sharedTransitionScope = this@SharedTransitionLayout,
               animatedVisibilityScope = this@composable,
             )
           }
@@ -484,7 +483,6 @@ fun MainShell(
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/Aminnoo99"))
                 context.startActivity(intent)
               },
-              sharedTransitionScope = this@SharedTransitionLayout,
               animatedVisibilityScope = this@composable,
             )
           }
@@ -532,7 +530,6 @@ fun MainShell(
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/Aminnoo99"))
                 context.startActivity(intent)
               },
-              sharedTransitionScope = this@SharedTransitionLayout,
               animatedVisibilityScope = this@composable,
             )
           }
@@ -565,7 +562,6 @@ fun MainShell(
             DetailsScreen(
               viewModel = detailsViewModel,
               sharedKey = sharedKey,
-              sharedTransitionScope = this@SharedTransitionLayout,
               animatedVisibilityScope = this@composable,
               preferredQualityLabel = effectiveQualityLabel,
               autoPlayNextEpisode = settings.autoPlayNextEpisode,
@@ -605,7 +601,6 @@ fun MainShell(
               initialTab = initialTab,
               onOpenAnimeDetails = { animeId, sharedKey -> openDetails(animeId, sharedKey) },
               onDiscoverAnimeClick = { navigateToTab(MehrRoutes.ANIME) },
-              sharedTransitionScope = this@SharedTransitionLayout,
               animatedVisibilityScope = this@composable,
             )
           }
@@ -624,7 +619,6 @@ fun MainShell(
             SettingsScreen(viewModel = settingsViewModel)
           }
         }
-      }
     }
     }
 
