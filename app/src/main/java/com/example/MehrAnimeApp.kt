@@ -2,6 +2,8 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import com.example.data.remote.common.AdultProxyJvmAuthenticator
+import com.example.data.remote.common.NetworkModule
 
 class MehrAnimeApp : Application() {
 
@@ -16,5 +18,13 @@ class MehrAnimeApp : Application() {
   override fun onCreate() {
     super.onCreate()
     CrashLogger.install(this)
+    // 1.0.41: same adult-proxy selector as the JVM default, so
+    // HttpURLConnection users (HanimeWebSigner's homepage fetch) route
+    // adult hosts through the proxy too. Non-adult hosts are unaffected.
+    NetworkModule.installDefaultProxySelector()
+    // 1.0.41: JVM default authenticator for SOCKS5 proxy logins
+    // (OkHttp never asks its own authenticator for SOCKS). Answers
+    // only for known proxy hosts — everything else gets null.
+    AdultProxyJvmAuthenticator.install()
   }
 }
