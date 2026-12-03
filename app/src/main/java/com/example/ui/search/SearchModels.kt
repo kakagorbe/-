@@ -72,10 +72,16 @@ data class SearchUiState(
   // being dropped for data it never had.
   val selectedGenres: Set<AnimeGenreOption> = emptySet(),
   val selectedCountries: Set<AnimeCountryOption> = emptySet(),
+  // 1.0.32: "except these countries" mode — when true, [selectedCountries]
+  // are EXCLUDED instead of included (one server call,
+  // `?country_exclude=`, verified live). Items with no country data
+  // still pass through (same pass-through rule as include mode).
+  val countryExclude: Boolean = false,
   // 1.0.23: draft selections inside the sheet — Apply copies them to
   // the applied sets above; Cancel/dismiss throws them away.
   val draftGenres: Set<AnimeGenreOption> = emptySet(),
   val draftCountries: Set<AnimeCountryOption> = emptySet(),
+  val draftCountryExclude: Boolean = false,
   val draftStatus: SearchStatusFilter = SearchStatusFilter.ALL,
   val draftYear: Int? = null,
   val activePreset: SearchPreset = SearchPreset.TRENDING,
