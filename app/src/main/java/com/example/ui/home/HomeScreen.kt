@@ -88,6 +88,7 @@ import com.example.ui.home.components.rememberPosterDominantColor
 import com.example.ui.home.components.rememberPosterPlaceholderPainter
 import com.example.ui.home.components.toPersianNumber
 import com.example.ui.navigation.SearchPreset
+import com.example.ui.navigation.SectionKind
 import com.example.ui.theme.GlassBackground
 import com.example.ui.theme.LocalMehrColors
 import com.example.ui.theme.glassBackdropBlur
@@ -96,6 +97,7 @@ import com.example.ui.theme.glassBackdropBlur
 fun HomeScreen(
   viewModel: HomeViewModel,
   onNavigateToSearch: (SearchPreset, String, String) -> Unit,
+  onNavigateToSection: (SectionKind, String) -> Unit = { _, _ -> },
   onNavigateToHistory: () -> Unit,
   onNavigateToSettings: () -> Unit,
   onOpenAnimeDetails: (Anime, String) -> Unit,
@@ -114,6 +116,7 @@ fun HomeScreen(
   val completedTitle = stringResource(R.string.section_completed)
   val adultsTitle = stringResource(R.string.section_adults)
   val adultsNewestTitle = stringResource(R.string.adults_newest)
+  val seeAllLabel = stringResource(R.string.action_see_all)
   val genreResultsPrefix = stringResource(R.string.genre_results_prefix)
   val selectedGenreLabel =
     uiState.selectedGenre.customLabel
@@ -331,16 +334,22 @@ fun HomeScreen(
                       sectionKey = "genre_${uiState.selectedGenre.genreName}",
                       title = "$genreResultsPrefix $selectedGenreLabel",
                       items = genreFilteredItems,
-                      maxItems = 18,
+                      maxItems = 20,
                       showEpisodeBadge = false,
                       parallaxOffset = parallaxOffset,
                       sharedTransitionScope = sharedTransitionScope,
                       animatedVisibilityScope = animatedVisibilityScope,
                       onSeeAllClick = {
-                        onNavigateToSearch(
-                          SearchPreset.GENRE,
+                        onNavigateToSection(
+                          SectionKind.GENRE,
                           uiState.selectedGenre.genreName.orEmpty(),
-                          selectedGenreLabel,
+                        )
+                      },
+                      endCardLabel = seeAllLabel,
+                      onEndCardClick = {
+                        onNavigateToSection(
+                          SectionKind.GENRE,
+                          uiState.selectedGenre.genreName.orEmpty(),
                         )
                       },
                       onAnimeClick = onOpenAnimeDetails,
@@ -352,12 +361,14 @@ fun HomeScreen(
                   sectionKey = "trending",
                   title = trendingTitle,
                   items = trendingItems,
-                  maxItems = 14,
+                  maxItems = 20,
                   showEpisodeBadge = false,
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
-                  onSeeAllClick = { onNavigateToSearch(SearchPreset.TRENDING, "", "") },
+                  onSeeAllClick = { onNavigateToSection(SectionKind.TRENDING, "") },
+                  endCardLabel = seeAllLabel,
+                  onEndCardClick = { onNavigateToSection(SectionKind.TRENDING, "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
 
@@ -374,12 +385,14 @@ fun HomeScreen(
                   sectionKey = "latest",
                   title = latestTitle,
                   items = latestItems,
-                  maxItems = 14,
+                  maxItems = 20,
                   showEpisodeBadge = true,
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
-                  onSeeAllClick = { onNavigateToSearch(SearchPreset.LATEST, "", "") },
+                  onSeeAllClick = { onNavigateToSection(SectionKind.LATEST, "") },
+                  endCardLabel = seeAllLabel,
+                  onEndCardClick = { onNavigateToSection(SectionKind.LATEST, "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
 
@@ -396,12 +409,14 @@ fun HomeScreen(
                   sectionKey = "top_rated",
                   title = topRatedTitle,
                   items = topRatedItems,
-                  maxItems = 14,
+                  maxItems = 20,
                   showEpisodeBadge = false,
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
-                  onSeeAllClick = { onNavigateToSearch(SearchPreset.TOP_RATED, "", "") },
+                  onSeeAllClick = { onNavigateToSection(SectionKind.TOP_RATED, "") },
+                  endCardLabel = seeAllLabel,
+                  onEndCardClick = { onNavigateToSection(SectionKind.TOP_RATED, "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
 
@@ -418,12 +433,14 @@ fun HomeScreen(
                   sectionKey = "weekly_release",
                   title = weeklyReleaseTitle,
                   items = weeklyReleaseItems,
-                  maxItems = 14,
+                  maxItems = 20,
                   showEpisodeBadge = true,
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
-                  onSeeAllClick = { onNavigateToSearch(SearchPreset.WEEKLY_RELEASE, "", "") },
+                  onSeeAllClick = { onNavigateToSection(SectionKind.WEEKLY_RELEASE, "") },
+                  endCardLabel = seeAllLabel,
+                  onEndCardClick = { onNavigateToSection(SectionKind.WEEKLY_RELEASE, "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
 
@@ -440,12 +457,14 @@ fun HomeScreen(
                   sectionKey = "airing",
                   title = airingTitle,
                   items = airingItems,
-                  maxItems = 14,
+                  maxItems = 20,
                   showEpisodeBadge = true,
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
-                  onSeeAllClick = { onNavigateToSearch(SearchPreset.AIRING, "", "") },
+                  onSeeAllClick = { onNavigateToSection(SectionKind.AIRING, "") },
+                  endCardLabel = seeAllLabel,
+                  onEndCardClick = { onNavigateToSection(SectionKind.AIRING, "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
 
@@ -462,12 +481,14 @@ fun HomeScreen(
                   sectionKey = "completed",
                   title = completedTitle,
                   items = completedItems,
-                  maxItems = 14,
+                  maxItems = 20,
                   showEpisodeBadge = false,
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
-                  onSeeAllClick = { onNavigateToSearch(SearchPreset.COMPLETED, "", "") },
+                  onSeeAllClick = { onNavigateToSection(SectionKind.COMPLETED, "") },
+                  endCardLabel = seeAllLabel,
+                  onEndCardClick = { onNavigateToSection(SectionKind.COMPLETED, "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
 
@@ -491,6 +512,8 @@ fun HomeScreen(
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
+                  seeAllLabel = seeAllLabel,
+                  onOpenAdultsSection = { kind -> onNavigateToSection(kind, "") },
                 )
               }
             }
