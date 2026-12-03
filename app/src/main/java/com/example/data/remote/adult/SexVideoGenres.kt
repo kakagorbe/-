@@ -265,6 +265,88 @@ object SexVideoGenres {
 
   val GENRE_BY_KEY: Map<String, SexVideoGenre> = GENRES.associateBy { it.key }
 
+  /**
+   * 1.0.40: FreePornVideos category slug per genre key — only the 68
+   * genre keys whose slug exists on FPV's `/categories/` page (361
+   * slugs, probed 2026-12-04) and whose category page returns videos
+   * (15/15 spot-checked, 3-24 videos each). A genre absent here
+   * falls back to keyword search on FPV, like the other scraped
+   * sources. Junk FPV slugs (numeric `50`/`60`/`69`, `4th-of-july`)
+   * are never mapped. No new genres were added from FPV's list in
+   * this round: its 293 FPV-only slugs are reported in the manifest
+   * for a later decision, and the 218-genre vocabulary is unchanged.
+   */
+  val FREE_PORN_VIDEOS_CATEGORY_BY_KEY: Map<String, String> = mapOf(
+    "amateur" to "amateur",
+    "anal" to "anal",
+    "asian" to "asian",
+    "babe" to "babe",
+    "bbw" to "bbw",
+    "behind the scenes" to "behind-the-scenes",
+    "big ass" to "big-ass",
+    "big tits" to "big-tits",
+    "bisexual" to "bisexual",
+    "black" to "black",
+    "blonde" to "blonde",
+    "blowjob" to "blowjob",
+    "bondage" to "bondage",
+    "brunette" to "brunette",
+    "bukkake" to "bukkake",
+    "casting" to "casting",
+    "celebrity" to "celebrity",
+    "compilation" to "compilation",
+    "cosplay" to "cosplay",
+    "creampie" to "creampie",
+    "cuckold" to "cuckold",
+    "cumshot" to "cumshot",
+    "deepthroat" to "deepthroat",
+    "double penetration" to "double-penetration",
+    "ebony" to "ebony",
+    "european" to "european",
+    "exclusive" to "exclusive",
+    "feet" to "feet",
+    "female orgasm" to "female-orgasm",
+    "fetish" to "fetish",
+    "ffm" to "ffm",
+    "fingering" to "fingering",
+    "fisting" to "fisting",
+    "gangbang" to "gangbang",
+    "handjob" to "handjob",
+    "hardcore" to "hardcore",
+    "hd" to "hd",
+    "interracial" to "interracial",
+    "latina" to "latina",
+    "lesbian" to "lesbian",
+    "lingerie" to "lingerie",
+    "massage" to "massage",
+    "masturbation" to "masturbation",
+    "mature" to "mature",
+    "milf" to "milf",
+    "orgy" to "orgy",
+    "parody" to "parody",
+    "party" to "party",
+    "pissing" to "pissing",
+    "pornstar" to "pornstar",
+    "pov" to "pov",
+    "public" to "public",
+    "pussy licking" to "pussy-licking",
+    "reality" to "reality",
+    "redhead" to "redhead",
+    "role play" to "role-play",
+    "rough sex" to "rough-sex",
+    "scissoring" to "scissoring",
+    "shemale" to "shemale",
+    "small tits" to "small-tits",
+    "smoking" to "smoking",
+    "squirt" to "squirt",
+    "step fantasy" to "step-fantasy",
+    "strap on" to "strap-on",
+    "striptease" to "striptease",
+    "threesome" to "threesome",
+    "vintage" to "vintage",
+    "webcam" to "webcam",
+  )
+
   val COUNTRIES: List<SexVideoCountry> = listOf(
     SexVideoCountry("iranian", "ایرانی"),
     SexVideoCountry("american", "آمریکایی"),
