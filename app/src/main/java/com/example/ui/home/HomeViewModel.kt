@@ -226,6 +226,13 @@ class HomeViewModel(
    */
   fun onAdultsRefreshClicked() {
     if (_uiState.value.adultsStatus == AdultsStatus.CHECKING) return
+    // 1.0.22: already unlocked in this session — re-fetch straight
+    // away, no second password prompt. The probe + dialog run only
+    // for the first unlock of the session.
+    if (_uiState.value.adultsStatus == AdultsStatus.UNLOCKED) {
+      loadAdultsFeeds()
+      return
+    }
     _uiState.update {
       it.copy(
         adultsStatus = AdultsStatus.CHECKING,
@@ -276,6 +283,12 @@ class HomeViewModel(
   }
 
   private fun loadAdultsFeeds() {
+    // 1.0.22: show the section spinner while the catalog loads — after
+    // a correct password the dialog is already closed, and without this
+    // a slow catalog fetch looked like nothing was happening. CHECKING
+    // also guards onAdultsRefreshClicked, so a second tap mid-load is
+    // ignored instead of starting a duplicate fetch.
+    _uiState.update { it.copy(adultsStatus = AdultsStatus.CHECKING) }
     viewModelScope.launch {
       when (val result = animeRepository.getAdultFeeds()) {
         is NetworkResult.Success -> {
