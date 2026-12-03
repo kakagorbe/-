@@ -1670,7 +1670,11 @@ fun DetailsCharactersRow(
       contentPadding = PaddingValues(horizontal = 16.dp),
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      items(items = characters, key = { it.id }) { character ->
+      // 1.0.31: key is id + name, not id alone — before this fix every
+      // character parsed with id 0 (the payload field is `cid`, see
+      // AnimexApiClient.parseExtrasCharacters), so the second character
+      // threw Key "0" was already used and crashed the details page.
+      items(items = characters, key = { "character_${it.id}_${it.name}" }) { character ->
         val cardShape = RoundedCornerShape(16.dp)
         Column(
           modifier = Modifier.width(110.dp).testTag("details_character_${character.id}"),
