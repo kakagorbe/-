@@ -28,8 +28,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 /**
  * Connectivity probe for the Settings "test connection" section (1.0.4).
  *
- * Probes 4 endpoints in parallel — the info server (Animex home API, the
- * metadata source since 1.0.10) and the 3 playback servers — and reports,
+ * Probes 5 endpoints in parallel — the info server (Animex home API, the
+ * metadata source since 1.0.10) and the 4 playback servers — and reports,
  * per endpoint, the IP returned by DNS, the HTTP status code, the elapsed
  * time, and the failure kind in Persian terms (DNS / timeout / TLS / HTTP
  * code / network). The point is diagnosis: when playback stalls, this
@@ -45,7 +45,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
  *   User-visible labels are generic ("info server",
  *   "playback server 1/2/3") and live in SettingsScreen — no source brand
  *   name ever reaches the UI.
- * - All four targets are probed with a plain GET on their URL. Any
+ * - All five targets are probed with a plain GET on their URL. Any
  *   2xx/3xx answer counts as reachable; a 4xx/5xx answer counts as an
  *   HTTP failure and its code is reported.
  * - Own OkHttpClient with ~10s timeouts and no interceptors. It must
@@ -94,6 +94,8 @@ object ConnectivityProbe {
   const val TARGET_STREAM_1 = "stream_1"
   const val TARGET_STREAM_2 = "stream_2"
   const val TARGET_STREAM_3 = "stream_3"
+  // 1.0.25: stream 4 = AniVault.
+  const val TARGET_STREAM_4 = "stream_4"
 
   private const val PROBE_TIMEOUT_SECONDS = 10L
   private const val DNS_GRACE_MS = 1_500L
@@ -123,6 +125,9 @@ object ConnectivityProbe {
       ProbeTarget(id = TARGET_STREAM_1, path = "", rotator = SourceHostRegistry.filmjoo),
       ProbeTarget(id = TARGET_STREAM_2, path = "", rotator = SourceHostRegistry.bolbol),
       ProbeTarget(id = TARGET_STREAM_3, path = "", rotator = SourceHostRegistry.animex),
+      // 1.0.25: stream 4 = AniVault — bare-base probe like the other
+      // stream targets (the base answers plain GETs).
+      ProbeTarget(id = TARGET_STREAM_4, path = "", rotator = SourceHostRegistry.anivault),
     )
 
   private val probeClient: OkHttpClient by lazy {
@@ -153,7 +158,7 @@ object ConnectivityProbe {
       capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }.getOrDefault(false)
 
-  /** Probes all four endpoints in parallel; results keep target order. */
+  /** Probes all five endpoints in parallel; results keep target order. */
   suspend fun runAll(): List<ConnectivityProbeResult> =
     coroutineScope {
       probeTargets.map { target -> async(Dispatchers.IO) { probeOne(target) } }.awaitAll()
