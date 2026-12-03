@@ -25,9 +25,10 @@ class HomeViewModel(
   // real check). Only used to phrase the empty-home error honestly:
   // "no internet" is shown only when the device really is offline.
   private val isDeviceOnline: () -> Boolean = { true },
-  // 1.0.17: adults-section password store. Nullable so other call
-  // sites keep compiling; without it the gate still opens a CREATE
-  // dialog but the password is not persisted.
+  // 1.0.17: adults-section password store. 1.0.21: one fixed password
+  // for everyone — the store only verifies it, nothing is persisted.
+  // Nullable so other call sites keep compiling; without it the gate
+  // never unlocks.
   private val adultPasswordStore: AdultPasswordStore? = null,
 ) : ViewModel() {
 
@@ -220,8 +221,8 @@ class HomeViewModel(
   /**
    * 1.0.17: adults section — the refresh state machine. Order is exact:
    * CHECKING -> probe reachability (silent UNREACHABLE on failure, no
-   * toast/dialog/crash) -> password dialog (CREATE when no password is
-   * stored yet, ENTER otherwise) -> [loadAdultsFeeds] on success.
+   * toast/dialog/crash) -> password dialog (1.0.21: one fixed password
+   * for everyone, ENTER-only) -> [loadAdultsFeeds] on success.
    */
   fun onAdultsRefreshClicked() {
     if (_uiState.value.adultsStatus == AdultsStatus.CHECKING) return
@@ -239,71 +240,39 @@ class HomeViewModel(
         _uiState.update { it.copy(adultsStatus = AdultsStatus.UNREACHABLE) }
         return@launch
       }
-      val store = adultPasswordStore
-      val hasPassword =
-        store != null && runCatching { store.hasPassword() }.getOrDefault(false)
       _uiState.update {
         it.copy(
           adultsStatus = AdultsStatus.IDLE,
-          adultsPasswordDialog =
-            if (hasPassword) AdultsPasswordDialog.ENTER else AdultsPasswordDialog.CREATE,
+          showAdultsPasswordDialog = true,
           adultsPasswordError = null,
         )
       }
     }
   }
 
-  fun onAdultsPasswordEntered(password: String, repeatPassword: String? = null) {
-    when (_uiState.value.adultsPasswordDialog) {
-      AdultsPasswordDialog.CREATE -> {
-        if (password.length < 4) {
-          _uiState.update { it.copy(adultsPasswordError = AdultsPasswordError.TOO_SHORT) }
-          return
+  /**
+   * 1.0.21: the adults password is one fixed password for everyone
+   * ([AdultPasswordStore.verify]). A correct password closes the
+   * dialog and loads the lists; a wrong one keeps the dialog open
+   * with the error shown. Ignored when no dialog is showing.
+   */
+  fun onAdultsPasswordEntered(password: String) {
+    if (!_uiState.value.showAdultsPasswordDialog) return
+    viewModelScope.launch {
+      val ok = runCatching { adultPasswordStore?.verify(password) }.getOrNull() == true
+      if (ok) {
+        _uiState.update {
+          it.copy(showAdultsPasswordDialog = false, adultsPasswordError = null)
         }
-        if (repeatPassword == null || repeatPassword != password) {
-          _uiState.update { it.copy(adultsPasswordError = AdultsPasswordError.MISMATCH) }
-          return
-        }
-        viewModelScope.launch {
-          runCatching { adultPasswordStore?.setPassword(password) }
-          _uiState.update {
-            it.copy(adultsPasswordDialog = null, adultsPasswordError = null)
-          }
-          loadAdultsFeeds()
-        }
+        loadAdultsFeeds()
+      } else {
+        _uiState.update { it.copy(adultsPasswordError = AdultsPasswordError.WRONG) }
       }
-      AdultsPasswordDialog.ENTER -> {
-        viewModelScope.launch {
-          val ok =
-            runCatching { adultPasswordStore?.verify(password) }.getOrNull() == true
-          if (ok) {
-            _uiState.update {
-              it.copy(adultsPasswordDialog = null, adultsPasswordError = null)
-            }
-            loadAdultsFeeds()
-          } else {
-            _uiState.update { it.copy(adultsPasswordError = AdultsPasswordError.WRONG) }
-          }
-        }
-      }
-      null -> Unit
     }
   }
 
   fun onAdultsPasswordDialogDismissed() {
-    _uiState.update { it.copy(adultsPasswordDialog = null, adultsPasswordError = null) }
-  }
-
-  fun onAdultsForgotPassword() {
-    viewModelScope.launch {
-      runCatching { adultPasswordStore?.clearPassword() }
-      _uiState.update {
-        it.copy(
-          adultsPasswordDialog = AdultsPasswordDialog.CREATE,
-          adultsPasswordError = null,
-        )
-      }
-    }
+    _uiState.update { it.copy(showAdultsPasswordDialog = false, adultsPasswordError = null) }
   }
 
   private fun loadAdultsFeeds() {
