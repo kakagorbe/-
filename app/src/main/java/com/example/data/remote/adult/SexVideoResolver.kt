@@ -16,7 +16,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Sex-video search outcome. [results] are real videos from the six
+ * Sex-video search outcome. [results] are real videos from the seven
  * sources only. There are no genre counts here: the sex-video genre
  * list is the fixed proven vocabulary ([SexVideoGenres.GENRES]),
  * not a live catalog aggregation like the Hanime genres.
@@ -52,7 +52,7 @@ data class SexVideoHomeFeeds(
  * Sex-video (18+ real movies, NOT hentai) resolver (1.0.35).
  *
  * Feeds + search come from [SexVideoApiClient] (Pornhub -> RedTube ->
- * Eporner -> XVideos -> XNXX -> xHamster, best first). Playback
+ * Eporner -> HQPorner -> XVideos -> XNXX -> xHamster, best first). Playback
  * resolves a video's own page to direct MP4s (HLS fallback where a
  * source only offers a manifest); when the own source fails, the
  * same title is tried on the next sources, with the 1.0.24 identity
@@ -381,6 +381,8 @@ class SexVideoResolver(
         pageUrl.trimEnd('/').substringAfterLast('/').takeIf { it.all { c -> c.isDigit() } }
       SexVideoSource.EPORNER ->
         Regex("/video-([0-9A-Za-z]+)/").find(pageUrl)?.groupValues?.getOrNull(1)
+      SexVideoSource.HQPORNER ->
+        Regex("/hdporn/(\\d+)-").find(pageUrl)?.groupValues?.getOrNull(1)
       SexVideoSource.XVIDEOS ->
         Regex("/video\\.([^/]+)/").find(pageUrl)?.groupValues?.getOrNull(1)
       SexVideoSource.XNXX ->
@@ -518,6 +520,7 @@ private fun SexVideoSource.toStreamingSource(): StreamingSource =
     SexVideoSource.PORNHUB -> StreamingSource.PORNHUB
     SexVideoSource.REDTUBE -> StreamingSource.REDTUBE
     SexVideoSource.EPORNER -> StreamingSource.EPORNER
+    SexVideoSource.HQPORNER -> StreamingSource.HQPORNER
     SexVideoSource.XVIDEOS -> StreamingSource.XVIDEOS
     SexVideoSource.XNXX -> StreamingSource.XNXX
     SexVideoSource.XHAMSTER -> StreamingSource.XHAMSTER
