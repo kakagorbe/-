@@ -166,6 +166,22 @@ interface AnimeRepository {
   suspend fun getRelatedAnime(animeId: Int): NetworkResult<List<Anime>>
 
   /**
+   * 1.0.34: "similar" suggestions for the details page's second tab —
+   * anime roughly the same genre/style as the given title (most shared
+   * genres first), NOT franchise relatives (those are [getRelatedAnime]).
+   * Candidates come from the Animex genre browse; the base genres come
+   * from the details when the source reported them, otherwise they are
+   * resolved through Animex (search + identity match + item details).
+   * The title itself and anything already in Related are excluded; at
+   * most 10 items come back. An empty list means "no similar titles
+   * found" (the UI shows an honest empty state) — never an error, and
+   * nothing is invented. Adult (Hanime) ids always return an empty
+   * list, like Related. A details error is returned as-is (the base
+   * title is unknown).
+   */
+  suspend fun getSimilarAnime(animeId: Int): NetworkResult<List<Anime>>
+
+  /**
    * 1.0.10: the primary home call (see [SourceHomeFeeds]). The last
    * successful result is cached in memory for 5 minutes; [forceRefresh]
    * bypasses the cache. Any section failing comes back as an empty list
