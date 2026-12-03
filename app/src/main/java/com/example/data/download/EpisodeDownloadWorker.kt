@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -16,11 +17,14 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.example.R
+import com.example.data.local.SettingsDataStoreRepository
 import com.example.data.local.db.MehrAnimeDatabase
 import com.example.data.remote.common.NetworkModule
 import com.example.data.remote.common.executeCancellable
 import com.example.data.remote.common.fetchTextCancellable
 import com.example.data.remote.streaming.JsoupStreamingScraper
+import com.example.domain.model.DownloadExportResult
+import com.example.domain.model.DownloadLocation
 import com.example.domain.model.DownloadStatus
 import java.io.File
 import java.io.FileOutputStream
@@ -29,6 +33,7 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -192,6 +197,12 @@ class EpisodeDownloadWorker(
             updatedAtEpochMs = System.currentTimeMillis(),
           )
         )
+        // 1.0.18: publish the finished file to the location the user picked
+        // in Settings (public Downloads / custom folder). The download
+        // itself always lands in private storage; this is a byte copy of
+        // the finished file. Any failure keeps the private file and the
+        // COMPLETED row — never fail a finished download.
+        publishFinishedDownloadIfNeeded(finalFile)
         showCompletedNotification(entity.animeTitle, entity.episodeTitle, downloadId.hashCode())
         Result.success()
       } catch (cancelled: CancellationException) {
@@ -797,6 +808,43 @@ class EpisodeDownloadWorker(
       .setOngoing(true)
       .setOnlyAlertOnce(true)
       .build()
+  }
+
+  /**
+   * 1.0.18: copies the finished file to the user's chosen download
+   * location (public Downloads / custom SAF folder). Best effort by
+   * design: any failure keeps the private file and the COMPLETED row —
+   * a finished download never fails because publishing did, and the
+   * user can still export it by hand from the Downloads screen.
+   */
+  private suspend fun publishFinishedDownloadIfNeeded(finishedFile: File) {
+    runCatching {
+      val settings = SettingsDataStoreRepository(applicationContext).settingsFlow.first()
+      if (settings.downloadLocation == DownloadLocation.PRIVATE) return
+      when (
+        val result =
+          publishFinishedDownload(
+            context = applicationContext,
+            finishedFile = finishedFile,
+            location = settings.downloadLocation,
+            customFolderUri = settings.customDownloadFolderUri,
+          )
+      ) {
+        null -> Unit // Private: nothing to publish.
+        is DownloadExportResult.Saved -> Unit // Published; the private copy stays as the playback source.
+        is DownloadExportResult.Failed ->
+          Log.w(
+            "EpisodeDownloadWorker",
+            "Publishing finished download failed (${result.reason}); keeping private file",
+          )
+      }
+    }.onFailure { e ->
+      Log.w(
+        "EpisodeDownloadWorker",
+        "Publishing finished download failed; keeping private file",
+        e,
+      )
+    }
   }
 
   private fun showCompletedNotification(
