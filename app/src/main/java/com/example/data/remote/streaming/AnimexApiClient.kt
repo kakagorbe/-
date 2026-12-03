@@ -1,5 +1,6 @@
 package com.example.data.remote.streaming
 
+import android.text.Html
 import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.common.SourceHostRegistry
 import com.example.data.remote.common.fetchTextCancellable
@@ -108,6 +109,8 @@ data class AnimexHomeItem(
   val backdrop: String?,
   val synopsis: String?,
   val latestEpisode: Int?,
+  /** 1.0.15: producing country (Persian name) from the WP `country` term — null on app-API items, which never carry one. */
+  val country: String? = null,
 )
 
 /** 1.0.9: the three home sections the fallback uses (see [AnimexApiClient.fetchHome]). */
@@ -475,6 +478,150 @@ class AnimexApiClient(
         }
       }
     }
+
+  /**
+   * 1.0.15: one term of the animex WordPress `country` taxonomy
+   * (Persian name, e.g. 68 = ژاپن).
+   */
+  data class AnimeCountry(
+    val id: Int,
+    val name: String,
+    val count: Int,
+  )
+
+  /**
+   * 1.0.15: the country list (`GET $ANIMEX_BASE/wp-json/wp/v2/country`,
+   * verified live 2026-12-03). The WordPress `country` taxonomy on
+   * animex.pro itself — 62 terms, most-used first. The app API
+   * (`/app/v1/items`, `/app/v1/search`) has NO country parameter
+   * (verified: `country=` is ignored / returns nothing) and no list
+   * response carries a country field — this taxonomy is the only real
+   * country source. Never throws: any failure is a [NetworkResult.Error].
+   */
+  suspend fun fetchCountries(): NetworkResult<List<AnimeCountry>> =
+    withContext(Dispatchers.IO) {
+      safeNetworkCall {
+        val array = JSONArray(fetchText("$ANIMEX_BASE/wp-json/wp/v2/country?per_page=100"))
+        buildList {
+          for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val id = obj.optInt("id", 0)
+            val name = obj.optString("name").trim()
+            if (id != 0 && name.isNotBlank()) {
+              add(AnimeCountry(id = id, name = name, count = obj.optInt("count", 0)))
+            }
+          }
+        }.sortedByDescending { it.count }
+      }
+    }
+
+  /**
+   * 1.0.15: anime posts of one country
+   * (`GET $ANIMEX_BASE/wp-json/wp/v2/anime?country={id}&orderby=date`,
+   * verified live 2026-12-03). Same WordPress site/database as the app
+   * API — and the post id IS the app-API item id (verified: 3848 =
+   * Naruto Shippuuden on both), so details/play/download work unchanged
+   * for these items. Items carry what WP has: title, poster (featured
+   * media), year + genres + status from the embedded terms; score and
+   * episode counts are unknown here and fill in on the details page.
+   * Sort is newest-first (WP has no score sort); `hasNextPage` is a full
+   * page, like the existing no-meta fallback.
+   */
+  suspend fun fetchAnimeByCountry(
+    countryId: Int,
+    page: Int = 1,
+    perPage: Int = ITEMS_PER_PAGE,
+  ): NetworkResult<AnimexItemsPage> =
+    withContext(Dispatchers.IO) {
+      safeNetworkCall {
+        val url =
+          "$ANIMEX_BASE/wp-json/wp/v2/anime" +
+            "?country=$countryId" +
+            "&per_page=${perPage.coerceIn(1, 100)}" +
+            "&page=${page.coerceAtLeast(1)}" +
+            "&orderby=date&order=desc&_embed"
+        val array = JSONArray(fetchText(url))
+        val items = buildList {
+          for (i in 0 until array.length()) {
+            parseWpAnimePost(array.optJSONObject(i) ?: continue)?.let(::add)
+          }
+        }
+        val hasNext = items.size >= perPage
+        AnimexItemsPage(
+          items = items,
+          hasNextPage = hasNext,
+          // No total-pages header is read (fetchText returns the body
+          // only) — a lower bound, like the no-meta fallback.
+          totalPages = if (hasNext) page + 1 else page,
+        )
+      }
+    }
+
+  /**
+   * 1.0.15: maps one WordPress `anime` post (with `_embed`) to an
+   * [AnimexHomeItem]. The embedded terms carry the country (Persian
+   * name), genres, release year and airing status — the same vocabulary
+   * the app API uses ("در حال پخش" = airing). Format stays UNKNOWN:
+   * the `Typea` term exists but browse never filters on format (the
+   * format filter was removed in 1.0.10 for having no source
+   * equivalent in the app API).
+   */
+  private fun parseWpAnimePost(obj: JSONObject): AnimexHomeItem? {
+    val id = obj.optInt("id", 0)
+    if (id == 0) return null
+    val rawTitle = obj.optJSONObject("title")?.optString("rendered").orEmpty()
+    // WP titles carry HTML entities (e.g. &#8211;) — unescape them.
+    val title = Html.fromHtml(rawTitle, Html.FROM_HTML_MODE_LEGACY).toString().trim()
+    if (title.isBlank()) return null
+    val embedded = obj.optJSONObject("_embedded")
+    val poster =
+      embedded
+        ?.optJSONArray("wp:featuredmedia")
+        ?.optJSONObject(0)
+        ?.optString("source_url")
+        ?.takeIf { it.isNotBlank() }
+    val genres = ArrayList<String>()
+    var year: Int? = null
+    var airingStatus = ""
+    var country: String? = null
+    val termGroups = embedded?.optJSONArray("wp:term")
+    if (termGroups != null) {
+      for (g in 0 until termGroups.length()) {
+        val group = termGroups.optJSONArray(g) ?: continue
+        for (t in 0 until group.length()) {
+          val term = group.optJSONObject(t) ?: continue
+          val name = term.optString("name").trim()
+          if (name.isBlank()) continue
+          when (term.optString("taxonomy")) {
+            "country" -> if (country == null) country = name
+            "genrea" -> genres.add(name)
+            "releasea" -> if (year == null) year = name.toIntOrNull()
+            "Anime_status" -> if (airingStatus.isBlank()) airingStatus = name
+          }
+        }
+      }
+    }
+    return AnimexHomeItem(
+      id = id,
+      type = "anime",
+      slug = obj.optString("slug").takeIf { it.isNotBlank() },
+      title = title,
+      titleFa = "",
+      poster = poster,
+      year = year,
+      genres = genres,
+      malRate = null,
+      episodesAired = null,
+      episodesTotal = null,
+      seasons = null,
+      airingStatus = airingStatus,
+      subStatus = null,
+      backdrop = poster,
+      synopsis = null,
+      latestEpisode = null,
+      country = country,
+    )
+  }
 
   /**
    * 1.0.9: full item for the details page of a fallback (negative-id)
@@ -902,6 +1049,7 @@ fun AnimexHomeItem.toDomainAnime(): Anime {
     seasonYear = year,
     averageScore = malRate?.let { (it * 10).toInt().coerceIn(0, 100) },
     genres = genres,
+    countryOfOrigin = country,
     coverImageUrl = poster,
     bannerImageUrl = backdrop,
     episodes =
