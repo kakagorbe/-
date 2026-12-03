@@ -754,7 +754,7 @@ class SexVideoApiClient(
   private fun parseXHamsterObjects(html: String): List<SexVideoItem> {
     val arrayJson = extractJsonArray(html, "\"videoThumbProps\"")
     if (arrayJson != null) {
-      return try {
+      try {
         val arr = JSONArray(arrayJson)
         val out = ArrayList<SexVideoItem>(arr.length())
         for (i in 0 until arr.length()) {
