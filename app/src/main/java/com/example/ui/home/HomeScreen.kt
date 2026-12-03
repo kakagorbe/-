@@ -493,27 +493,29 @@ fun HomeScreen(
             }
           }
 
-          // 1.0.20b: adults password dialog — moved here from
-          // AdultsHomeSection (a LazyListScope extension cannot call a
-          // @Composable). Rendered in @Composable context, after the
-          // list; a dialog is a window, so its position in the
-          // composition does not move it on screen.
-          val adultsPasswordDialog = uiState.adultsPasswordDialog
-          if (adultsPasswordDialog != null) {
-            AdultsPasswordDialog(
-              mode = adultsPasswordDialog,
-              error = uiState.adultsPasswordError,
-              onConfirm = { password, repeatPassword ->
-                viewModel.onAdultsPasswordEntered(password, repeatPassword)
-              },
-              onDismiss = { viewModel.onAdultsPasswordDialogDismissed() },
-              onForgotPassword = { viewModel.onAdultsForgotPassword() },
-            )
-          }
         }
       }
     }
   }
+  }
+
+  // 1.0.20c: adults password dialog — at the @Composable function body
+  // level, after the LazyColumn closes. The 1.0.20b move put it "after
+  // the list", but it was still inside the LazyColumn's LazyListScope
+  // content lambda (a non-@Composable scope), so the compiler still
+  // rejected the @Composable call. A dialog is a window, so its
+  // position in the composition does not move it on screen.
+  val adultsPasswordDialog = uiState.adultsPasswordDialog
+  if (adultsPasswordDialog != null) {
+    AdultsPasswordDialog(
+      mode = adultsPasswordDialog,
+      error = uiState.adultsPasswordError,
+      onConfirm = { password, repeatPassword ->
+        viewModel.onAdultsPasswordEntered(password, repeatPassword)
+      },
+      onDismiss = { viewModel.onAdultsPasswordDialogDismissed() },
+      onForgotPassword = { viewModel.onAdultsForgotPassword() },
+    )
   }
 }
 
