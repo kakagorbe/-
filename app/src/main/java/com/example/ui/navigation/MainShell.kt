@@ -3,6 +3,9 @@
 package com.example.ui.navigation
 
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkRequest
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -25,7 +28,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +62,7 @@ import com.example.data.remote.common.AdultProxyState
 import com.example.data.remote.common.ConnectivityProbe
 import com.example.data.remote.common.NetworkModule
 import com.example.data.remote.common.ProxyEndpoint
+import com.example.data.remote.common.VpnDetector
 import com.example.data.remote.common.ZeusProxyList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -132,6 +138,11 @@ fun MainShell(
     }
   }
 
+  // 1.0.43: VPN bypass — when the detector flips it, the WebView
+  // override below must be re-applied (cleared while bypassed), so
+  // the bypass is a key of the proxy effect.
+  val proxyBypassActive by AdultProxyConfigHolder.bypassActiveFlow.collectAsState()
+
   // 1.0.41: adult proxy — push the live Settings into the proxy
   // holder (and the WebView override) whenever the toggle/address/
   // country/selection changes. The OkHttp selector reads the holder
@@ -140,11 +151,17 @@ fun MainShell(
   // a crash. The cached ZEUS list for the saved country is loaded
   // here too (no network), so the fallback chain works even when
   // Settings is never opened.
+  // 1.0.43: also pushes the auto-detect flag and runs the IP-country
+  // check (non-blocking — the first check takes up to ~3 s and must
+  // not delay the cached ZEUS list load below). Turning auto-detect
+  // OFF clears the bypass at once (plain 1.0.41 behaviour).
   LaunchedEffect(
     settings.adultProxyEnabled,
     settings.adultProxyAddress,
     settings.backupProxyCountry,
     settings.backupProxySelection,
+    settings.autoDetectVpn,
+    proxyBypassActive,
   ) {
     val state =
       AdultProxyState(
@@ -155,10 +172,46 @@ fun MainShell(
         countryProxies = AdultProxyConfigHolder.current.countryProxies,
       )
     NetworkModule.updateAdultProxyState(state)
+    AdultProxyConfigHolder.updateAutoDetect(settings.autoDetectVpn)
+    if (!settings.autoDetectVpn) {
+      AdultProxyConfigHolder.updateBypass(false)
+    } else {
+      launch { VpnDetector.refreshIfStale() }
+    }
+    // webViewEndpoint() is bypass-aware (null while bypassed), so a
+    // bypass flip clears the override here, and a flip back applies it.
     AdultWebViewProxy.ensureForSign(state.webViewEndpoint())
     withContext(Dispatchers.IO) {
       val cached = ZeusProxyList.loadCached(appContext, settings.backupProxyCountry)
       if (cached != null) NetworkModule.updateBackupProxies(cached)
+    }
+  }
+
+  // 1.0.43: a network change (VPN on/off, WiFi/mobile switch) only
+  // invalidates the cached IP-country answer — no network call here.
+  // The next Adults entry re-checks and flips the bypass if the
+  // country changed.
+  DisposableEffect(Unit) {
+    val connectivityManager =
+      appContext.getSystemService(ConnectivityManager::class.java)
+    val callback =
+      object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+          VpnDetector.invalidate()
+        }
+
+        override fun onLost(network: Network) {
+          VpnDetector.invalidate()
+        }
+      }
+    runCatching {
+      connectivityManager?.registerNetworkCallback(
+        NetworkRequest.Builder().build(),
+        callback,
+      )
+    }
+    onDispose {
+      runCatching { connectivityManager?.unregisterNetworkCallback(callback) }
     }
   }
 
