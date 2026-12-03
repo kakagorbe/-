@@ -291,6 +291,8 @@
 
     <!-- 1.0.18: "Save to phone" — copy a finished download to the public Downloads folder -->
     <string name="downloads_export_save_to_phone">Save to phone</string>
+    <string name="downloads_play_external">Play with external player</string>
+    <string name="downloads_share_file">Share file</string>
     <string name="downloads_export_saved">“%1$s” saved to Downloads</string>
     <string name="downloads_export_failed_source">Downloaded file not found</string>
     <string name="downloads_export_failed_destination">Downloads folder is unavailable</string>
@@ -354,6 +356,8 @@
     <!-- 1.0.23: filter bottom sheet (normal search) + adults search -->
     <string name="search_filter_genre">Genre</string>
     <string name="search_filter_country">Country</string>
+    <string name="search_filter_country_only">Only these countries</string>
+    <string name="search_filter_country_except">Except these countries</string>
     <string name="search_filter_sheet_title">Filters</string>
     <string name="filter_apply">Apply filter</string>
     <string name="search_filter_query_note">Genre and country do not apply to search results; clear the search to filter.</string>
