@@ -59,9 +59,8 @@ fun LazyListScope.AdultsHomeSection(
   parallaxOffset: ParallaxOffset = ParallaxOffset(),
   sharedTransitionScope: SharedTransitionScope? = null,
   animatedVisibilityScope: AnimatedVisibilityScope? = null,
-  // 1.0.26: "see all" label (resolved by the caller) + navigation for
-  // the trailing end cards. Null callback = no end cards.
-  seeAllLabel: String = "",
+  // 1.0.26c: navigation for the floating pull-ring indicator.
+  // Null callback = no indicator.
   onOpenAdultsSection: ((SectionKind) -> Unit)? = null,
 ) {
   item(key = "adults_header") {
@@ -141,7 +140,6 @@ fun LazyListScope.AdultsHomeSection(
         sharedTransitionScope = sharedTransitionScope,
         animatedVisibilityScope = animatedVisibilityScope,
         onSeeAllClick = null,
-        endCardLabel = seeAllLabel.takeIf { onOpenAdultsSection != null },
         onEndCardClick =
           onOpenAdultsSection?.let { openSection ->
             { openSection(SectionKind.ADULTS_TRENDING) }
@@ -158,7 +156,6 @@ fun LazyListScope.AdultsHomeSection(
         sharedTransitionScope = sharedTransitionScope,
         animatedVisibilityScope = animatedVisibilityScope,
         onSeeAllClick = null,
-        endCardLabel = seeAllLabel.takeIf { onOpenAdultsSection != null },
         onEndCardClick =
           onOpenAdultsSection?.let { openSection ->
             { openSection(SectionKind.ADULTS_NEWEST) }
