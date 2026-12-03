@@ -1,7 +1,6 @@
 package com.example.ui.details.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -268,7 +267,12 @@ fun DetailsSynopsisCard(
     border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.4f)),
   ) {
     Column(
-      modifier = Modifier.fillMaxWidth().padding(16.dp).animateContentSize(),
+      // 1.0.37 (crash fix): no animateContentSize() here — it is a
+      // lookahead-based size animation inside the details LazyColumn,
+      // same crash family as the shared-element one
+      // (IllegalStateException: Placement happened before lookahead).
+      // Expanding the synopsis now jumps instantly instead of animating.
+      modifier = Modifier.fillMaxWidth().padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       Text(
