@@ -6,6 +6,7 @@ import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.intercept.Interceptor
 import coil.memory.MemoryCache
+import coil.request.ErrorResult
 import coil.size.Precision
 import com.example.R
 import java.util.concurrent.atomic.AtomicBoolean
@@ -68,7 +69,25 @@ object CoilImageConfig {
                 } else {
                   request
                 }
-              chain.proceed(resizedRequest)
+              val result = chain.proceed(resizedRequest)
+              // 1.0.38: XVideos/XNXX `_p.jpg` thumbs (1280x720) 404 for
+              // ~1 in 8 XVideos and ~1 in 2 XNXX videos — retry those
+              // once with the `_t.jpg` URL (600x337, same frame) instead
+              // of showing the error placeholder. Only `_p.jpg` URLs
+              // ever retry, and the fallback ends in `_t.jpg`, so this
+              // cannot loop.
+              if (result is ErrorResult) {
+                val fallbackUrl =
+                  (request.data as? String)
+                    ?.takeIf { it.endsWith("_p.jpg") }
+                    ?.let { it.removeSuffix("_p.jpg") + "_t.jpg" }
+                if (fallbackUrl != null) {
+                  return@Interceptor chain.proceed(
+                    resizedRequest.newBuilder().data(fallbackUrl).build(),
+                  )
+                }
+              }
+              result
             }
           )
         }
