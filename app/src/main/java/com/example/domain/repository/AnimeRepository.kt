@@ -43,6 +43,11 @@ interface AnimeRepository {
   data class AdultHomeFeeds(
     val trending: List<Anime> = emptyList(),
     val newest: List<Anime> = emptyList(),
+    // 1.0.35: sex-video rows (Pornhub -> RedTube -> Eporner ->
+    // XVideos -> xHamster, merged). Empty when the sex-video sources
+    // are all down — the section simply hides those rows.
+    val sexVideoTrending: List<Anime> = emptyList(),
+    val sexVideoNewest: List<Anime> = emptyList(),
   )
 
   /**
@@ -57,6 +62,19 @@ interface AnimeRepository {
     query: String,
     genres: Set<String>,
   ): NetworkResult<com.example.data.remote.adult.AdultSearchOutcome>
+
+  /**
+   * 1.0.35: sex-video search — name query + genre filter + country
+   * filter (AND) over the six sex-video sources. Genres are the fixed
+   * proven vocabulary ([SexVideoGenres.GENRES]); countries are the 18
+   * proven nationality terms. Manual-only: called only after the
+   * password gate unlocks the section.
+   */
+  suspend fun searchSexVideoCatalog(
+    query: String,
+    genres: Set<String>,
+    countries: Set<String>,
+  ): NetworkResult<com.example.data.remote.adult.SexVideoSearchOutcome>
 
   /** 1.0.17: true when the adult sources answer from this network. */
   suspend fun probeAdultReachability(): Boolean
