@@ -2,6 +2,7 @@ package com.example.domain.model
 
 import androidx.annotation.StringRes
 import com.example.R
+import com.example.data.remote.streaming.TitleCleaner
 
 enum class AnimeFormat(val raw: String, @StringRes val labelRes: Int) {
   TV("TV", R.string.format_tv),
@@ -153,6 +154,18 @@ data class Anime(
         nativeTitle?.takeIf { it.isNotBlank() }?.let(::add)
         addAll(synonyms.filter { it.isNotBlank() })
       }.distinct()
+
+  /**
+   * 1.0.29: display-only cleaned title — [displayTitle] with its season
+   * suffix stripped ([TitleCleaner.cleanTitleForDisplay]: "X Season 2" /
+   * "X فصل ۲" / "X 2" all read as "X"). The raw [displayTitle] stays
+   * untouched everywhere else: search/matching and the resolve identity
+   * proof (`verifyResolvedIdentity`) still use the raw title, where a
+   * season marker is load-bearing. The UI renders this; nothing else
+   * reads it.
+   */
+  val cleanTitle: String
+    get() = TitleCleaner.cleanTitleForDisplay(displayTitle)
 }
 
 data class PagedAnimeResult(
