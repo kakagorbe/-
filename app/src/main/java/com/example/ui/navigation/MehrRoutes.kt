@@ -42,6 +42,8 @@ enum class SectionKind {
   // 1.0.35: sex-video "see all" pages (same Adults gate).
   SEXVIDEO_TRENDING,
   SEXVIDEO_NEWEST,
+  // 1.0.40: "full video 18+" see-all page (FreePornVideos only).
+  SEXVIDEO_FULL_VIDEO,
 }
 
 enum class LibraryTab {
