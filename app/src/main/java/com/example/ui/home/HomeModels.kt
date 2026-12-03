@@ -155,10 +155,13 @@ data class HomeUiState(
   // never appear in the normal home rows (see HomeViewModel).
   val adultsTrending: List<Anime> = emptyList(),
   val adultsNewest: List<Anime> = emptyList(),
-  // 1.0.35: sex-video rows (18+ movies, six sources merged) — same
+  // 1.0.35: sex-video rows (18+ movies, eight sources merged) — same
   // gate, same manual-only loading as the hentai rows.
   val sexVideoTrending: List<Anime> = emptyList(),
   val sexVideoNewest: List<Anime> = emptyList(),
+  // 1.0.40: "full video 18+" row — FreePornVideos ONLY, its latest
+  // feed filtered to the site's own "Full Video" cards.
+  val sexVideoFullVideo: List<Anime> = emptyList(),
   val adultsStatus: AdultsStatus = AdultsStatus.IDLE,
   val showAdultsPasswordDialog: Boolean = false,
   val adultsPasswordError: AdultsPasswordError? = null,
