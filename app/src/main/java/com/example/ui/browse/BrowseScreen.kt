@@ -9,6 +9,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,6 +18,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,10 +32,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -76,6 +82,7 @@ import com.example.R
 import com.example.domain.model.Anime
 import com.example.ui.components.MehrLottieEmptyState
 import com.example.ui.components.MehrLottieLoadingBadge
+import com.example.ui.home.AnimeCountryOption
 import com.example.ui.home.AnimeGenreOption
 import com.example.ui.home.components.AnimePosterGridCard
 import com.example.ui.home.components.HomeGenreChipsRow
@@ -83,7 +90,9 @@ import com.example.ui.home.components.PosterGridShimmerSkeleton
 import com.example.ui.home.components.diagonalGlassShimmer
 import com.example.ui.home.components.formatScorePersian
 import com.example.ui.home.components.liquidMorphPoster
+import com.example.ui.home.components.neonEdgeGlow
 import com.example.ui.home.components.rememberGyroscopeParallaxOffset
+import com.example.ui.home.components.rememberNeonPulseAlpha
 import com.example.ui.home.components.rememberPosterPlaceholderPainter
 import com.example.ui.home.components.toPersianNumber
 import com.example.ui.search.SearchUiState
@@ -249,6 +258,18 @@ fun BrowseScreen(
       modifier = Modifier.padding(bottom = 10.dp),
     )
 
+    // 1.0.15: country filter row — single-select, below the genre row.
+    // Hidden until the source list lands (empty = no row, no stale
+    // chips); the "All" chip is rendered by the row itself.
+    if (uiState.availableCountries.isNotEmpty()) {
+      BrowseCountryChipsRow(
+        countries = uiState.availableCountries,
+        selectedCountry = uiState.selectedCountry,
+        onSelectCountry = viewModel::selectCountry,
+        modifier = Modifier.padding(bottom = 10.dp),
+      )
+    }
+
     // 1.0.5 (group F): full browse filters panel — same glass-panel
     // pattern as the search advanced-filters panel: year and excluded
     // genres, with a reset. 1.0.10: format / season are gone (no source
@@ -295,12 +316,13 @@ fun BrowseScreen(
           }
       }
 
-      // Scroll back to the top when the user commits a sort/filter/genre change.
+      // Scroll back to the top when the user commits a sort/filter/genre/country change.
       LaunchedEffect(
         uiState.selectedSort,
         uiState.selectedGenres,
         uiState.selectedFilter,
         uiState.selectedYear,
+        uiState.selectedCountry,
         uiState.excludedGenres,
       ) {
         listState.scrollToItem(0)
@@ -684,6 +706,122 @@ private fun BrowseSortRow(
           )
         }
       }
+    }
+  }
+}
+
+/**
+ * 1.0.15: country chips row — the same visual pattern as
+ * [HomeGenreChipsRow] (LazyRow + Surface chips, selected chip in the
+ * primary colour with the neon edge glow), but single-select and typed
+ * to countries. The "All" chip comes first and clears the selection.
+ * Hidden entirely (by the call site) until the source list lands.
+ */
+@Composable
+private fun BrowseCountryChipsRow(
+  countries: List<AnimeCountryOption>,
+  selectedCountry: AnimeCountryOption?,
+  onSelectCountry: (AnimeCountryOption?) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val pulseAlpha = rememberNeonPulseAlpha(minAlpha = 0.50f, maxAlpha = 0.95f)
+  val rowState = rememberLazyListState()
+  val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = rowState)
+
+  LazyRow(
+    state = rowState,
+    flingBehavior = snapFlingBehavior,
+    modifier = modifier.fillMaxWidth().testTag("browse_country_chips_row"),
+    contentPadding = PaddingValues(horizontal = 16.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    // "All countries" — clears the selection (null).
+    item(key = "all") {
+      BrowseCountryChip(
+        label = stringResource(R.string.country_all),
+        selected = selectedCountry == null,
+        pulseAlpha = pulseAlpha,
+        testTag = "country_chip_all",
+        onClick = { onSelectCountry(null) },
+      )
+    }
+    items(items = countries, key = { it.id }) { country ->
+      BrowseCountryChip(
+        label = country.name,
+        selected = country == selectedCountry,
+        pulseAlpha = pulseAlpha,
+        testTag = "country_chip_${country.id}",
+        onClick = { onSelectCountry(country) },
+      )
+    }
+  }
+}
+
+@Composable
+private fun BrowseCountryChip(
+  label: String,
+  selected: Boolean,
+  pulseAlpha: Float,
+  testTag: String,
+  onClick: () -> Unit,
+) {
+  val chipShape = RoundedCornerShape(100.dp)
+  val containerColor by
+    animateColorAsState(
+      targetValue =
+        if (selected) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.surfaceContainerLow,
+      animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+      label = "country_chip_bg",
+    )
+  val textColor by
+    animateColorAsState(
+      targetValue =
+        if (selected) MaterialTheme.colorScheme.onPrimary
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+      animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+      label = "country_chip_text",
+    )
+  Surface(
+    modifier =
+      Modifier.minimumInteractiveComponentSize()
+        .heightIn(min = 40.dp)
+        .clip(chipShape)
+        .then(
+          if (selected) {
+            Modifier.neonEdgeGlow(
+              shape = chipShape,
+              enabled = true,
+              accentColor = MaterialTheme.colorScheme.primary,
+              pulseAlpha = pulseAlpha,
+              borderWidth = 1.dp,
+            )
+          } else {
+            Modifier
+          }
+        )
+        .clickable { onClick() }
+        .testTag(testTag),
+    shape = chipShape,
+    color = containerColor,
+    border =
+      if (selected) null
+      else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+  ) {
+    Box(
+      modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(
+        text = label,
+        style =
+          MaterialTheme.typography.labelLarge.copy(
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+          ),
+        color = textColor,
+        maxLines = 1,
+      )
     }
   }
 }
