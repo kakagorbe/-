@@ -151,6 +151,9 @@ data class UserSettings(
   val playbackSource1Enabled: Boolean = true,
   val playbackSource2Enabled: Boolean = true,
   val playbackSource3Enabled: Boolean = true,
+  // 1.0.25: source 4 = AniVault (English-sub fallback, phase 2 of the
+  // resolver). Adult sources have no toggles — same as before.
+  val playbackSource4Enabled: Boolean = true,
   val subtitleFontSizeSp: Float = 18f,
   val playbackSpeed: Float = 1.0f,
   val subtitleTextColorName: String = "WHITE",
