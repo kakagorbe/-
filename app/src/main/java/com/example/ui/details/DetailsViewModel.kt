@@ -206,6 +206,10 @@ class DetailsViewModel(
 
   fun selectSeason(seasonAnimeId: Int) {
     if (seasonAnimeId == activeAnimeId) return
+    // 1.0.19: the download menu is anchored to an episode row that
+    // disappears with the season — close it instead of leaving a
+    // stale choice behind.
+    dismissDownloadMenu()
     loadAnimeDetails(animeId = seasonAnimeId, forceRefresh = false)
   }
 
@@ -329,8 +333,8 @@ class DetailsViewModel(
 
   /**
    * Download, step 1: resolves the episode's subtitle links once and shows
-   * the quality picker with only the qualities that actually exist for
-   * this episode. The pre-selected quality is the saved playback default
+   * the anchored download menu with only the qualities that actually exist
+   * for this episode. The pre-selected quality is the saved playback default
    * ([preferredQualityLabel], "720p" when nothing was saved) when it is
    * available, otherwise the first available quality. The resolving
    * indicator is the small inline spinner on the episode row — no modal
@@ -375,7 +379,7 @@ class DetailsViewModel(
           _uiState.update { state ->
             if (state is DetailsUiState.Success) {
               state.copy(
-                downloadQualityDialog =
+                downloadMenuChoice =
                   DownloadQualityChoice(
                     episode = episode,
                     qualities = qualities,
@@ -390,18 +394,19 @@ class DetailsViewModel(
       }
   }
 
-  fun dismissDownloadQualityDialog() {
+  /** Closes the anchored download menu without starting a download. */
+  fun dismissDownloadMenu() {
     _uiState.update { current ->
-      if (current is DetailsUiState.Success) current.copy(downloadQualityDialog = null)
+      if (current is DetailsUiState.Success) current.copy(downloadMenuChoice = null)
       else current
     }
   }
 
-  /** Download, step 2: starts the download with the quality picked in the dialog. */
+  /** Download, step 2: starts the download with the quality picked in the menu. */
   fun confirmDownloadQuality(qualityLabel: String) {
-    val dialog = (_uiState.value as? DetailsUiState.Success)?.downloadQualityDialog ?: return
-    dismissDownloadQualityDialog()
-    resolveAndDownload(episode = dialog.episode, preferredQualityLabel = qualityLabel)
+    val menu = (_uiState.value as? DetailsUiState.Success)?.downloadMenuChoice ?: return
+    dismissDownloadMenu()
+    resolveAndDownload(episode = menu.episode, preferredQualityLabel = qualityLabel)
   }
 
   /**
@@ -412,9 +417,9 @@ class DetailsViewModel(
    * time, never reused — Filmjoo tokens expire after ~6 h.
    */
   fun confirmDownloadWithAdm(qualityLabel: String) {
-    val dialog = (_uiState.value as? DetailsUiState.Success)?.downloadQualityDialog ?: return
-    dismissDownloadQualityDialog()
-    sendToAdm(episode = dialog.episode, preferredQualityLabel = qualityLabel)
+    val menu = (_uiState.value as? DetailsUiState.Success)?.downloadMenuChoice ?: return
+    dismissDownloadMenu()
+    sendToAdm(episode = menu.episode, preferredQualityLabel = qualityLabel)
   }
 
   /**
