@@ -162,6 +162,9 @@ data class HomeUiState(
   // 1.0.40: "full video 18+" row — FreePornVideos ONLY, its latest
   // feed filtered to the site's own "Full Video" cards.
   val sexVideoFullVideo: List<Anime> = emptyList(),
+  // 1.0.42: "Brazzers" studio row — FreePornVideos ONLY, its
+  // /networks/brazzers-com/ feed.
+  val sexVideoBrazzers: List<Anime> = emptyList(),
   val adultsStatus: AdultsStatus = AdultsStatus.IDLE,
   val showAdultsPasswordDialog: Boolean = false,
   val adultsPasswordError: AdultsPasswordError? = null,
