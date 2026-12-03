@@ -15,6 +15,7 @@ import com.example.domain.model.AppFontStyle
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
 import com.example.domain.model.DefaultStreamQuality
+import com.example.domain.model.DownloadLocation
 import com.example.domain.model.NumberFormatMode
 import com.example.domain.model.UserSettings
 import com.example.domain.repository.AnimeRepository
@@ -120,6 +121,24 @@ class SettingsViewModel(
 
   fun setDataSaverEnabled(enabled: Boolean) {
     viewModelScope.launch { settingsRepository.updateDataSaverEnabled(enabled) }
+  }
+
+  // 1.0.18: where finished downloads are placed (private by default).
+  fun setDownloadLocation(location: DownloadLocation) {
+    viewModelScope.launch { settingsRepository.updateDownloadLocation(location) }
+  }
+
+  /**
+   * 1.0.18: the user picked a custom folder with the system picker (the
+   * screen already took the persistable URI permission). Saving the URI
+   * also switches the location to CUSTOM_FOLDER, so picking a folder is
+   * one tap, not two.
+   */
+  fun setCustomDownloadFolder(uriString: String) {
+    viewModelScope.launch {
+      settingsRepository.updateCustomDownloadFolderUri(uriString)
+      settingsRepository.updateDownloadLocation(DownloadLocation.CUSTOM_FOLDER)
+    }
   }
 
   // 1.0.5 (group H): generic playback-source toggles.
