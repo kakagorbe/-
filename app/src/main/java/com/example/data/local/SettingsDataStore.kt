@@ -61,6 +61,8 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
     // 1.0.41: ZEUS backup proxies — country + pinned backup ("" = Auto).
     val BACKUP_PROXY_COUNTRY = stringPreferencesKey("backup_proxy_country")
     val BACKUP_PROXY_SELECTION = stringPreferencesKey("backup_proxy_selection")
+    // 1.0.43: automatic VPN detection (default ON).
+    val AUTO_DETECT_VPN = booleanPreferencesKey("auto_detect_vpn")
   }
 
   override val settingsFlow: Flow<UserSettings> =
@@ -99,6 +101,8 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
           // 1.0.41: ZEUS backup proxies — default DE, Auto (no pin).
           backupProxyCountry = prefs[Keys.BACKUP_PROXY_COUNTRY] ?: "DE",
           backupProxySelection = prefs[Keys.BACKUP_PROXY_SELECTION] ?: "",
+          // 1.0.43: automatic VPN detection — default ON.
+          autoDetectVpn = prefs[Keys.AUTO_DETECT_VPN] ?: true,
         )
       }
 
@@ -224,5 +228,10 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
     context.settingsDataStore.edit { prefs ->
       prefs[Keys.BACKUP_PROXY_SELECTION] = selection.trim()
     }
+  }
+
+  // 1.0.43: automatic VPN detection toggle.
+  override suspend fun updateAutoDetectVpn(enabled: Boolean) {
+    context.settingsDataStore.edit { prefs -> prefs[Keys.AUTO_DETECT_VPN] = enabled }
   }
 }
