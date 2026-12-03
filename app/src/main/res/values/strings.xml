@@ -519,4 +519,20 @@
     <string name="settings_playback_source_2_desc">پخش از منبع ۲ فعال باشد؛ خاموش کردن آن این منبع را از چرخه پخش حذف می‌کند.</string>
     <string name="settings_playback_source_3">منبع پخش ۳</string>
     <string name="settings_playback_source_3_desc">پخش از منبع ۳ فعال باشد؛ خاموش کردن آن این منبع را از چرخه پخش حذف می‌کند.</string>
+    <!-- 1.0.17: adults section -->
+    <string name="section_adults">بزرگسالان</string>
+    <string name="adults_refresh">به‌روزرسانی</string>
+    <string name="adults_hint_idle">برای دیدن فهرست، دکمه به‌روزرسانی را بزنید</string>
+    <string name="adults_vpn_message">فیلترشکن بزن</string>
+    <string name="adults_password_title_enter">رمز وارد کنید</string>
+    <string name="adults_password_title_create">ساخت رمز عبور</string>
+    <string name="adults_password_hint">رمز عبور</string>
+    <string name="adults_password_repeat_hint">تکرار رمز عبور</string>
+    <string name="adults_password_wrong">رمز اشتباه است</string>
+    <string name="adults_password_mismatch">رمزها با هم نمی‌خوانند</string>
+    <string name="adults_password_too_short">رمز باید حداقل ۴ کاراکتر باشد</string>
+    <string name="adults_password_forgot">رمز را فراموش کردم</string>
+    <string name="adults_password_reset_confirm">رمز فعلی پاک می‌شود و باید رمز جدید بسازید.</string>
+    <string name="adults_newest">تازه‌ترین‌ها</string>
+    <string name="adults_password_confirm">تأیید</string>
 </resources>
