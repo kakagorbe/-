@@ -298,6 +298,7 @@ class HomeViewModel(
               adultsNewest = result.data.newest.distinctBy { anime -> anime.id },
               sexVideoTrending = result.data.sexVideoTrending.distinctBy { anime -> anime.id },
               sexVideoNewest = result.data.sexVideoNewest.distinctBy { anime -> anime.id },
+              sexVideoFullVideo = result.data.sexVideoFullVideo.distinctBy { anime -> anime.id },
               adultsStatus = AdultsStatus.UNLOCKED,
             )
           }
