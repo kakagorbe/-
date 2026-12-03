@@ -8,7 +8,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,9 +30,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
@@ -44,19 +40,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -77,9 +62,6 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
-import kotlin.math.abs
 import com.example.R
 import com.example.domain.model.Anime
 import com.example.domain.model.AnimeStatus
@@ -177,18 +159,9 @@ fun ProgressRingBadge(
  * Adds a section header and a horizontal snap-scrolling carousel of 2:3 poster cards
  * with 3D tilt + neon edge highlight.
  *
- * 1.0.26c (Sample 2 — pull ring, floating): the pull indicator is a
- * frameless gold progress ring around an arrow ([onEndCardClick]).
- * It is invisible until the user pulls past the end of the row — there
- * is no trailing card in the row — then it floats over the row's
- * trailing edge (no Surface, border, background or text) and fades in
- * as the ring fills. Pulling past the end fills the ring; at a full
- * ring the arrow turns gold and releasing opens the section page
- * ([onEndCardClick]). Releasing early springs the ring back to empty
- * and opens nothing. The gesture only engages when the row is already
- * at its end, so it never fights normal horizontal scrolling. The same
- * indicator is used by every home row (normal sections and Adults
- * feeds) — no per-section variations.
+ * 1.0.26d: the pull-to-open gesture is GONE (Amin's call) — the
+ * section header's "مشاهده همه" link ([onSeeAllClick]) is the only
+ * way into the full section page. Rows show 30 posters.
  */
 fun LazyListScope.animePosterCarouselSection(
   sectionKey: String,
@@ -206,10 +179,6 @@ fun LazyListScope.animePosterCarouselSection(
   onItemVisible: ((Anime) -> Unit)? = null,
   onSeeAllClick: (() -> Unit)?,
   onAnimeClick: (Anime, String) -> Unit,
-  // 1.0.26c (Sample 2 — pull ring): [onEndCardClick] fires when a
-  // full-ring pull is released (or the floating indicator is tapped)
-  // and opens the dedicated section page. Null = no indicator.
-  onEndCardClick: (() -> Unit)? = null,
 ) {
   if (items.isEmpty()) return
 
@@ -219,59 +188,8 @@ fun LazyListScope.animePosterCarouselSection(
     val rowState = rememberLazyListState()
     val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = rowState)
 
-    // 1.0.26c (Sample 2 — pull ring): pull-to-open state. [pullPx] is the
-    // overscroll distance accumulated while the row is already at its
-    // end; the ring fills pullPx / threshold and the arrow turns gold
-    // at 1.0. Threshold is 64dp (was 120dp — too far a pull to fill the
-    // ring). Normal scrolling never touches it: the connection only
-    // accumulates unconsumed drags while the row cannot scroll forward.
-    val density = LocalDensity.current
-    val pullThresholdPx = with(density) { 64.dp.toPx() }
-    var pullPx by remember { mutableFloatStateOf(0f) }
-    val pullProgress = (pullPx / pullThresholdPx).coerceIn(0f, 1f)
-    val pullComplete = pullPx >= pullThresholdPx
-    val pullScope = rememberCoroutineScope()
-    val endClickState = rememberUpdatedState(onEndCardClick)
-    val pullConnection = remember(rowState) {
-      object : NestedScrollConnection {
-        override fun onPostScroll(
-          consumed: Offset,
-          available: Offset,
-          source: NestedScrollSource,
-        ): Offset {
-          if (source == NestedScrollSource.Drag && !rowState.canScrollForward) {
-            val delta = abs(available.x)
-            if (delta > 0f) {
-              pullPx = (pullPx + delta).coerceIn(0f, pullThresholdPx)
-            }
-          }
-          return Offset.Zero
-        }
-      }
-    }
-    // Release: a complete ring opens the section page; an incomplete
-    // ring springs back to zero. isScrollInProgress covers drag AND
-    // fling, so the decision runs once the row fully settles.
-    LaunchedEffect(rowState) {
-      snapshotFlow { rowState.isScrollInProgress }
-        .distinctUntilChanged()
-        .collect { inProgress ->
-          if (!inProgress && pullPx > 0f) {
-            if (pullPx >= pullThresholdPx) {
-              pullPx = 0f
-              endClickState.value?.invoke()
-            } else {
-              val start = pullPx
-              pullScope.launch {
-                Animatable(start).animateTo(0f, spring()) { pullPx = value }
-              }
-            }
-          }
-        }
-    }
-
     Column(
-      modifier = Modifier.fillMaxWidth().nestedScroll(pullConnection),
+      modifier = Modifier.fillMaxWidth(),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       HomeSectionHeader(
@@ -281,84 +199,32 @@ fun LazyListScope.animePosterCarouselSection(
         onSeeAllClick = onSeeAllClick,
       )
 
-      Box(modifier = Modifier.fillMaxWidth()) {
-        LazyRow(
-          state = rowState,
-          flingBehavior = snapFlingBehavior,
-          modifier = Modifier.fillMaxWidth().testTag("${sectionKey}_carousel_row"),
-          contentPadding = PaddingValues(horizontal = 16.dp),
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-          items(
-            items = displayed,
-            key = { anime -> "${sectionKey}_item_${anime.id}" },
-          ) { anime ->
-            // LaunchedEffect keyed on the id: fires when this card first
-            // composes (becomes visible) and re-fires only if the id changes.
-            // The ViewModel dedupes, so a recomposition never re-probes.
-            LaunchedEffect(anime.id) { onItemVisible?.invoke(anime) }
-            val sharedKey = "${sectionKey}_poster_${anime.id}"
-            AnimePosterGridCard(
-              anime = anime,
-              showEpisodeBadge = showEpisodeBadge,
-              sharedKey = sharedKey,
-              sharedTransitionScope = sharedTransitionScope,
-              animatedVisibilityScope = animatedVisibilityScope,
-              parallaxOffset = parallaxOffset,
-              onClick = { onAnimeClick(anime, sharedKey) },
-              modifier = Modifier.width(124.dp),
-            )
-          }
-        }
-
-        // 1.0.26c (Sample 2 — pull ring, floating): NO trailing card in
-        // the row — the indicator is invisible until the user pulls past
-        // the end, then floats over the row's trailing edge with no
-        // Surface, border, background or text. Same gold ring + arrow in
-        // every home row (normal sections and Adults feeds); tapping it
-        // opens the section page too.
-        if (pullPx > 0f && onEndCardClick != null) {
-          val gold = LocalMehrColors.current.goldAccent
-          Box(
-            modifier =
-              Modifier.align(Alignment.CenterEnd)
-                .padding(end = 8.dp)
-                .size(64.dp)
-                .graphicsLayer {
-                  alpha = pullProgress.coerceIn(0.2f, 1f)
-                  val scale = 0.85f + 0.15f * pullProgress
-                  scaleX = scale
-                  scaleY = scale
-                }
-                .clickable { endClickState.value?.invoke() }
-                .testTag("${sectionKey}_pull_indicator"),
-            contentAlignment = Alignment.Center,
-          ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-              drawArc(
-                color = gold.copy(alpha = 0.25f),
-                startAngle = -90f,
-                sweepAngle = 360f,
-                useCenter = false,
-                style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round),
-              )
-              if (pullProgress > 0f) {
-                drawArc(
-                  color = gold,
-                  startAngle = -90f,
-                  sweepAngle = 360f * pullProgress,
-                  useCenter = false,
-                  style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round),
-                )
-              }
-            }
-            Icon(
-              imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-              contentDescription = null,
-              tint = if (pullComplete) gold else MaterialTheme.colorScheme.primary,
-              modifier = Modifier.size(28.dp),
-            )
-          }
+      LazyRow(
+        state = rowState,
+        flingBehavior = snapFlingBehavior,
+        modifier = Modifier.fillMaxWidth().testTag("${sectionKey}_carousel_row"),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        items(
+          items = displayed,
+          key = { anime -> "${sectionKey}_item_${anime.id}" },
+        ) { anime ->
+          // LaunchedEffect keyed on the id: fires when this card first
+          // composes (becomes visible) and re-fires only if the id changes.
+          // The ViewModel dedupes, so a recomposition never re-probes.
+          LaunchedEffect(anime.id) { onItemVisible?.invoke(anime) }
+          val sharedKey = "${sectionKey}_poster_${anime.id}"
+          AnimePosterGridCard(
+            anime = anime,
+            showEpisodeBadge = showEpisodeBadge,
+            sharedKey = sharedKey,
+            sharedTransitionScope = sharedTransitionScope,
+            animatedVisibilityScope = animatedVisibilityScope,
+            parallaxOffset = parallaxOffset,
+            onClick = { onAnimeClick(anime, sharedKey) },
+            modifier = Modifier.width(124.dp),
+          )
         }
       }
     }
