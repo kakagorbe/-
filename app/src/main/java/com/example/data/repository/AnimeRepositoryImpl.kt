@@ -811,16 +811,25 @@ class AnimeRepositoryImpl(
    * per-source search hits, in source-priority order:
    * - the title itself is dropped (same id, or the same title text
    *   under another source's id with no season distinction);
-   * - a hit is a relative when its CLEANED title differs from the
-   *   base's cleaned title but shares the franchise: every token of
-   *   the shorter cleaned title appears in the longer one ("Naruto"
-   *   vs "Naruto Shippuden", "Naruto" vs "Boruto: Naruto Next
-   *   Generations"), or the cleaned titles are equal and the RAW
-   *   titles differ by a season marker ("X" vs "X Season 2", "X" vs
-   *   "X فصل ۲" — the raw form keeps the marker, the cleaned form
-   *   does not);
+   * - a hit is a relative when any of its CLEANED title forms differs
+   *   from any of the base's cleaned forms but shares the franchise:
+   *   every token of the shorter cleaned form appears in the longer
+   *   one ("Naruto" vs "Naruto Shippuden", "Naruto" vs "Boruto:
+   *   Naruto Next Generations"), or the cleaned forms are equal and
+   *   the RAW forms differ by a season marker ("X" vs "X Season 2",
+   *   "X" vs "X فصل ۲" — the raw form keeps the marker, the cleaned
+   *   form does not);
    * - the same entry from two sources is kept once (same normalized
    *   raw title), first source wins.
+   *
+   * 1.0.33: the forms are display, romaji AND English — not display
+   * alone. Animex files some entries under a mixed-script title_fa
+   * ("بلک کلاور فصل 2 | Black Clover Season 2"): its cleaned display
+   * tokens {بلک, کلاور, فصل, 2, black, clover} match no real
+   * relative, so "Black Clover 2nd Season" showed zero Related while
+   * plain "Black Clover" showed the movie. The Latin form
+   * ("Black Clover") is the same franchise in the other script, so
+   * the gate must be able to match on it.
    *
    * On the cleaned titles: this gate is a DISPLAY/grouping decision,
    * not an identity proof — it never feeds
@@ -840,11 +849,8 @@ class AnimeRepositoryImpl(
     base: Anime,
     candidates: List<Anime>,
   ): List<Anime> {
-    val baseClean = TitleCleaner.cleanTitleForDisplay(base.displayTitle)
-    val baseCleanNorm = TitleNormalizer.normalizeSearchText(baseClean)
-    val baseRawNorm = TitleNormalizer.normalizeSearchText(base.displayTitle)
-    if (baseCleanNorm.isBlank()) return emptyList()
-    val baseTokens = baseCleanNorm.split(' ').filter { it.isNotBlank() }.toSet()
+    val baseForms = titleForms(base)
+    if (baseForms.isEmpty()) return emptyList()
     val kept = mutableListOf<Anime>()
     val seenRawNorm = mutableSetOf<String>()
     for (hit in candidates) {
@@ -852,24 +858,56 @@ class AnimeRepositoryImpl(
       val hitRawNorm = TitleNormalizer.normalizeSearchText(hit.displayTitle)
       if (hitRawNorm.isBlank()) continue
       if (!seenRawNorm.add(hitRawNorm)) continue
-      val hitClean = TitleCleaner.cleanTitleForDisplay(hit.displayTitle)
-      val hitCleanNorm = TitleNormalizer.normalizeSearchText(hitClean)
-      if (hitCleanNorm.isBlank()) continue
+      val hitForms = titleForms(hit)
+      if (hitForms.isEmpty()) continue
       val isRelative =
-        if (hitCleanNorm == baseCleanNorm) {
-          // Same base name: only a real season distinction makes it
-          // a relative (a different season entry), not the same title
-          // filed under another source.
-          hitRawNorm != baseRawNorm
-        } else {
-          val hitTokens = hitCleanNorm.split(' ').filter { it.isNotBlank() }.toSet()
-          val shorter = if (baseTokens.size <= hitTokens.size) baseTokens else hitTokens
-          val longer = if (baseTokens.size <= hitTokens.size) hitTokens else baseTokens
-          shorter.isNotEmpty() && shorter.all { it in longer }
+        baseForms.any { baseForm ->
+          hitForms.any { hitForm -> isRelativeTitlePair(baseForm, hitForm) }
         }
       if (isRelative) kept.add(hit)
     }
     return kept
+  }
+
+  /**
+   * 1.0.33: one title form = (cleaned normalized title, raw normalized
+   * title, cleaned tokens). Display, romaji and English are separate
+   * forms: a Persian display and a Latin romaji are the same title in
+   * two scripts, and the gate must be able to match on either.
+   */
+  private data class TitleForm(
+    val cleanNorm: String,
+    val rawNorm: String,
+    val tokens: Set<String>,
+  )
+
+  private fun titleForms(anime: Anime): List<TitleForm> =
+    listOf(anime.displayTitle, anime.romajiTitle, anime.englishTitle)
+      .mapNotNull { it?.takeIf { title -> title.isNotBlank() } }
+      .map { raw ->
+        val cleanNorm =
+          TitleNormalizer.normalizeSearchText(
+            TitleCleaner.cleanTitleForDisplay(raw),
+          )
+        TitleForm(
+          cleanNorm = cleanNorm,
+          rawNorm = TitleNormalizer.normalizeSearchText(raw),
+          tokens = cleanNorm.split(' ').filter { it.isNotBlank() }.toSet(),
+        )
+      }
+      .filter { it.cleanNorm.isNotBlank() }
+      .distinctBy { it.cleanNorm }
+
+  private fun isRelativeTitlePair(base: TitleForm, hit: TitleForm): Boolean {
+    if (hit.cleanNorm == base.cleanNorm) {
+      // Same base name: only a real season distinction makes it
+      // a relative (a different season entry), not the same title
+      // filed under another source.
+      return hit.rawNorm != base.rawNorm
+    }
+    val shorter = if (base.tokens.size <= hit.tokens.size) base.tokens else hit.tokens
+    val longer = if (base.tokens.size <= hit.tokens.size) hit.tokens else base.tokens
+    return shorter.isNotEmpty() && shorter.all { it in longer }
   }
 
   /**
