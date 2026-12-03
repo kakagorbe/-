@@ -107,6 +107,16 @@ enum class StreamingSource(
     persianName = "بزرگسالان",
     baseUrl = "https://hqporner.com",
     priority = 15,
+  ),
+  // 1.0.40: FreePornVideos — 8th sex-video source (KVS tube,
+  // ~148k videos, scrape + session-bound MP4s). Slots after
+  // HQPorner, before XVideos. Resolve-only like the other
+  // sex-video sources — hash-based SourceIds, neutral
+  // "بزرگسالان" label.
+  FREEPORNVIDEOS(
+    persianName = "بزرگسالان",
+    baseUrl = "https://www.freepornvideos.xxx",
+    priority = 16,
   );
 
   companion object {
