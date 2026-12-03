@@ -14,6 +14,7 @@ import com.example.domain.model.AppFontStyle
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
 import com.example.domain.model.DefaultStreamQuality
+import com.example.domain.model.DownloadLocation
 import com.example.domain.model.NumberFormatMode
 import com.example.domain.model.UserSettings
 import com.example.domain.repository.SettingsRepository
@@ -48,6 +49,10 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
     val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
     val SUBTITLE_TEXT_COLOR = stringPreferencesKey("subtitle_text_color")
     val SUBTITLE_BACKGROUND = stringPreferencesKey("subtitle_background")
+    // 1.0.18: where finished downloads go ("private" by default).
+    val DOWNLOAD_LOCATION = stringPreferencesKey("download_location")
+    // 1.0.18: SAF tree URI of the user-picked download folder, if any.
+    val CUSTOM_DOWNLOAD_FOLDER_URI = stringPreferencesKey("custom_download_folder_uri")
   }
 
   override val settingsFlow: Flow<UserSettings> =
@@ -77,6 +82,8 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
           playbackSpeed = (prefs[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.0f),
           subtitleTextColorName = prefs[Keys.SUBTITLE_TEXT_COLOR] ?: "WHITE",
           subtitleBackgroundName = prefs[Keys.SUBTITLE_BACKGROUND] ?: "TRANSLUCENT",
+          downloadLocation = DownloadLocation.fromStorageKey(prefs[Keys.DOWNLOAD_LOCATION]),
+          customDownloadFolderUri = prefs[Keys.CUSTOM_DOWNLOAD_FOLDER_URI],
         )
       }
 
@@ -153,5 +160,18 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
 
   override suspend fun updateSubtitleBackground(backgroundName: String) {
     context.settingsDataStore.edit { prefs -> prefs[Keys.SUBTITLE_BACKGROUND] = backgroundName }
+  }
+
+  // 1.0.18: where finished downloads are placed.
+  override suspend fun updateDownloadLocation(location: DownloadLocation) {
+    context.settingsDataStore.edit { prefs -> prefs[Keys.DOWNLOAD_LOCATION] = location.storageKey }
+  }
+
+  // 1.0.18: SAF tree URI of the custom download folder (null clears it).
+  override suspend fun updateCustomDownloadFolderUri(uriString: String?) {
+    context.settingsDataStore.edit { prefs ->
+      if (uriString.isNullOrBlank()) prefs.remove(Keys.CUSTOM_DOWNLOAD_FOLDER_URI)
+      else prefs[Keys.CUSTOM_DOWNLOAD_FOLDER_URI] = uriString
+    }
   }
 }
