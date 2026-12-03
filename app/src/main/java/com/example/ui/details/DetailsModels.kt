@@ -54,11 +54,20 @@ sealed interface StreamResolutionState {
 /**
  * Quality picker shown before a download starts (1.0.2).
  *
+ * 1.0.19: the picker is a small popup menu anchored to the episode's
+ * download button — not a centered dialog any more. The model is
+ * unchanged: only the qualities that actually exist for this episode,
+ * with the saved playback default pre-selected when available.
+ *
  * 1.0.2: dub removed — there is no audio choice any more. An episode tap
  * resolves Persian-subtitled links only and plays them directly.
  * [StreamResolutionState] no longer carries an audio type: every resolved
  * result is PERSIAN_SUB, and the player intent is always built with
  * [com.example.data.remote.streaming.StreamAudioType.PERSIAN_SUB].
+ *
+ * Per-quality file sizes are NOT carried here: no source reports a size
+ * per quality ([com.example.data.remote.streaming.StreamLink] has no size
+ * field), so the menu shows quality labels only — never invented sizes.
  */
 data class DownloadQualityChoice(
   val episode: Episode,
@@ -124,7 +133,8 @@ sealed interface DetailsUiState {
     val episodeProgressByKey: Map<Pair<Int, Int>, EpisodeProgress> = emptyMap(),
     /** Highest (season, episode) with a saved position > 0, or null when nothing watched. */
     val highestWatchedEpisode: EpisodeProgress? = null,
-    val downloadQualityDialog: DownloadQualityChoice? = null,
+    /** 1.0.19: the anchored download menu's choice (null = menu closed). */
+    val downloadMenuChoice: DownloadQualityChoice? = null,
     /** (effective season, episode) pairs whose broken link was already reported. */
     val reportedBrokenLinks: Set<Pair<Int, Int>> = emptySet(),
   ) : DetailsUiState
