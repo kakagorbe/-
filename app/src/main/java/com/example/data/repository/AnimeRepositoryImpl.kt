@@ -29,6 +29,7 @@ import com.example.data.remote.streaming.SourceIds
 import com.example.data.remote.streaming.StreamAudioType
 import com.example.data.remote.streaming.StreamingFallbackResolver
 import com.example.data.remote.streaming.StreamingSource
+import com.example.data.remote.streaming.TitleCleaner
 import com.example.data.remote.streaming.TitleNormalizer
 import com.example.data.remote.streaming.toDomainAnime
 import com.example.domain.model.Anime
@@ -688,6 +689,168 @@ class AnimeRepositoryImpl(
     }
   }
 
+  override suspend fun getRelatedAnime(animeId: Int): NetworkResult<List<Anime>> {
+    // 1.0.29: related titles are a same-franchise search, not a
+    // relations endpoint — no source offers one (repo-wide check at
+    // 1.0.29: no producer of Anime.relations exists anywhere, and
+    // AniList is gone). Adult ids have no franchise search: the
+    // Hanime catalog is grouped separately (AdultResolver) and its
+    // titles must never be searched as normal anime.
+    if (SourceIds.kindOf(animeId) == SourceIds.SourceKind.HANIME) {
+      return NetworkResult.Success(emptyList())
+    }
+    val base =
+      when (val details = getAnimeDetails(animeId)) {
+        is NetworkResult.Success -> details.data
+        is NetworkResult.Error -> return details
+      }
+    // Cleaned queries, best first: the display title, then the
+    // romaji/English titles (a Persian display title searches the
+    // Persian sources well, but the Latin spelling may be what
+    // another source filed the sequel under). Every query is tried
+    // and the results are unioned — a Persian query cannot match a
+    // Latin-filed sequel and vice versa, so stopping at the first
+    // non-empty answer would lose cross-script relatives.
+    val queries =
+      listOf(base.displayTitle, base.romajiTitle, base.englishTitle)
+        .mapNotNull { it?.takeIf { title -> title.isNotBlank() } }
+        .map { TitleCleaner.cleanTitleForDisplay(it) }
+        .filter { it.isNotBlank() }
+        .distinct()
+    if (queries.isEmpty()) return NetworkResult.Success(emptyList())
+    var anySourceAnswered = false
+    val found = mutableListOf<Anime>()
+    for (query in queries) {
+      val related = searchRelatedTitles(base, query) ?: continue
+      anySourceAnswered = true
+      found += related
+    }
+    if (!anySourceAnswered) {
+      return NetworkResult.Error(
+        NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
+      )
+    }
+    // Dedupe the union: the same source entry matched by two queries,
+    // then the same title text filed by two sources (same normalized
+    // raw title — the raw form keeps the season marker, so "X Season
+    // 2" and "X Season 3" never collapse into one). Sequels first.
+    val deduped =
+      found
+        .distinctBy { it.id }
+        .distinctBy { TitleNormalizer.normalizeSearchText(it.displayTitle) }
+    val ordered =
+      deduped.sortedWith(
+        compareBy { TitleCleaner.extractSeasonNumber(it.displayTitle) ?: Int.MAX_VALUE }
+      )
+    return NetworkResult.Success(ordered.take(MAX_RELATED_ANIME))
+  }
+
+  /**
+   * 1.0.29: one franchise search for [getRelatedAnime]. Same per-source
+   * calls and timeouts as [searchAnime], but the results are NEVER
+   * routed through [mergeSearchHits]: that merge dedupes by
+   * [TitleNormalizer.isDuplicate], whose contains leg (0.9) collapses
+   * "X" and "X Season 2" into one entry — exactly the season variants
+   * this section must keep distinct. Null = every source failed; an
+   * empty list = the sources answered and nothing is related.
+   */
+  private suspend fun searchRelatedTitles(
+    base: Anime,
+    query: String,
+  ): List<Anime>? {
+    val (filmjooHits, animexHits, bolbolHits) = coroutineScope {
+      val filmjoo =
+        async {
+          withTimeoutOrNull(SOURCE_SEARCH_TIMEOUT_MS) { searchFilmjoo(query) }
+        }
+      val animex =
+        async {
+          withTimeoutOrNull(SOURCE_SEARCH_TIMEOUT_MS) { searchAnimex(query) }
+        }
+      val bolbol =
+        async {
+          withTimeoutOrNull(BOLBOL_SEARCH_TIMEOUT_MS) { searchBolbol(query) }
+        }
+      val filmjooHits = filmjoo.await()
+      val animexHits = animex.await()
+      // Same grace as searchAnime: Bolbol Jan must not block the fast
+      // sources (see searchAnime).
+      val bolbolHits = withTimeoutOrNull(BOLBOL_SEARCH_GRACE_MS) { bolbol.await() }
+      Triple(filmjooHits, animexHits, bolbolHits)
+    }
+    if (filmjooHits == null && animexHits == null && bolbolHits == null) return null
+    // Source-priority order, as in searchAnime: Filmjoo, Animex,
+    // Bolbol Jan.
+    val candidates = filmjooHits.orEmpty() + animexHits.orEmpty() + bolbolHits.orEmpty()
+    return filterRelatedTitles(base, candidates)
+  }
+
+  /**
+   * 1.0.29: keeps only real franchise relatives of [base] from raw
+   * per-source search hits, in source-priority order:
+   * - the title itself is dropped (same id, or the same title text
+   *   under another source's id with no season distinction);
+   * - a hit is a relative when its CLEANED title differs from the
+   *   base's cleaned title but shares the franchise: every token of
+   *   the shorter cleaned title appears in the longer one ("Naruto"
+   *   vs "Naruto Shippuden", "Naruto" vs "Boruto: Naruto Next
+   *   Generations"), or the cleaned titles are equal and the RAW
+   *   titles differ by a season marker ("X" vs "X Season 2", "X" vs
+   *   "X فصل ۲" — the raw form keeps the marker, the cleaned form
+   *   does not);
+   * - the same entry from two sources is kept once (same normalized
+   *   raw title), first source wins.
+   *
+   * On the cleaned titles: this gate is a DISPLAY/grouping decision,
+   * not an identity proof — it never feeds
+   * [verifyResolvedIdentity], [titleCandidatesFor] or resolve, and
+   * no [Anime.displayTitle] is ever replaced by a cleaned title
+   * here, so the raw-title identity chain is untouched. The cleaned
+   * comparison is exactly what lets season variants stay distinct
+   * instead of collapsing the way [mergeSearchHits] would.
+   *
+   * Limits: cross-language duplicates survive (a Persian and a Latin
+   * spelling of the same sequel look like two titles — no AniList id
+   * exists to dedupe them); a one-token base title ("Fate") matches
+   * anything carrying that token. Nothing is invented: every kept
+   * item is a real catalog entry with its source id.
+   */
+  private fun filterRelatedTitles(
+    base: Anime,
+    candidates: List<Anime>,
+  ): List<Anime> {
+    val baseClean = TitleCleaner.cleanTitleForDisplay(base.displayTitle)
+    val baseCleanNorm = TitleNormalizer.normalizeSearchText(baseClean)
+    val baseRawNorm = TitleNormalizer.normalizeSearchText(base.displayTitle)
+    if (baseCleanNorm.isBlank()) return emptyList()
+    val baseTokens = baseCleanNorm.split(' ').filter { it.isNotBlank() }.toSet()
+    val kept = mutableListOf<Anime>()
+    val seenRawNorm = mutableSetOf<String>()
+    for (hit in candidates) {
+      if (hit.id == base.id) continue
+      val hitRawNorm = TitleNormalizer.normalizeSearchText(hit.displayTitle)
+      if (hitRawNorm.isBlank()) continue
+      if (!seenRawNorm.add(hitRawNorm)) continue
+      val hitClean = TitleCleaner.cleanTitleForDisplay(hit.displayTitle)
+      val hitCleanNorm = TitleNormalizer.normalizeSearchText(hitClean)
+      if (hitCleanNorm.isBlank()) continue
+      val isRelative =
+        if (hitCleanNorm == baseCleanNorm) {
+          // Same base name: only a real season distinction makes it
+          // a relative (a different season entry), not the same title
+          // filed under another source.
+          hitRawNorm != baseRawNorm
+        } else {
+          val hitTokens = hitCleanNorm.split(' ').filter { it.isNotBlank() }.toSet()
+          val shorter = if (baseTokens.size <= hitTokens.size) baseTokens else hitTokens
+          val longer = if (baseTokens.size <= hitTokens.size) hitTokens else baseTokens
+          shorter.isNotEmpty() && shorter.all { it in longer }
+        }
+      if (isRelative) kept.add(hit)
+    }
+    return kept
+  }
+
   /**
    * 1.0.10: Filmjoo details. Metadata comes from a fresh Filmjoo search
    * hit (title/poster/synopsis/rating) and episodes from the episodes
@@ -1288,6 +1451,9 @@ class AnimeRepositoryImpl(
     const val FILMJO0_DETAILS_SEARCH_TIMEOUT_MS = 15_000L
     // 1.0.10: at most this many hits per source are kept per search page.
     const val MAX_SEARCH_HITS_PER_SOURCE = 10
+    // 1.0.29: at most this many related titles are returned by
+    // getRelatedAnime (see filterRelatedTitles).
+    const val MAX_RELATED_ANIME = 10
     // 1.0.10: Filmjoo details — season probe cap (1..N until a season
     // returns zero episodes), title-candidate cap and hit-verification
     // cap for the mapping recovery, and the in-memory hit-cache cap.
