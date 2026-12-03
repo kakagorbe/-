@@ -343,6 +343,12 @@
     <string name="search_filter_status">وضعیت</string>
     <string name="search_filter_year">سال انتشار</string>
     <string name="search_filter_reset">پاک‌کردن فیلترها</string>
+    <!-- 1.0.23: filter bottom sheet (normal search) + adults search -->
+    <string name="search_filter_genre">ژانر</string>
+    <string name="search_filter_country">کشور</string>
+    <string name="search_filter_sheet_title">فیلترها</string>
+    <string name="filter_apply">اعمال فیلتر</string>
+    <string name="search_filter_query_note">ژانر و کشور روی نتایج جستجو اعمال نمی‌شوند؛ برای فیلتر کردن، جستجو را پاک کن</string>
 
     <string name="details_season_third">فصل سوم</string>
     <string name="details_share">اشتراک‌گذاری</string>
@@ -554,4 +560,12 @@
     <string name="adults_password_dont_know">رمز رو بلد نیستم</string>
     <string name="adults_newest">تازه‌ترین‌ها</string>
     <string name="adults_password_confirm">تأیید</string>
+    <!-- 1.0.23: adults search -->
+    <string name="adult_search_title">جستجوی بزرگسالان</string>
+    <string name="adult_search_hint">جستجو با نام…</string>
+    <string name="adult_search_entry_subtitle">جستجو با نام و ژانر — با رمز باز می‌شود</string>
+    <string name="adult_search_locked_hint">برای جستجو در بخش بزرگسالان، اول رمز را وارد کن</string>
+    <string name="adult_search_filter_title">فیلتر ژانر</string>
+    <string name="adult_search_filter_search_hint">جستجوی ژانر…</string>
+    <string name="adult_search_no_genres">ژانری پیدا نشد</string>
 </resources>
