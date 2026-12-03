@@ -62,6 +62,42 @@ enum class StreamingSource(
     persianName = "بزرگسالان",
     baseUrl = "https://hstream.moe",
     priority = 8,
+  ),
+  // 1.0.35: sex-video (18+ real movies, NOT hentai) sources, best
+  // first (live-verified 2026-12-03: Pornhub Webmasters API,
+  // RedTube API, Eporner API, XVideos/XNXX scraping, xHamster).
+  // Resolve-only like WatchHentai — the videos carry hash-based
+  // SourceIds, not per-source ranges. All share the neutral
+  // "بزرگسالان" label: source names never appear in the UI.
+  PORNHUB(
+    persianName = "بزرگسالان",
+    baseUrl = "https://www.pornhub.com",
+    priority = 9,
+  ),
+  REDTUBE(
+    persianName = "بزرگسالان",
+    baseUrl = "https://www.redtube.com",
+    priority = 10,
+  ),
+  EPORNER(
+    persianName = "بزرگسالان",
+    baseUrl = "https://www.eporner.com",
+    priority = 11,
+  ),
+  XVIDEOS(
+    persianName = "بزرگسالان",
+    baseUrl = "https://www.xvideos.com",
+    priority = 12,
+  ),
+  XNXX(
+    persianName = "بزرگسالان",
+    baseUrl = "https://www.xnxx.com",
+    priority = 13,
+  ),
+  XHAMSTER(
+    persianName = "بزرگسالان",
+    baseUrl = "https://xhamster.com",
+    priority = 14,
   );
 
   companion object {
