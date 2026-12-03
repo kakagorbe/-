@@ -255,6 +255,8 @@
     <string name="settings_crash_log_title">ارسال گزارش کرش</string>
     <string name="settings_crash_log_subtitle">ارسال فایل گزارش آخرین کرش برای بررسی علت</string>
     <string name="settings_crash_log_empty">هنوز گزارش کرشی ثبت نشده است</string>
+    <string name="settings_crash_log_enabled_title">ثبت گزارش کرش</string>
+    <string name="settings_crash_log_enabled_subtitle">فقط برای عیب‌یابی روشن کنید — بعد از کرش، گزارش تو دانلودها ساخته می‌شود</string>
 
     <!-- Phase 9 Library Screen -->
     <string name="library_title">کتابخانه من</string>
