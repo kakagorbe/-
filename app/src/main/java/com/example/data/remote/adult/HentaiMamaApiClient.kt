@@ -278,7 +278,7 @@ class HentaiMamaApiClient(
   private fun parseJwplayerSources(embedHtml: String): List<HentaiMamaLink> {
     val byUrl = LinkedHashMap<String, HentaiMamaLink>()
     val objectBodies: List<String>
-    val fileMatches: List<RegexMatchResult>
+    val fileMatches: List<MatchResult>
     val arrayBody =
       Regex("sources\\s*:\\s*\\[(.*?)]", RegexOption.DOT_MATCHES_ALL)
         .find(embedHtml)?.groupValues?.getOrNull(1)
