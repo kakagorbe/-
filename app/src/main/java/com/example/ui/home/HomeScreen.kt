@@ -69,6 +69,7 @@ import com.example.domain.model.Anime
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.ui.components.MehrLottieEmptyState
 import com.example.ui.components.MehrLottieLoadingBadge
+import com.example.ui.home.components.AdultsHomeSection
 import com.example.ui.home.components.AmbientHomeTopBar
 import com.example.ui.home.components.ContinueWatchingSection
 import com.example.ui.home.components.GenreChipsShimmerSkeleton
@@ -463,6 +464,22 @@ fun HomeScreen(
                     )
                   }
                 }
+
+                // 1.0.17: adults section — manual-only, password-gated;
+                // it never auto-loads with the normal feeds.
+                AdultsHomeSection(
+                  state = uiState,
+                  onRefreshClick = { viewModel.onAdultsRefreshClicked() },
+                  onPasswordEntered = { password, repeatPassword ->
+                    viewModel.onAdultsPasswordEntered(password, repeatPassword)
+                  },
+                  onPasswordDismissed = { viewModel.onAdultsPasswordDialogDismissed() },
+                  onForgotPassword = { viewModel.onAdultsForgotPassword() },
+                  onOpenAnimeDetails = onOpenAnimeDetails,
+                  parallaxOffset = parallaxOffset,
+                  sharedTransitionScope = sharedTransitionScope,
+                  animatedVisibilityScope = animatedVisibilityScope,
+                )
               }
             }
           }
