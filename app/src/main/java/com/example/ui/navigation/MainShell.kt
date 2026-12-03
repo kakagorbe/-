@@ -90,6 +90,8 @@ import com.example.ui.search.AdultSearchViewModel
 import com.example.ui.search.SearchHistoryDataStore
 import com.example.ui.search.SearchScreen
 import com.example.ui.search.SearchViewModel
+import com.example.ui.section.SectionScreen
+import com.example.ui.section.SectionViewModel
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.SettingsViewModel
 import com.example.ui.theme.LocalGlassHazeState
@@ -248,6 +250,7 @@ fun MainShell(
 
   val showBottomBar =
     currentRoute?.startsWith(MehrRoutes.SEARCH_BASE) != true &&
+      currentRoute?.startsWith(MehrRoutes.SECTION_BASE) != true &&
       currentRoute?.startsWith("details/") != true
 
   val mehrColors = LocalMehrColors.current
@@ -359,6 +362,11 @@ fun MainShell(
                   launchSingleTop = true
                 }
               },
+              onNavigateToSection = { kind, genre ->
+                navController.navigate(MehrRoutes.sectionRoute(kind, genre)) {
+                  launchSingleTop = true
+                }
+              },
               onNavigateToHistory = {
                 navigateToTab(MehrRoutes.libraryRoute(LibraryTab.HISTORY))
               },
@@ -464,6 +472,54 @@ fun MainShell(
             val context = LocalContext.current
             AdultSearchScreen(
               viewModel = adultSearchViewModel,
+              onBackClick = { navController.popBackStack() },
+              onOpenAnimeDetails = { anime, sharedKey -> openDetails(anime.id, sharedKey) },
+              onDontKnowPassword = {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/Aminnoo99"))
+                context.startActivity(intent)
+              },
+              sharedTransitionScope = this@SharedTransitionLayout,
+              animatedVisibilityScope = this@composable,
+            )
+          }
+          composable(
+            route = MehrRoutes.SECTION,
+            arguments =
+              listOf(
+                navArgument(MehrRoutes.SECTION_ARG_KIND) {
+                  type = NavType.StringType
+                  defaultValue = SectionKind.TRENDING.name
+                },
+                navArgument(MehrRoutes.SECTION_ARG_GENRE) {
+                  type = NavType.StringType
+                  defaultValue = ""
+                },
+              ),
+          ) { backStackEntry ->
+            val kindName =
+              backStackEntry.arguments?.getString(MehrRoutes.SECTION_ARG_KIND).orEmpty()
+            val kind =
+              runCatching { SectionKind.valueOf(kindName) }.getOrDefault(SectionKind.TRENDING)
+            val genre = backStackEntry.arguments?.getString(MehrRoutes.SECTION_ARG_GENRE).orEmpty()
+
+            // 1.0.26: full section page — its own ViewModel with the
+            // SAME AdultPasswordStore instance as the home section and
+            // the adults search, so the session unlock is shared:
+            // unlocking once unlocks all three for the session,
+            // closing the app locks them again.
+            val sectionViewModel: SectionViewModel =
+              viewModel(
+                key = "section_vm_${kind.name}_$genre",
+                factory =
+                  SectionViewModel.Factory(
+                    kind = kind,
+                    genre = genre,
+                    animeRepository = animeRepository,
+                    adultPasswordStore = adultPasswordStore,
+                  ),
+              )
+            SectionScreen(
+              viewModel = sectionViewModel,
               onBackClick = { navController.popBackStack() },
               onOpenAnimeDetails = { anime, sharedKey -> openDetails(anime.id, sharedKey) },
               onDontKnowPassword = {
