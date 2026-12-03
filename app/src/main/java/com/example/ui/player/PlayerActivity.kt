@@ -57,8 +57,10 @@ import com.example.data.remote.streaming.BolbolJanClient
 import com.example.data.remote.streaming.FilmjooApiClient
 import com.example.data.remote.streaming.JsoupStreamingScraper
 import com.example.data.remote.streaming.StreamAudioType
+import com.example.data.remote.streaming.StreamLink
 import com.example.data.remote.streaming.StreamingFallbackResolver
 import com.example.data.remote.streaming.StreamingSource
+import com.example.data.remote.streaming.TitleNormalizer
 import com.example.data.repository.AnimeRepositoryImpl
 import com.example.data.repository.LibraryRepositoryImpl
 import com.example.domain.model.AppAudioLanguage
@@ -921,6 +923,17 @@ class PlayerActivity : ComponentActivity() {
       is NetworkResult.Success -> {
         val directLinks = streamResult.data.links.filter { it.isDirectHlsOrVideo }
         if (directLinks.isNotEmpty()) {
+          // 1.0.24: identity proof — never play a different title. A
+          // mismatch means this source served the wrong title, so it
+          // counts as failed: the source-level fallback re-resolves
+          // without it, and the error card follows if no source is left.
+          if (!servedTitleMatches(anime.displayTitle, directLinks)) {
+            episodeNumber = number
+            episodeTitle = title
+            currentSource = streamResult.data.activeSource
+            startSourceLevelFallback(R.string.player_error_default)
+            return true
+          }
           val options =
             directLinks.map { link ->
               PlayerQualityOption(
@@ -965,6 +978,16 @@ class PlayerActivity : ComponentActivity() {
           return true
         } else {
           val embedLink = streamResult.data.links.firstOrNull()
+          // 1.0.24: the same identity proof covers the embed path — a
+          // mismatched embed link falls back instead of opening a
+          // different title in the web player.
+          if (embedLink != null && !servedTitleMatches(anime.displayTitle, listOf(embedLink))) {
+            episodeNumber = number
+            episodeTitle = title
+            currentSource = streamResult.data.activeSource
+            startSourceLevelFallback(R.string.player_error_default)
+            return true
+          }
           if (embedLink != null) {
             startActivity(
               WebViewPlayerActivity.createIntent(
@@ -1559,6 +1582,25 @@ class PlayerActivity : ComponentActivity() {
    * (player_error_default for a playback error,
    * player_buffering_timeout for a watchdog timeout).
    */
+  /**
+   * 1.0.24: identity proof at the player — the served title (the title
+   * the winning source itself reported for the links it returned) must
+   * be the title the user asked for, in either direction at the
+   * streaming threshold (0.80, see [TitleNormalizer.isDuplicate]).
+   * A blank served title is unknown, never a mismatch: it plays as
+   * before, so a source that reports no title can never be blocked by
+   * missing metadata. The repository already verifies every resolve
+   * the same way; this is the second line, so the player never plays
+   * a mismatched title even if a future resolver path forgets.
+   */
+  private fun servedTitleMatches(expectedTitle: String, links: List<StreamLink>): Boolean {
+    val served =
+      links.firstOrNull { it.isDirectHlsOrVideo }?.matchedTitle
+        ?: links.firstOrNull()?.matchedTitle
+    if (served.isNullOrBlank() || expectedTitle.isBlank()) return true
+    return TitleNormalizer.isDuplicate(expectedTitle, served)
+  }
+
   private fun startSourceLevelFallback(@StringRes fallbackErrorRes: Int) {
     if (sourceFallbackJob?.isActive == true) return
     val failedSource = currentSource
@@ -1610,6 +1652,10 @@ class PlayerActivity : ComponentActivity() {
     val resolved = (streamResult as? NetworkResult.Success)?.data ?: return false
     // Defensive: the resolver must never hand back an excluded source.
     if (resolved.activeSource in excludedSources) return false
+    // 1.0.24: identity proof — the re-resolve is verified the same way
+    // as the first resolve; a mismatch ends the chain with the error
+    // card instead of playing a different title.
+    if (!servedTitleMatches(anime.displayTitle, resolved.links)) return false
     val directLinks = resolved.links.filter { it.isDirectHlsOrVideo }
     if (directLinks.isNotEmpty()) {
       val resumePos =
