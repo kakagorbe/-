@@ -49,6 +49,8 @@ object MehrRoutes {
   const val DETAILS =
     "details/{$DETAILS_ARG_ANIME_ID}?$DETAILS_ARG_SHARED_KEY={$DETAILS_ARG_SHARED_KEY}"
 
+  const val ADULT_SEARCH = "search/adult"
+
   fun detailsRoute(animeId: Int, sharedKey: String = "poster_$animeId"): String =
     "details/$animeId?$DETAILS_ARG_SHARED_KEY=${Uri.encode(sharedKey)}"
 
