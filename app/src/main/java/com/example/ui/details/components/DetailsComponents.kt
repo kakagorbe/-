@@ -314,8 +314,6 @@ fun DetailsSeasonTabsRow(
   modifier: Modifier = Modifier,
 ) {
   if (seasons.isEmpty()) return
-  val pulseAlpha = rememberNeonPulseAlpha(minAlpha = 0.5f, maxAlpha = 0.9f)
-  val isManga = isMangaTheme()
   val seasonRowState = rememberLazyListState()
   val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = seasonRowState)
 
@@ -337,96 +335,179 @@ fun DetailsSeasonTabsRow(
     ) {
       items(items = seasons, key = { it.animeId }) { season ->
         val selected = season.animeId == selectedSeasonAnimeId
-        // 1.0.20: the ACTIVE segment takes the Neon 10px chamfer;
-        // in Manga it takes the 2px 2px 0 #e62e2e hard shadow.
-        // (The shadow must sit BEFORE .clip() below, or the offset
-        // part is clipped away.)
-        val pillShape =
-          if (selected && isNeonTheme()) CutCornerShape(10.dp)
-          else RoundedCornerShape(100.dp)
-        val containerColor by
-          animateColorAsState(
-            targetValue =
-              if (selected) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.surfaceContainerLow,
-            animationSpec = spring(),
-            label = "season_tab_bg",
-          )
-        val textColor by
-          animateColorAsState(
-            targetValue =
-              if (selected) MaterialTheme.colorScheme.onPrimary
-              else MaterialTheme.colorScheme.onSurfaceVariant,
-            animationSpec = spring(),
-            label = "season_tab_text",
-          )
-
-        Surface(
-          modifier =
-            Modifier.minimumInteractiveComponentSize()
-              .then(
-                if (selected && isManga) {
-                  Modifier.mangaHardShadow(pillShape, offset = 2.dp)
-                } else {
-                  Modifier
-                }
-              )
-              .clip(pillShape)
-              .then(
-                if (selected) {
-                  Modifier.neonEdgeGlow(
-                    shape = pillShape,
-                    enabled = true,
-                    pulseAlpha = pulseAlpha,
-                  )
-                } else {
-                  Modifier
-                }
-              )
-              .clickable { onSelectSeason(season.animeId) }
-              .testTag("season_tab_${season.animeId}"),
-          shape = pillShape,
-          color = containerColor,
-          border =
-            if (selected) null
-            else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-          val seasonLabel =
-            when (season.seasonIndex) {
-              0 -> stringResource(R.string.details_season_first)
-              1 -> stringResource(R.string.details_season_second)
-              2 -> stringResource(R.string.details_season_third)
-              else -> stringResource(R.string.details_season_nth, toPersianNumber(season.seasonIndex + 1))
-            }
-          Box(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            Column(
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-              Text(
-                text = seasonLabel,
-                style =
-                  MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                  ),
-                color = textColor,
-                maxLines = 1,
-              )
-              // M-P1: show the season's own subtitle (its title) under the label.
-              season.subtitle?.takeIf { it.isNotBlank() }?.let { subtitle ->
-                Text(
-                  text = subtitle,
-                  style = MaterialTheme.typography.labelSmall,
-                  color = textColor.copy(alpha = 0.85f),
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-            }
+        val seasonLabel =
+          when (season.seasonIndex) {
+            0 -> stringResource(R.string.details_season_first)
+            1 -> stringResource(R.string.details_season_second)
+            2 -> stringResource(R.string.details_season_third)
+            else -> stringResource(R.string.details_season_nth, toPersianNumber(season.seasonIndex + 1))
           }
+        SeasonPill(
+          label = seasonLabel,
+          subtitle = season.subtitle,
+          selected = selected,
+          onClick = { onSelectSeason(season.animeId) },
+          testTag = "season_tab_${season.animeId}",
+        )
+      }
+    }
+  }
+}
+
+/**
+ * 1.0.29: in-page season selector — one chip per season of THIS anime
+ * (فصل ۱، فصل ۲…), under the hero. The row is a horizontally scrolling
+ * [LazyRow] that never wraps, so a 21-season title (Shippuden) stays
+ * one short row. Shown only when the title has more than one season
+ * (the caller gates on `seasons.size > 1`); tapping a chip selects
+ * that season in the ViewModel and the episode list below switches
+ * to it. No section header: the chips label themselves, and the
+ * cross-anime tabs row above keeps the only "فصل‌ها" header.
+ */
+@Composable
+fun DetailsSeasonChipsRow(
+  seasons: List<Int>,
+  selectedSeason: Int?,
+  onSelectSeason: (Int) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  if (seasons.isEmpty()) return
+  val chipsRowState = rememberLazyListState()
+  val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = chipsRowState)
+
+  LazyRow(
+    state = chipsRowState,
+    flingBehavior = snapFlingBehavior,
+    modifier = modifier.fillMaxWidth().testTag("details_season_chips_row"),
+    contentPadding = PaddingValues(horizontal = 16.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    items(items = seasons, key = { it }) { seasonNumber ->
+      SeasonPill(
+        label = seasonChipLabel(seasonNumber),
+        subtitle = null,
+        selected = seasonNumber == selectedSeason,
+        onClick = { onSelectSeason(seasonNumber) },
+        testTag = "season_chip_$seasonNumber",
+      )
+    }
+  }
+}
+
+/**
+ * 1.0.29: chip label — فصل اول / دوم / سوم / فصل N (Persian digits).
+ * Same strings as the old per-group season headers, so no new string
+ * resources are needed.
+ */
+@Composable
+private fun seasonChipLabel(seasonNumber: Int): String =
+  when (seasonNumber) {
+    1 -> stringResource(R.string.details_season_first)
+    2 -> stringResource(R.string.details_season_second)
+    3 -> stringResource(R.string.details_season_third)
+    else -> stringResource(R.string.details_season_nth, toPersianNumber(seasonNumber))
+  }
+
+/**
+ * 1.0.29: the shared season pill — the same shape/colours the
+ * cross-anime tabs row always had (selected = primary fill; Neon 10px
+ * chamfer + glow when active; Manga 2px hard shadow when active),
+ * now used by both [DetailsSeasonTabsRow] and
+ * [DetailsSeasonChipsRow]. The optional subtitle is the season's own
+ * title on the tabs row; the in-page chips carry no subtitle.
+ */
+@Composable
+private fun SeasonPill(
+  label: String,
+  subtitle: String?,
+  selected: Boolean,
+  onClick: () -> Unit,
+  testTag: String,
+  modifier: Modifier = Modifier,
+) {
+  val pulseAlpha = rememberNeonPulseAlpha(minAlpha = 0.5f, maxAlpha = 0.9f)
+  val isManga = isMangaTheme()
+  // 1.0.20: the ACTIVE segment takes the Neon 10px chamfer;
+  // in Manga it takes the 2px 2px 0 #e62e2e hard shadow.
+  // (The shadow must sit BEFORE .clip() below, or the offset
+  // part is clipped away.)
+  val pillShape =
+    if (selected && isNeonTheme()) CutCornerShape(10.dp)
+    else RoundedCornerShape(100.dp)
+  val containerColor by
+    animateColorAsState(
+      targetValue =
+        if (selected) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.surfaceContainerLow,
+      animationSpec = spring(),
+      label = "season_tab_bg",
+    )
+  val textColor by
+    animateColorAsState(
+      targetValue =
+        if (selected) MaterialTheme.colorScheme.onPrimary
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+      animationSpec = spring(),
+      label = "season_tab_text",
+    )
+
+  Surface(
+    modifier =
+      modifier
+        .minimumInteractiveComponentSize()
+        .then(
+          if (selected && isManga) {
+            Modifier.mangaHardShadow(pillShape, offset = 2.dp)
+          } else {
+            Modifier
+          }
+        )
+        .clip(pillShape)
+        .then(
+          if (selected) {
+            Modifier.neonEdgeGlow(
+              shape = pillShape,
+              enabled = true,
+              pulseAlpha = pulseAlpha,
+            )
+          } else {
+            Modifier
+          }
+        )
+        .clickable(onClick = onClick)
+        .testTag(testTag),
+    shape = pillShape,
+    color = containerColor,
+    border =
+      if (selected) null
+      else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+  ) {
+    Box(
+      modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+      ) {
+        Text(
+          text = label,
+          style =
+            MaterialTheme.typography.labelLarge.copy(
+              fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            ),
+          color = textColor,
+          maxLines = 1,
+        )
+        // M-P1: show the season's own subtitle (its title) under the label.
+        subtitle?.takeIf { it.isNotBlank() }?.let { subtitleText ->
+          Text(
+            text = subtitleText,
+            style = MaterialTheme.typography.labelSmall,
+            color = textColor.copy(alpha = 0.85f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
         }
       }
     }
@@ -760,7 +841,10 @@ fun DetailsEpisodeCard(
             modifier =
               Modifier.size(36.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .clickable(onClick = onDownloadEpisode)
+                // 1.0.29: un-aired ("به‌زودی") rows cannot download —
+                // the row tap is gated the same way; without this the
+                // button would attempt a resolve that can only fail.
+                .clickable(enabled = episode.isAired, onClick = onDownloadEpisode)
                 .testTag("episode_download_${episode.episodeNumber}"),
           ) {
             Box(contentAlignment = Alignment.Center) {
