@@ -44,6 +44,14 @@ data class WatchHentaiEpisode(
   val thumbUrl: String?,
 )
 
+/** 1.0.28 (Fix 3): one loose episode video from the search page's Videos tab. */
+data class WatchHentaiVideo(
+  val slug: String,
+  val title: String,
+  val url: String,
+  val episodeNumber: Int,
+)
+
 class WatchHentaiApiClient(
   private val okHttpClient: OkHttpClient,
 ) {
@@ -68,6 +76,46 @@ class WatchHentaiApiClient(
             title = title,
             url = link,
             posterUrl = poster,
+          )
+        }
+      }
+      NetworkResult.Success(byUrl.values.toList())
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(mapFailure(e))
+    }
+  }
+
+  /**
+   * 1.0.28 (Fix 3): loose episode videos from a search page (the
+   * Videos tab). The series path misses titles that have no series
+   * page; their videos still carry the `-episode-N` slug, so the
+   * episode number parses the same way as [fetchSeriesEpisodes].
+   * The bare `/videos/` index link (no slug) is skipped, and so is
+   * any video whose slug carries no episode number.
+   */
+  suspend fun searchVideos(query: String): NetworkResult<List<WatchHentaiVideo>> {
+    return try {
+      val url = "$WATCHHENTAI_BASE/?s=" + URLEncoder.encode(query, "UTF-8")
+      val doc = Jsoup.parse(fetchHtml(url), url)
+      val byUrl = LinkedHashMap<String, WatchHentaiVideo>()
+      for (element in doc.select("a[href*=\"/videos/\"]")) {
+        val link = element.absUrl("href").substringBefore("#").trim()
+        if (link.isBlank() || !link.contains("/videos/")) continue
+        val slug = link.substringAfter("/videos/").trim('/')
+        if (slug.isBlank()) continue
+        val number =
+          Regex("-episode-(\\d+)").find(link)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: continue
+        val title = element.attr("title").ifBlank { element.text() }.trim()
+        if (title.isBlank()) continue
+        byUrl.getOrPut(link) {
+          WatchHentaiVideo(
+            slug = slug,
+            title = title,
+            url = link,
+            episodeNumber = number,
           )
         }
       }
