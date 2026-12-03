@@ -12,6 +12,9 @@ import com.example.data.remote.streaming.normalizeQualityLabel
 import com.example.domain.model.Anime
 import com.example.domain.model.Episode
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 
 /**
  * Adults-section resolver (1.0.17).
@@ -23,6 +26,11 @@ import kotlinx.coroutines.CancellationException
  *
  * Subtitles: none on Hanime, burned-in only on WatchHentai — subtitleUrl
  * stays null for both, never faked. 1080p is never offered.
+ *
+ * 1.0.22: the resolver honours [excludedSources] (the player's
+ * source-level fallback) and probes Hanime m3u8 links before returning
+ * them, so a dead handshake falls through to WatchHentai here instead
+ * of opening the player with a link already known dead.
  *
  * Every suspend function returns a [NetworkResult] (or a boolean) and
  * never throws, except for coroutine cancellation, which is rethrown.
@@ -96,16 +104,30 @@ class AdultResolver(
     anime: Anime,
     episodeNumber: Int,
     seasonNumber: Int?,
+    excludedSources: Set<StreamingSource> = emptySet(),
   ): NetworkResult<ResolvedStreamsResult> {
     return try {
       // Adult entries are single-episode titles with no season data, so
       // seasonNumber is accepted for signature compatibility and ignored.
+      // 1.0.22: honour the player's source exclusion — without it the
+      // source-level fallback re-resolve hands Hanime back again and the
+      // player's defensive check gives up with the error card, even
+      // though WatchHentai could have served the episode.
+      if (StreamingSource.HANIME in excludedSources &&
+        StreamingSource.WATCHHENTAI in excludedSources
+      ) {
+        return NetworkResult.Error(NetworkFailure.SourceUnavailable())
+      }
       val rawId = SourceIds.hanimeId(anime.id)
       val item = rawId?.let { findItem(it) }
         ?: return NetworkResult.Error(NetworkFailure.NotFound())
-      val hanimeAttempt = tryHanime(anime, item)
+      val hanimeAttempt =
+        if (StreamingSource.HANIME in excludedSources) null
+        else tryHanime(anime, item)
       if (hanimeAttempt is NetworkResult.Success) return hanimeAttempt
-      val fallback = tryWatchHentai(anime, episodeNumber)
+      val fallback =
+        if (StreamingSource.WATCHHENTAI in excludedSources) null
+        else tryWatchHentai(anime, episodeNumber, excludedSources)
       if (fallback is NetworkResult.Success) return fallback
       hanimeAttempt
         ?: NetworkResult.Error(NetworkFailure.Unknown())
@@ -166,13 +188,24 @@ class AdultResolver(
           if (links.isEmpty()) {
             NetworkResult.Error(NetworkFailure.SourceUnavailable())
           } else {
-            NetworkResult.Success(
-              ResolvedStreamsResult(
-                links = links,
-                activeSource = StreamingSource.HANIME,
-                attemptedSources = listOf(StreamingSource.HANIME),
-              ),
-            )
+            // 1.0.22: probe the handshake links before the player opens.
+            // All three qualities come from one handshake, so when one
+            // m3u8 is dead (Cloudflare on this IP, expired handshake)
+            // they are usually all dead — a dead list falls through to
+            // WatchHentai here instead of opening the player with a
+            // link already known dead.
+            val aliveLinks = probeLinksAlive(links)
+            if (aliveLinks.isEmpty()) {
+              NetworkResult.Error(NetworkFailure.SourceUnavailable())
+            } else {
+              NetworkResult.Success(
+                ResolvedStreamsResult(
+                  links = aliveLinks,
+                  activeSource = StreamingSource.HANIME,
+                  attemptedSources = listOf(StreamingSource.HANIME),
+                ),
+              )
+            }
           }
         }
       }
@@ -191,6 +224,7 @@ class AdultResolver(
   private suspend fun tryWatchHentai(
     anime: Anime,
     episodeNumber: Int,
+    excludedSources: Set<StreamingSource> = emptySet(),
   ): NetworkResult<ResolvedStreamsResult>? {
     return try {
       val series =
@@ -239,13 +273,41 @@ class AdultResolver(
           links = listOf(link),
           activeSource = StreamingSource.WATCHHENTAI,
           attemptedSources =
-            listOf(StreamingSource.HANIME, StreamingSource.WATCHHENTAI),
+            buildList {
+              if (StreamingSource.HANIME !in excludedSources) {
+                add(StreamingSource.HANIME)
+              }
+              add(StreamingSource.WATCHHENTAI)
+            },
         ),
       )
     } catch (e: CancellationException) {
       throw e
     } catch (_: Exception) {
       null
+    }
+  }
+
+  /**
+   * 1.0.22: liveness-probes every handshake link concurrently (one probe
+   * round, not one per link, so the added latency stays ~one probe).
+   * Keeps only the links the host actually answers. A probe
+   * infrastructure failure (not a per-link "dead" answer) keeps all
+   * links — the player's own quality/source fallbacks then decide,
+   * exactly as before this change.
+   */
+  private suspend fun probeLinksAlive(links: List<StreamLink>): List<StreamLink> {
+    return try {
+      coroutineScope {
+        links.map { link -> async { link to hanime.probeStreamUrl(link.url) } }
+          .awaitAll()
+          .filter { it.second }
+          .map { it.first }
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      links
     }
   }
 
