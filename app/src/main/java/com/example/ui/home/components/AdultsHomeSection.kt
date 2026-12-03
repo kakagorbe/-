@@ -31,6 +31,7 @@ import com.example.R
 import com.example.domain.model.Anime
 import com.example.ui.home.AdultsStatus
 import com.example.ui.home.HomeUiState
+import com.example.ui.navigation.SectionKind
 import com.example.ui.theme.LocalMehrColors
 
 /**
@@ -58,6 +59,10 @@ fun LazyListScope.AdultsHomeSection(
   parallaxOffset: ParallaxOffset = ParallaxOffset(),
   sharedTransitionScope: SharedTransitionScope? = null,
   animatedVisibilityScope: AnimatedVisibilityScope? = null,
+  // 1.0.26: "see all" label (resolved by the caller) + navigation for
+  // the trailing end cards. Null callback = no end cards.
+  seeAllLabel: String = "",
+  onOpenAdultsSection: ((SectionKind) -> Unit)? = null,
 ) {
   item(key = "adults_header") {
     Row(
@@ -130,24 +135,34 @@ fun LazyListScope.AdultsHomeSection(
         sectionKey = "adults_trending",
         title = adultsTitle,
         items = state.adultsTrending,
-        maxItems = 14,
+        maxItems = 20,
         showEpisodeBadge = false,
         parallaxOffset = parallaxOffset,
         sharedTransitionScope = sharedTransitionScope,
         animatedVisibilityScope = animatedVisibilityScope,
         onSeeAllClick = null,
+        endCardLabel = seeAllLabel.takeIf { onOpenAdultsSection != null },
+        onEndCardClick =
+          onOpenAdultsSection?.let { openSection ->
+            { openSection(SectionKind.ADULTS_TRENDING) }
+          },
         onAnimeClick = onOpenAnimeDetails,
       )
       animePosterCarouselSection(
         sectionKey = "adults_newest",
         title = adultsNewestTitle,
         items = state.adultsNewest,
-        maxItems = 14,
+        maxItems = 20,
         showEpisodeBadge = false,
         parallaxOffset = parallaxOffset,
         sharedTransitionScope = sharedTransitionScope,
         animatedVisibilityScope = animatedVisibilityScope,
         onSeeAllClick = null,
+        endCardLabel = seeAllLabel.takeIf { onOpenAdultsSection != null },
+        onEndCardClick =
+          onOpenAdultsSection?.let { openSection ->
+            { openSection(SectionKind.ADULTS_NEWEST) }
+          },
         onAnimeClick = onOpenAnimeDetails,
       )
     }
