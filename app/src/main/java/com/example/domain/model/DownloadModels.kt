@@ -14,6 +14,24 @@ enum class DownloadStatus(val raw: String) {
   }
 }
 
+/** 1.0.18: why a "Save to phone" export (or publish) failed. */
+enum class DownloadExportFailure {
+  SOURCE_MISSING,
+  DESTINATION_UNAVAILABLE,
+  COPY_FAILED,
+}
+
+/**
+ * 1.0.18: result of copying a finished download out of private storage
+ * (to the public Downloads folder, or to the user's chosen folder).
+ * [Saved.fileName] is the name the copy ended up with (collision-safe:
+ * never silently overwrites an existing file).
+ */
+sealed interface DownloadExportResult {
+  data class Saved(val fileName: String) : DownloadExportResult
+  data class Failed(val reason: DownloadExportFailure) : DownloadExportResult
+}
+
 data class DownloadItem(
   val id: String,
   val animeId: Int,
