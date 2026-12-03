@@ -1,113 +1,48 @@
 package com.example.data.remote.adult
 
-import android.content.Context
-import android.util.Base64
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.emptyPreferences
-import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import java.security.MessageDigest
-import java.security.SecureRandom
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.first
 
 /**
- * Adults-section password store (1.0.17).
+ * Adults-section password check (1.0.21).
  *
- * Dedicated DataStore preferences file ("adult_password"), separate from
- * the settings DataStore. Stores ONLY a random salt (Base64, 16 bytes)
- * and a hash (Base64, SHA-256 of salt bytes || password UTF-8 bytes).
- * The password itself is never stored in any form, and there is no
- * hardcoded password anywhere. Verification is constant-time.
+ * ONE fixed password for everyone who has the app — the user creates
+ * no password of their own any more. Only the salted SHA-256 hash of
+ * that password lives in the code (salt + password, UTF-8, hex
+ * lowercase); the password itself is never stored anywhere — not in
+ * code, not on the device, not in any DataStore. There is no
+ * create/forgot flow any more: whoever does not know the password is
+ * sent to the maker on Telegram (see the dialog).
  *
- * A corrupt or unreadable store behaves as "no password set".
+ * Known limitation: the repo is public, so the hash below is visible
+ * to anyone reading the code. This gate keeps casual users out; it is
+ * not real security — anyone who can read the hash can brute-force a
+ * short password offline.
+ *
+ * Verification is constant-time ([MessageDigest.isEqual]).
  */
-private val Context.adultPasswordDataStore: DataStore<Preferences> by
-  preferencesDataStore(name = "adult_password")
+class AdultPasswordStore {
 
-class AdultPasswordStore(
-  private val context: Context,
-) {
-  private object Keys {
-    val SALT = stringPreferencesKey("salt")
-    val HASH = stringPreferencesKey("hash")
+  /** True when [password] is the fixed adults password. */
+  fun verify(password: String): Boolean {
+    val actualHex = hashPasswordHex(password)
+    return MessageDigest.isEqual(
+      actualHex.toByteArray(Charsets.UTF_8),
+      EXPECTED_HASH_HEX.toByteArray(Charsets.UTF_8),
+    )
   }
 
-  suspend fun hasPassword(): Boolean {
-    return try {
-      val prefs = readPrefs()
-      !prefs[Keys.SALT].isNullOrBlank() && !prefs[Keys.HASH].isNullOrBlank()
-    } catch (e: CancellationException) {
-      throw e
-    } catch (_: Exception) {
-      false
-    }
-  }
-
-  suspend fun verify(password: String): Boolean {
-    return try {
-      val prefs = readPrefs()
-      val saltBase64 = prefs[Keys.SALT] ?: return false
-      val hashBase64 = prefs[Keys.HASH] ?: return false
-      val salt = Base64.decode(saltBase64, Base64.NO_WRAP)
-      val expected = Base64.decode(hashBase64, Base64.NO_WRAP)
-      val actual = hashPassword(salt, password)
-      MessageDigest.isEqual(expected, actual)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (_: Exception) {
-      false
-    }
-  }
-
-  /** Sets (or replaces) the password, generating a fresh random salt. */
-  suspend fun setPassword(password: String) {
-    try {
-      val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
-      val hash = hashPassword(salt, password)
-      context.adultPasswordDataStore.edit { prefs ->
-        prefs[Keys.SALT] = Base64.encodeToString(salt, Base64.NO_WRAP)
-        prefs[Keys.HASH] = Base64.encodeToString(hash, Base64.NO_WRAP)
-      }
-    } catch (e: CancellationException) {
-      throw e
-    } catch (_: Exception) {
-      // Best effort: verify() reports whether a password ended up stored.
-    }
-  }
-
-  suspend fun clearPassword() {
-    try {
-      context.adultPasswordDataStore.edit { prefs ->
-        prefs.remove(Keys.SALT)
-        prefs.remove(Keys.HASH)
-      }
-    } catch (e: CancellationException) {
-      throw e
-    } catch (_: Exception) {
-      // Best effort: hasPassword() reports whether anything remains.
-    }
-  }
-
-  private suspend fun readPrefs(): Preferences {
-    return try {
-      context.adultPasswordDataStore.data
-        .catch { emit(emptyPreferences()) }
-        .first()
-    } catch (e: CancellationException) {
-      throw e
-    } catch (_: Exception) {
-      emptyPreferences()
-    }
-  }
-
-  private fun hashPassword(salt: ByteArray, password: String): ByteArray {
+  private fun hashPasswordHex(password: String): String {
     val digest = MessageDigest.getInstance("SHA-256")
-    digest.update(salt)
-    digest.update(password.toByteArray(Charsets.UTF_8))
-    return digest.digest()
+    val bytes = digest.digest((SALT + password).toByteArray(Charsets.UTF_8))
+    return bytes.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+  }
+
+  companion object {
+    /** Salt prefix for the fixed-password hash (hex string, public). */
+    private const val SALT = "60b0ad7ce64ee1fc17ca7cfba098032c"
+
+    /** SHA-256 hex of (SALT + fixed password), UTF-8, lowercase. */
+    private const val EXPECTED_HASH_HEX =
+      "0a9459633d23e93e943d05af4c4b7324d2ea303dd0c2e308bc1f9aa655c338bb"
   }
 }
