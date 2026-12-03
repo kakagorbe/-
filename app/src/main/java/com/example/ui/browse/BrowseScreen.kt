@@ -266,14 +266,18 @@ fun BrowseScreen(
       modifier = Modifier.padding(bottom = 10.dp),
     )
 
-    // 1.0.15: country filter row — single-select, below the genre row.
-    // Hidden until the source list lands (empty = no row, no stale
-    // chips); the "All" chip is rendered by the row itself.
+    // 1.0.15: country filter row — multi-select since 1.0.32, below
+    // the genre row. Hidden until the source list lands (empty = no
+    // row, no stale chips); the "All" chip is rendered by the row
+    // itself. The mode row (include / "except these countries")
+    // appears once at least one country is picked.
     if (uiState.availableCountries.isNotEmpty()) {
       BrowseCountryChipsRow(
         countries = uiState.availableCountries,
-        selectedCountry = uiState.selectedCountry,
-        onSelectCountry = viewModel::selectCountry,
+        selectedCountries = uiState.selectedCountries,
+        countryExclude = uiState.countryExclude,
+        onToggleCountry = viewModel::toggleCountry,
+        onSetCountryExclude = viewModel::setCountryExclude,
         modifier = Modifier.padding(bottom = 10.dp),
       )
     }
@@ -330,7 +334,8 @@ fun BrowseScreen(
         uiState.selectedGenres,
         uiState.selectedFilter,
         uiState.selectedYear,
-        uiState.selectedCountry,
+        uiState.selectedCountries,
+        uiState.countryExclude,
         uiState.excludedGenres,
       ) {
         listState.scrollToItem(0)
@@ -728,47 +733,84 @@ private fun BrowseSortRow(
 /**
  * 1.0.15: country chips row — the same visual pattern as
  * [HomeGenreChipsRow] (LazyRow + Surface chips, selected chip in the
- * primary colour with the neon edge glow), but single-select and typed
- * to countries. The "All" chip comes first and clears the selection.
- * Hidden entirely (by the call site) until the source list lands.
+ * primary colour with the neon edge glow), typed to countries. The
+ * "All" chip comes first and clears the selection. Hidden entirely
+ * (by the call site) until the source list lands.
+ * 1.0.32: multi-select (tap toggles) + a mode row below it once at
+ * least one country is picked: "only these countries" vs "except
+ * these countries".
  */
 @Composable
 private fun BrowseCountryChipsRow(
   countries: List<AnimeCountryOption>,
-  selectedCountry: AnimeCountryOption?,
-  onSelectCountry: (AnimeCountryOption?) -> Unit,
+  selectedCountries: Set<AnimeCountryOption>,
+  countryExclude: Boolean,
+  onToggleCountry: (AnimeCountryOption?) -> Unit,
+  onSetCountryExclude: (Boolean) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val pulseAlpha = rememberNeonPulseAlpha(minAlpha = 0.50f, maxAlpha = 0.95f)
   val rowState = rememberLazyListState()
   val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = rowState)
 
-  LazyRow(
-    state = rowState,
-    flingBehavior = snapFlingBehavior,
-    modifier = modifier.fillMaxWidth().testTag("browse_country_chips_row"),
-    contentPadding = PaddingValues(horizontal = 16.dp),
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    // "All countries" — clears the selection (null).
-    item(key = "all") {
-      BrowseCountryChip(
-        label = stringResource(R.string.country_all),
-        selected = selectedCountry == null,
-        pulseAlpha = pulseAlpha,
-        testTag = "country_chip_all",
-        onClick = { onSelectCountry(null) },
-      )
+  Column(modifier = modifier.fillMaxWidth()) {
+    LazyRow(
+      state = rowState,
+      flingBehavior = snapFlingBehavior,
+      modifier = Modifier.fillMaxWidth().testTag("browse_country_chips_row"),
+      contentPadding = PaddingValues(horizontal = 16.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      // "All countries" — clears the selection (null).
+      item(key = "all") {
+        BrowseCountryChip(
+          label = stringResource(R.string.country_all),
+          selected = selectedCountries.isEmpty(),
+          pulseAlpha = pulseAlpha,
+          testTag = "country_chip_all",
+          onClick = { onToggleCountry(null) },
+        )
+      }
+      items(items = countries, key = { it.id }) { country ->
+        BrowseCountryChip(
+          label = country.name,
+          selected = country in selectedCountries,
+          pulseAlpha = pulseAlpha,
+          testTag = "country_chip_${country.id}",
+          onClick = { onToggleCountry(country) },
+        )
+      }
     }
-    items(items = countries, key = { it.id }) { country ->
-      BrowseCountryChip(
-        label = country.name,
-        selected = country == selectedCountry,
-        pulseAlpha = pulseAlpha,
-        testTag = "country_chip_${country.id}",
-        onClick = { onSelectCountry(country) },
-      )
+    // 1.0.32: country mode — only meaningful with a selection, so it
+    // stays hidden until at least one country is picked.
+    if (selectedCountries.isNotEmpty()) {
+      LazyRow(
+        modifier =
+          Modifier.fillMaxWidth().padding(top = 8.dp).testTag("browse_country_mode_row"),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        item(key = "mode_include") {
+          BrowseCountryChip(
+            label = stringResource(R.string.search_filter_country_only),
+            selected = !countryExclude,
+            pulseAlpha = pulseAlpha,
+            testTag = "country_mode_include",
+            onClick = { onSetCountryExclude(false) },
+          )
+        }
+        item(key = "mode_except") {
+          BrowseCountryChip(
+            label = stringResource(R.string.search_filter_country_except),
+            selected = countryExclude,
+            pulseAlpha = pulseAlpha,
+            testTag = "country_mode_except",
+            onClick = { onSetCountryExclude(true) },
+          )
+        }
+      }
     }
   }
 }
