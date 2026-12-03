@@ -76,6 +76,29 @@ interface AnimeRepository {
     countries: Set<String>,
   ): NetworkResult<com.example.data.remote.adult.SexVideoSearchOutcome>
 
+  /**
+   * 1.0.36: one further sex-video search page (page 2+). Same query
+   * + genres + countries as [searchSexVideoCatalog]; the caller
+   * pages on while [SexVideoSearchOutcome.hasMore] is true.
+   */
+  suspend fun searchSexVideoCatalogPage(
+    query: String,
+    genres: Set<String>,
+    countries: Set<String>,
+    page: Int,
+  ): NetworkResult<com.example.data.remote.adult.SexVideoSearchOutcome>
+
+  /**
+   * 1.0.36: one sex-video feed page for a «مشاهده همه» section
+   * page — [trending] picks most-viewed, otherwise newest-first.
+   * Page 1 is what the home rows show; later pages keep coming
+   * while [SexVideoFeedPage.hasMore] is true.
+   */
+  suspend fun getSexVideoFeedPage(
+    trending: Boolean,
+    page: Int,
+  ): NetworkResult<com.example.data.remote.adult.SexVideoFeedPage>
+
   /** 1.0.17: true when the adult sources answer from this network. */
   suspend fun probeAdultReachability(): Boolean
 
