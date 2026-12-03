@@ -167,6 +167,7 @@
     <string name="settings_section_language_display">زبان و نمایش</string>
     <string name="settings_section_playback_quality">پخش و کیفیت</string>
     <string name="settings_section_cache_index">کش و ایندکس</string>
+    <string name="settings_section_download_location">محل ذخیره دانلودها</string>
     <string name="settings_section_about">درباره</string>
     <!-- 1.0.4: connectivity test -->
     <string name="settings_connectivity_title">تست اتصال</string>
@@ -276,6 +277,13 @@
     <string name="downloads_section_failed">ناموفق</string>
     <string name="downloads_delete_confirm_msg">آیا مطمئن هستید که می‌خواهید دانلود «%1$s» را حذف کنید؟ فایل دانلودشده نیز حذف می‌شود.</string>
     <string name="downloads_permission_denied_msg">برای شروع دانلود، اجازه نمایش اعلان لازم است.</string>
+
+    <!-- 1.0.18: "Save to phone" — copy a finished download to the public Downloads folder -->
+    <string name="downloads_export_save_to_phone">ذخیره در گوشی</string>
+    <string name="downloads_export_saved">«%1$s» در پوشه دانلودهای گوشی ذخیره شد</string>
+    <string name="downloads_export_failed_source">فایل دانلودشده پیدا نشد</string>
+    <string name="downloads_export_failed_destination">پوشه دانلودها در دسترس نیست</string>
+    <string name="downloads_export_failed_generic">ذخیره نشد؛ دوباره تلاش کنید</string>
     <string name="cd_pause_download">توقف دانلود</string>
     <string name="cd_resume_download">ادامه دانلود</string>
     <string name="cd_delete_download">حذف دانلود</string>
@@ -513,6 +521,17 @@
     <string name="details_character_voice_actor">صداپیشه: %1$s</string>
     <string name="details_studio_label">استودیو</string>
     <string name="settings_section_playback_sources">منابع پخش</string>
+
+    <!-- 1.0.18: download location (where finished downloads go) -->
+    <string name="settings_download_location_desc">دانلودهای جدید اینجا ذخیره می‌شوند؛ دانلودهای قبلی سر جایشان می‌مانند.</string>
+    <string name="settings_download_location_private">داخل برنامه</string>
+    <string name="settings_download_location_public">دانلودها</string>
+    <string name="settings_download_location_custom">پوشه دلخواه</string>
+    <string name="settings_download_location_choose_folder">انتخاب پوشه</string>
+    <string name="settings_download_location_choose_folder_desc">پوشه‌ای را انتخاب کنید که دانلودهای جدید در آن ذخیره شوند</string>
+    <string name="settings_download_location_current_folder">پوشه فعلی: %1$s</string>
+    <string name="settings_download_location_folder_saved">پوشه انتخاب شد</string>
+    <string name="settings_download_location_folder_failed">نتوانستم از این پوشه استفاده کنم</string>
     <string name="settings_playback_source_1">منبع پخش ۱</string>
     <string name="settings_playback_source_1_desc">پخش از منبع ۱ فعال باشد؛ خاموش کردن آن این منبع را از چرخه پخش حذف می‌کند.</string>
     <string name="settings_playback_source_2">منبع پخش ۲</string>
