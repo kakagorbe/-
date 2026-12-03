@@ -52,6 +52,10 @@ import com.example.data.local.SettingsDataStoreRepository
 import com.example.data.local.db.MehrAnimeDatabase
 import com.example.data.remote.common.ConnectivityProbe
 import com.example.data.remote.common.NetworkModule
+import com.example.data.remote.adult.AdultPasswordStore
+import com.example.data.remote.adult.HanimeApiClient
+import com.example.data.remote.adult.HanimeWebSigner
+import com.example.data.remote.adult.WatchHentaiApiClient
 import com.example.data.remote.common.SourceHostRegistry
 import com.example.data.remote.streaming.AnimexApiClient
 import com.example.data.remote.streaming.BolbolJanClient
@@ -110,6 +114,10 @@ fun MainShell(
 
   val database = remember(appContext) { MehrAnimeDatabase.getInstance(appContext) }
   val settingsRepository = remember(appContext) { SettingsDataStoreRepository(appContext) }
+  // 1.0.17: adults-section password store. Its own remember (not inside
+  // the repository block below) so the HomeViewModel.Factory call site
+  // can reach it — the repository block's locals are not visible there.
+  val adultPasswordStore = remember(appContext) { AdultPasswordStore(appContext) }
   val animeRepository =
     remember(appContext, database) {
       // 1.0.14: host rotation needs the application context once so the
@@ -125,6 +133,10 @@ fun MainShell(
       // repository (search/details) and the resolver (episode resolve)
       // — two instances used to race writing the same 28 MB index file.
       val bolbolJanClient = BolbolJanClient(streamingOkHttp, streamingCacheDir)
+      // 1.0.17: adults section clients (same shared streaming client).
+      val hanimeApiClient = HanimeApiClient(streamingOkHttp, streamingCacheDir)
+      val watchHentaiApiClient = WatchHentaiApiClient(streamingOkHttp)
+      val hanimeSigner = HanimeWebSigner(appContext)
       AnimeRepositoryImpl(
         titleMappingDao = database.titleMappingDao(),
         watchlistDao = database.watchlistDao(),
@@ -163,6 +175,9 @@ fun MainShell(
         // downloaded twice) — it is the SAME instance now (see above).
         animexApiClient = AnimexApiClient(streamingOkHttp),
         bolbolJanClient = bolbolJanClient,
+        hanimeApiClient = hanimeApiClient,
+        watchHentaiApiClient = watchHentaiApiClient,
+        hanimeSigner = hanimeSigner,
       )
     }
   val libraryRepository =
@@ -280,6 +295,7 @@ fun MainShell(
                     // error never claims "no internet" when the device is
                     // online and only the info server is unreachable.
                     isDeviceOnline = { ConnectivityProbe.isDeviceOnline(appContext) },
+                    adultPasswordStore = adultPasswordStore,
                   )
               )
             HomeScreen(
