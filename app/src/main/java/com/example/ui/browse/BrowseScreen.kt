@@ -98,7 +98,9 @@ import com.example.ui.home.components.toPersianNumber
 import com.example.ui.search.SearchUiState
 import com.example.ui.search.SearchViewMode
 import com.example.ui.search.components.SearchFilterChipsRow
+import com.example.ui.theme.GlassBackground
 import com.example.ui.theme.LocalMehrColors
+import com.example.ui.theme.glassBackdropBlur
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
@@ -113,6 +115,12 @@ fun BrowseScreen(
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val mehrColors = LocalMehrColors.current
 
+  // 1.0.20 (Glass): live blurred poster behind browse — first item's
+  // cover; null (plain Glass colour) while loading, empty or errored.
+  GlassBackground(
+    posterUrl = uiState.items.firstOrNull()?.coverImageUrl,
+    modifier = modifier,
+  ) {
   Column(modifier = modifier.fillMaxSize()) {
     // Top Header Bar with Browse title, Sort badge, Search & ViewMode toggle
     Row(
@@ -445,6 +453,7 @@ fun BrowseScreen(
       }
     }
   }
+  }
 }
 
 /**
@@ -482,7 +491,9 @@ private fun BrowseFiltersPanel(
       modifier =
         Modifier.fillMaxWidth()
           .padding(horizontal = 16.dp, vertical = 4.dp)
-          .testTag("browse_filters_panel"),
+          .testTag("browse_filters_panel")
+          // 1.0.20 (Glass): real 10dp backdrop blur. No-op in other themes.
+          .glassBackdropBlur(shape = RoundedCornerShape(20.dp)),
       shape = RoundedCornerShape(20.dp),
       color = mehrColors.glassSurface,
       border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.45f)),
@@ -609,7 +620,11 @@ private fun BrowseInlineErrorRow(
 ) {
   val mehrColors = LocalMehrColors.current
   Surface(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    modifier =
+      Modifier.fillMaxWidth()
+        .padding(horizontal = 16.dp)
+        // 1.0.20 (Glass): real 10dp backdrop blur. No-op in other themes.
+        .glassBackdropBlur(shape = RoundedCornerShape(16.dp)),
     shape = RoundedCornerShape(16.dp),
     color = mehrColors.glassSurface,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
@@ -847,6 +862,11 @@ private fun BrowseAnimeListCard(
         .clip(cardShape)
         .clickable(onClick = onClick)
         .testTag("browse_list_card_${anime.id}"),
+        // 1.0.20 (performance): NO backdrop blur here — this card
+        // scrolls in a list, and a Haze blur pass per visible row per
+        // scroll frame is real jank. The translucent glassSurface
+        // fill below is the light approximation: still glassy, no
+        // live blur.
     shape = cardShape,
     color = mehrColors.glassSurface,
     border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.4f)),
@@ -954,7 +974,11 @@ private fun BrowseErrorCard(
 ) {
   val mehrColors = LocalMehrColors.current
   Surface(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    modifier =
+      Modifier.fillMaxWidth()
+        .padding(horizontal = 16.dp)
+        // 1.0.20 (Glass): real 10dp backdrop blur. No-op in other themes.
+        .glassBackdropBlur(shape = RoundedCornerShape(24.dp)),
     shape = RoundedCornerShape(24.dp),
     color = mehrColors.glassSurface,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
