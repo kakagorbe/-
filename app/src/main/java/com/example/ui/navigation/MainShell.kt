@@ -58,6 +58,8 @@ import com.example.data.remote.common.NetworkModule
 import com.example.data.remote.adult.AdultPasswordStore
 import com.example.data.remote.adult.HanimeApiClient
 import com.example.data.remote.adult.HanimeWebSigner
+import com.example.data.remote.adult.HStreamApiClient
+import com.example.data.remote.adult.HentaiMamaApiClient
 import com.example.data.remote.adult.WatchHentaiApiClient
 import com.example.data.remote.common.SourceHostRegistry
 import com.example.data.remote.streaming.AnimexApiClient
@@ -148,6 +150,9 @@ fun MainShell(
       val hanimeApiClient = HanimeApiClient(streamingOkHttp, streamingCacheDir)
       val watchHentaiApiClient = WatchHentaiApiClient(streamingOkHttp)
       val hanimeSigner = HanimeWebSigner(appContext)
+      // 1.0.25: adult fallbacks after WatchHentai (same shared client).
+      val hentaiMamaApiClient = HentaiMamaApiClient(streamingOkHttp)
+      val hStreamApiClient = HStreamApiClient(streamingOkHttp)
       AnimeRepositoryImpl(
         titleMappingDao = database.titleMappingDao(),
         watchlistDao = database.watchlistDao(),
@@ -161,7 +166,10 @@ fun MainShell(
             ),
             // 1.0.10 (#1): the playback-source toggles really work now —
             // source 1 = FILMJOO, source 2 = BOLBOL_JAN, source 3 =
-            // ANIMEX (the mapping is defined once, in the resolver).
+            // ANIMEX, source 4 = ANIVAULT (1.0.25; toggle numbering is
+            // the toggle order, not the priority — AniVault's priority
+            // is 6, priorities 4/5 are the adult sources, which have
+            // no toggles). The mapping is defined once, in the resolver.
             // Read live from DataStore on every probe, so a toggle flip
             // applies to the next resolve without restarting the app.
             // NOTE: DESIGN.md §5 names this `observeSettings()` — no
@@ -174,6 +182,7 @@ fun MainShell(
                 if (s.playbackSource1Enabled) add(StreamingSource.FILMJOO)
                 if (s.playbackSource2Enabled) add(StreamingSource.BOLBOL_JAN)
                 if (s.playbackSource3Enabled) add(StreamingSource.ANIMEX)
+                if (s.playbackSource4Enabled) add(StreamingSource.ANIVAULT)
               }
             },
           ),
@@ -189,6 +198,8 @@ fun MainShell(
         hanimeApiClient = hanimeApiClient,
         watchHentaiApiClient = watchHentaiApiClient,
         hanimeSigner = hanimeSigner,
+        hentaiMamaApiClient = hentaiMamaApiClient,
+        hStreamApiClient = hStreamApiClient,
       )
     }
   val libraryRepository =
