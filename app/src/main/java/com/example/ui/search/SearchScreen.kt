@@ -575,7 +575,9 @@ fun SearchScreen(
     }
   }
   }
-} at most 8
+}
+/**
+ * Search suggestions box, showing at most 8
  * rows (capped in the ViewModel), each with the poster, title, format,
  * year and status. Tapping a row opens details directly, without scrolling
  * the results grid. The box scrolls internally past 400 dp so it can never
