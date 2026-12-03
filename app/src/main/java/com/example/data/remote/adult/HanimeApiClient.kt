@@ -1,0 +1,397 @@
+package com.example.data.remote.adult
+
+import android.text.Html
+import com.example.data.remote.common.HttpStatusException
+import com.example.data.remote.common.NetworkFailure
+import com.example.data.remote.common.NetworkResult
+import com.example.data.remote.common.executeCancellable
+import com.example.data.remote.common.fetchTextCancellable
+import java.io.File
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.net.UnknownHostException
+import java.security.MessageDigest
+import java.security.SecureRandom
+import android.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+/**
+ * Hanime.tv guest catalog + WASM-signed handshake client (1.0.17, adults section).
+ *
+ * Catalog: one unauthenticated full-index dump, cached on disk for 30 min.
+ * Streams: AES-256-GCM handshake envelope + web2 signature headers, exactly
+ * as the reference implementation describes. Only free (guest) streams are
+ * ever requested or returned; anything above 720p is filtered out by the
+ * resolver, never offered. No login, no premium, no subtitles on this source.
+ *
+ * Every suspend function returns a [NetworkResult] (or null) and never
+ * throws, except for coroutine cancellation, which is rethrown.
+ */
+internal const val CHROME_USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+private const val HANIME_ORIGIN = "https://hanime.tv"
+private const val CATALOG_URL = "https://guest.freeanimehentai.net/api/v11/search_hvs"
+private const val CSRF_URL = "https://ct.hanime.tv/csrf-token"
+private const val HANDSHAKE_URL = "https://auth.hanime.tv/api/v11/handshake"
+private const val CATALOG_CACHE_FILE = "hanime_catalog.json"
+private const val CATALOG_TTL_MS = 30L * 60L * 1000L
+private const val PROBE_TIMEOUT_MS = 8_000L
+
+// Handshake envelope constants from the reference implementation.
+private const val HANDSHAKE_KEY_MATERIAL = "htv-insecure-handshake-v1"
+private const val HANDSHAKE_AAD = "htv-insecure-v1"
+private const val HANDSHAKE_DIRECTIVE = "htv_player_handshake"
+
+data class HanimeItem(
+  val id: Int,
+  val slug: String,
+  val name: String,
+  val searchTitles: String,
+  val description: String,
+  val brand: String,
+  val coverUrl: String,
+  val posterUrl: String,
+  val createdAtUnix: Long,
+  val releasedAtUnix: Long,
+  val tags: List<String>,
+  val views: Long,
+  val likes: Long,
+)
+
+data class HanimeStream(
+  val height: Int,
+  val src: String,
+  val label: String,
+  val isGuestAllowed: Boolean,
+)
+
+class HanimeApiClient(
+  private val okHttpClient: OkHttpClient,
+  private val cacheDir: File,
+) {
+  private var inMemoryCatalog: List<HanimeItem>? = null
+  private var inMemoryCatalogAtMs: Long = 0L
+
+  /** In-memory catalog from the last successful [fetchCatalog], if any. */
+  fun cachedCatalog(): List<HanimeItem>? = inMemoryCatalog
+
+  /**
+   * Full catalog dump. Serves the in-memory or on-disk cache while it is
+   * fresh (30 min); on a network failure with a fresh disk cache the cache
+   * is returned instead of an error.
+   */
+  suspend fun fetchCatalog(forceRefresh: Boolean = false): NetworkResult<List<HanimeItem>> {
+    if (!forceRefresh) {
+      val now = System.currentTimeMillis()
+      val memory = inMemoryCatalog
+      if (memory != null && now - inMemoryCatalogAtMs < CATALOG_TTL_MS) {
+        return NetworkResult.Success(memory, fromCache = true)
+      }
+      val disk = readDiskCache()
+      if (disk != null && now - disk.second < CATALOG_TTL_MS) {
+        inMemoryCatalog = disk.first
+        inMemoryCatalogAtMs = disk.second
+        return NetworkResult.Success(disk.first, fromCache = true)
+      }
+    }
+    return try {
+      val request =
+        Request.Builder()
+          .url(CATALOG_URL)
+          .header("Accept", "application/json")
+          .header("Origin", HANIME_ORIGIN)
+          .header("Referer", "$HANIME_ORIGIN/")
+          .header("User-Agent", CHROME_USER_AGENT)
+          .build()
+      val body = okHttpClient.fetchTextCancellable(request)
+      val items = parseCatalogJson(body)
+      inMemoryCatalog = items
+      inMemoryCatalogAtMs = System.currentTimeMillis()
+      try {
+        cacheDir.mkdirs()
+        File(cacheDir, CATALOG_CACHE_FILE).writeText(body)
+      } catch (_: Exception) {
+        // Disk cache is best effort; the parsed items are already in memory.
+      }
+      NetworkResult.Success(items)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      val fallback = readDiskCache()
+      if (fallback != null &&
+        System.currentTimeMillis() - fallback.second < CATALOG_TTL_MS
+      ) {
+        inMemoryCatalog = fallback.first
+        inMemoryCatalogAtMs = fallback.second
+        NetworkResult.Success(fallback.first, fromCache = true)
+      } else {
+        NetworkResult.Error(mapFailure(e))
+      }
+    }
+  }
+
+  /** Optional CSRF token; null on any failure. Never blocks the handshake. */
+  suspend fun fetchCsrfToken(): String? {
+    return try {
+      val request =
+        Request.Builder()
+          .url(CSRF_URL)
+          .header("Accept", "application/json")
+          .header("Origin", HANIME_ORIGIN)
+          .header("Referer", "$HANIME_ORIGIN/")
+          .header("User-Agent", CHROME_USER_AGENT)
+          .build()
+      val body = okHttpClient.fetchTextCancellable(request)
+      JSONObject(body).optString("csrf_token").takeIf { it.isNotBlank() }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  /**
+   * Signed handshake for one title slug. Returns only `kind == "normal"`
+   * sources; relative `src` values are resolved against hanime.tv.
+   * A null [csrfToken] is fine — the header is simply omitted.
+   */
+  suspend fun handshakeStreams(
+    slug: String,
+    signature: String,
+    time: String,
+    csrfToken: String?,
+  ): NetworkResult<List<HanimeStream>> {
+    return try {
+      val token = buildHandshakeToken(slug)
+      val bodyJson = JSONObject().put("token", token).toString()
+      val requestBuilder =
+        Request.Builder()
+          .url(HANDSHAKE_URL)
+          .header("Content-Type", "application/json")
+          .header("Accept", "application/json")
+          .header("Origin", HANIME_ORIGIN)
+          .header("Referer", "$HANIME_ORIGIN/")
+          .header("User-Agent", CHROME_USER_AGENT)
+          .header("x-signature-version", "web2")
+          .header("x-signature", signature)
+          .header("x-time", time)
+      if (csrfToken != null) {
+        requestBuilder.header("x-csrf-token", csrfToken)
+      }
+      val request =
+        requestBuilder
+          .post(bodyJson.toRequestBody("application/json".toMediaType()))
+          .build()
+      val response = okHttpClient.executeCancellable(request)
+      val envelopeToken =
+        response.use {
+          if (!it.isSuccessful) throw HttpStatusException(it.code)
+          it.header("x-token")
+        }
+      NetworkResult.Success(decryptHandshakeResponse(envelopeToken))
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(mapFailure(e))
+    }
+  }
+
+  /**
+   * Reachability probe for the VPN gate: a 1-byte Range request against the
+   * guest dump. True only on HTTP 200/206 within 8 s.
+   */
+  suspend fun probeReachability(): Boolean {
+    return try {
+      val request =
+        Request.Builder()
+          .url(CATALOG_URL)
+          .header("Range", "bytes=0-0")
+          .header("User-Agent", CHROME_USER_AGENT)
+          .build()
+      val response =
+        withTimeoutOrNull(PROBE_TIMEOUT_MS) {
+          okHttpClient.executeCancellable(request)
+        } ?: return false
+      response.use { it.code == 200 || it.code == 206 }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  private fun readDiskCache(): Pair<List<HanimeItem>, Long>? {
+    return try {
+      val file = File(cacheDir, CATALOG_CACHE_FILE)
+      if (!file.exists()) return null
+      parseCatalogJson(file.readText()) to file.lastModified()
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  private fun parseCatalogJson(text: String): List<HanimeItem> {
+    val root = JSONObject(text)
+    val data = root.optJSONArray("data") ?: JSONArray()
+    val out = ArrayList<HanimeItem>(data.length())
+    for (i in 0 until data.length()) {
+      val obj = data.optJSONObject(i) ?: continue
+      val tagsJson = obj.optJSONArray("tags")
+      val tags = ArrayList<String>()
+      if (tagsJson != null) {
+        for (j in 0 until tagsJson.length()) {
+          val tag = tagsJson.optString(j)
+          if (tag.isNotBlank()) tags.add(tag)
+        }
+      }
+      out.add(
+        HanimeItem(
+          id = obj.optInt("id", 0),
+          slug = obj.optString("slug"),
+          name = obj.optString("name"),
+          searchTitles = obj.optString("search_titles"),
+          description = stripHtml(obj.optString("description")),
+          brand = obj.optString("brand"),
+          coverUrl = obj.optString("cover_url"),
+          posterUrl = obj.optString("poster_url"),
+          createdAtUnix = obj.optLong("created_at_unix"),
+          releasedAtUnix = obj.optLong("released_at_unix"),
+          tags = tags,
+          views = obj.optLong("views"),
+          likes = obj.optLong("likes"),
+        ),
+      )
+    }
+    return out
+  }
+
+  private fun stripHtml(raw: String): String {
+    if (raw.isBlank()) return ""
+    return try {
+      Html.fromHtml(raw, Html.FROM_HTML_MODE_LEGACY).toString().trim()
+    } catch (_: Exception) {
+      raw.replace(Regex("<[^>]*>"), "").trim()
+    }
+  }
+
+  /**
+   * AES-256-GCM envelope: key = SHA-256 of the literal handshake string,
+   * AAD = the literal AAD string, random 12-byte IV, 128-bit tag appended
+   * by the cipher. The envelope JSON is base64url-encoded as the token.
+   */
+  private fun buildHandshakeToken(slug: String): String {
+    val keyBytes =
+      MessageDigest.getInstance("SHA-256")
+        .digest(HANDSHAKE_KEY_MATERIAL.toByteArray(Charsets.UTF_8))
+    val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+    val plaintext =
+      JSONObject()
+        .put("timestamp_unix", System.currentTimeMillis() / 1000L)
+        .put("directive", HANDSHAKE_DIRECTIVE)
+        .put("slug", slug)
+        .toString()
+        .toByteArray(Charsets.UTF_8)
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(
+      Cipher.ENCRYPT_MODE,
+      SecretKeySpec(keyBytes, "AES"),
+      GCMParameterSpec(128, iv),
+    )
+    cipher.updateAAD(HANDSHAKE_AAD.toByteArray(Charsets.UTF_8))
+    val cipherWithTag = cipher.doFinal(plaintext)
+    val ciphertext = cipherWithTag.copyOfRange(0, cipherWithTag.size - 16)
+    val tag = cipherWithTag.copyOfRange(cipherWithTag.size - 16, cipherWithTag.size)
+    val envelope =
+      JSONObject()
+        .put("v", 1)
+        .put("alg", "AES-256-GCM")
+        .put("iv", base64Url(iv))
+        .put("tag", base64Url(tag))
+        .put("data", base64Url(ciphertext))
+        .toString()
+    return base64Url(envelope.toByteArray(Charsets.UTF_8))
+  }
+
+  private fun decryptHandshakeResponse(envelopeToken: String?): List<HanimeStream> {
+    val token = envelopeToken?.takeIf { it.isNotBlank() }
+      ?: throw IllegalStateException("Missing x-token header")
+    val envelopeJson =
+      JSONObject(String(base64UrlDecode(token), Charsets.UTF_8))
+    val iv = base64UrlDecode(envelopeJson.getString("iv"))
+    val tag = base64UrlDecode(envelopeJson.getString("tag"))
+    val data = base64UrlDecode(envelopeJson.getString("data"))
+    val keyBytes =
+      MessageDigest.getInstance("SHA-256")
+        .digest(HANDSHAKE_KEY_MATERIAL.toByteArray(Charsets.UTF_8))
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(
+      Cipher.DECRYPT_MODE,
+      SecretKeySpec(keyBytes, "AES"),
+      GCMParameterSpec(128, iv),
+    )
+    cipher.updateAAD(HANDSHAKE_AAD.toByteArray(Charsets.UTF_8))
+    val plaintext = cipher.doFinal(data + tag)
+    val root = JSONObject(String(plaintext, Charsets.UTF_8))
+    val sources = root.optJSONArray("sources") ?: JSONArray()
+    val out = ArrayList<HanimeStream>()
+    for (i in 0 until sources.length()) {
+      val source = sources.optJSONObject(i) ?: continue
+      if (source.optString("kind") != "normal") continue
+      val rawSrc = source.optString("src")
+      if (rawSrc.isBlank()) continue
+      val src =
+        if (rawSrc.startsWith("http://") || rawSrc.startsWith("https://")) {
+          rawSrc
+        } else {
+          URL(URL(HANIME_ORIGIN), rawSrc).toString()
+        }
+      out.add(
+        HanimeStream(
+          height = source.optInt("height", 0),
+          src = src,
+          label = source.optString("label"),
+          // Absent flag means the guest handshake served it, so it is playable.
+          isGuestAllowed = source.optBoolean("is_guest_allowed", true),
+        ),
+      )
+    }
+    return out
+  }
+
+  // android.util.Base64 (not java.util.Base64): minSdk is 24, and
+  // java.util.Base64 needs API 26+ without desugaring.
+  private fun base64Url(bytes: ByteArray): String =
+    Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+
+  private fun base64UrlDecode(text: String): ByteArray =
+    Base64.decode(text, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+
+  private fun mapFailure(e: Exception): NetworkFailure =
+    when (e) {
+      is UnknownHostException -> NetworkFailure.NoInternet(e)
+      is SocketTimeoutException -> NetworkFailure.Timeout(e)
+      is HttpStatusException ->
+        when (e.code) {
+          404 -> NetworkFailure.NotFound(e)
+          429 -> NetworkFailure.RateLimited(null, e)
+          else -> NetworkFailure.HttpError(e.code, e.message, e)
+        }
+      is JSONException -> NetworkFailure.ParsingError(e)
+      is IOException -> NetworkFailure.NoInternet(e)
+      else -> NetworkFailure.Unknown(e)
+    }
+}
