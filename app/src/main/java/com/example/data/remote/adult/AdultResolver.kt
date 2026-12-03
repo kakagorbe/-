@@ -198,7 +198,7 @@ class AdultResolver(
    * titles behave exactly as before.
    */
   /**
-   * 1.0.35: sex-video feeds (trending + newest, six sources merged).
+   * 1.0.35: sex-video feeds (trending + newest, eight sources merged).
    * Independent of the Hanime feeds: a sex-video failure never fails
    * the hentai feeds (the repository merges them separately).
    */
@@ -216,18 +216,22 @@ class AdultResolver(
 
   /**
    * 1.0.35: sex-video search — name query + genre filter + country
-   * filter (AND) over the six sources. Genres are the fixed proven
+   * filter (AND) over the eight sources. Genres are the fixed proven
    * vocabulary; countries are the 18 proven nationality terms.
+   *
+   * 1.0.40: [sources] restricts the search to the picked sources
+   * (empty = all eight — the filter default).
    */
   suspend fun searchSexVideo(
     query: String,
     genres: Set<String>,
     countries: Set<String>,
+    sources: Set<SexVideoSource> = emptySet(),
   ): NetworkResult<SexVideoSearchOutcome> {
     return try {
       val resolver = sexVideo
         ?: return NetworkResult.Error(NetworkFailure.SourceUnavailable())
-      when (val result = resolver.search(query, genres, countries)) {
+      when (val result = resolver.search(query, genres, countries, sources)) {
         is NetworkResult.Error -> NetworkResult.Error(result.failure)
         is NetworkResult.Success ->
           NetworkResult.Success(
@@ -251,11 +255,12 @@ class AdultResolver(
     genres: Set<String>,
     countries: Set<String>,
     page: Int,
+    sources: Set<SexVideoSource> = emptySet(),
   ): NetworkResult<SexVideoSearchOutcome> {
     return try {
       val resolver = sexVideo
         ?: return NetworkResult.Error(NetworkFailure.SourceUnavailable())
-      when (val result = resolver.searchPage(query, genres, countries, page)) {
+      when (val result = resolver.searchPage(query, genres, countries, page, sources)) {
         is NetworkResult.Error -> NetworkResult.Error(result.failure)
         is NetworkResult.Success ->
           NetworkResult.Success(
@@ -281,6 +286,25 @@ class AdultResolver(
       val resolver = sexVideo
         ?: return NetworkResult.Error(NetworkFailure.SourceUnavailable())
       resolver.fetchFeedPage(trending, page)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(NetworkFailure.Unknown(e))
+    }
+  }
+
+  /**
+   * 1.0.40: one "full video 18+" page — FreePornVideos ONLY, its
+   * latest feed filtered to the site's own "Full Video" cards.
+   * Pages endlessly like the other sex-video sections.
+   */
+  suspend fun fetchFullVideoFeedPage(
+    page: Int,
+  ): NetworkResult<SexVideoFeedPage> {
+    return try {
+      val resolver = sexVideo
+        ?: return NetworkResult.Error(NetworkFailure.SourceUnavailable())
+      resolver.fetchFullVideoFeedPage(page)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
