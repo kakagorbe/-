@@ -44,10 +44,15 @@ interface AnimeRepository {
     val trending: List<Anime> = emptyList(),
     val newest: List<Anime> = emptyList(),
     // 1.0.35: sex-video rows (Pornhub -> RedTube -> Eporner ->
-    // XVideos -> xHamster, merged). Empty when the sex-video sources
-    // are all down — the section simply hides those rows.
+    // HQPorner -> FreePornVideos -> XVideos -> XNXX -> xHamster,
+    // merged). Empty when the sex-video sources are all down — the
+    // section simply hides those rows.
     val sexVideoTrending: List<Anime> = emptyList(),
     val sexVideoNewest: List<Anime> = emptyList(),
+    // 1.0.40: "full video 18+" row — FreePornVideos ONLY, its latest
+    // feed filtered to the site's own "Full Video" cards. Empty when
+    // that feed returns nothing — the row hides like the others.
+    val sexVideoFullVideo: List<Anime> = emptyList(),
   )
 
   /**
@@ -65,27 +70,34 @@ interface AnimeRepository {
 
   /**
    * 1.0.35: sex-video search — name query + genre filter + country
-   * filter (AND) over the six sex-video sources. Genres are the fixed
+   * filter (AND) over the eight sex-video sources. Genres are the fixed
    * proven vocabulary ([SexVideoGenres.GENRES]); countries are the 18
    * proven nationality terms. Manual-only: called only after the
    * password gate unlocks the section.
+   *
+   * 1.0.40: [sources] restricts the search to the picked sources
+   * (empty = all eight — the filter default).
    */
   suspend fun searchSexVideoCatalog(
     query: String,
     genres: Set<String>,
     countries: Set<String>,
+    sources: Set<com.example.data.remote.adult.SexVideoSource> = emptySet(),
   ): NetworkResult<com.example.data.remote.adult.SexVideoSearchOutcome>
 
   /**
    * 1.0.36: one further sex-video search page (page 2+). Same query
    * + genres + countries as [searchSexVideoCatalog]; the caller
    * pages on while [SexVideoSearchOutcome.hasMore] is true.
+   *
+   * 1.0.40: same [sources] restriction as [searchSexVideoCatalog].
    */
   suspend fun searchSexVideoCatalogPage(
     query: String,
     genres: Set<String>,
     countries: Set<String>,
     page: Int,
+    sources: Set<com.example.data.remote.adult.SexVideoSource> = emptySet(),
   ): NetworkResult<com.example.data.remote.adult.SexVideoSearchOutcome>
 
   /**
@@ -96,6 +108,16 @@ interface AnimeRepository {
    */
   suspend fun getSexVideoFeedPage(
     trending: Boolean,
+    page: Int,
+  ): NetworkResult<com.example.data.remote.adult.SexVideoFeedPage>
+
+  /**
+   * 1.0.40: one "full video 18+" feed page for its «مشاهده همه»
+   * section page — FreePornVideos ONLY, latest feed filtered to the
+   * site's own "Full Video" cards. Pages endlessly like
+   * [getSexVideoFeedPage].
+   */
+  suspend fun getSexVideoFullVideoFeedPage(
     page: Int,
   ): NetworkResult<com.example.data.remote.adult.SexVideoFeedPage>
 
