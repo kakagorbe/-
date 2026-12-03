@@ -122,7 +122,9 @@ fun MainShell(
   // 1.0.17: adults-section password store. Its own remember (not inside
   // the repository block below) so the HomeViewModel.Factory call site
   // can reach it — the repository block's locals are not visible there.
-  val adultPasswordStore = remember(appContext) { AdultPasswordStore(appContext) }
+  // 1.0.21: the store holds no state any more (one fixed password,
+  // hash-only verification), so it takes no context.
+  val adultPasswordStore = remember { AdultPasswordStore() }
   val animeRepository =
     remember(appContext, database) {
       // 1.0.14: host rotation needs the application context once so the
