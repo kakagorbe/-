@@ -14,8 +14,9 @@ import com.example.domain.model.Anime
  * catalog titles only (Hanime primary; no WatchHentai search — a
  * WatchHentai-only title has no Hanime catalog id, so details and
  * stream resolve could never open it, and showing it would be a
- * dead result). Blank query + no genres shows the 100 most-viewed
- * titles, so the sheet has something to filter immediately.
+ * dead result). Blank query + no genres shows the whole catalog by
+ * views, 20 titles at a time ([hasMoreResults] tells the screen
+ * there is another page to append).
  */
 data class AdultSearchUiState(
   val query: String = "",
@@ -26,6 +27,7 @@ data class AdultSearchUiState(
   val isLoading: Boolean = false,
   val isCatalogLoading: Boolean = true,
   val results: List<Anime> = emptyList(),
+  val hasMoreResults: Boolean = false,
   val genreCounts: List<AdultGenreCount> = emptyList(),
   val isUnreachable: Boolean = false,
 ) {
