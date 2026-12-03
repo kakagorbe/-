@@ -418,6 +418,12 @@ class StreamingFallbackResolver(
     private const val FILMJOO_PROBE_TIMEOUT_MS = 15_000L
     private const val BOLBOL_JAN_PROBE_TIMEOUT_MS = 15_000L
     private const val ANIMEX_PROBE_TIMEOUT_MS = 20_000L
+    // 1.0.20b: adult sources never reach this resolver — AdultResolver
+    // resolves Hanime/WatchHentai on its own path — but the `when`
+    // below must be exhaustive over StreamingSource, so they get the
+    // longest normal timeout (20s, same as animex) as a defensive
+    // fallback. It is never actually used for an adult probe.
+    private const val ADULT_PROBE_TIMEOUT_MS = 20_000L
 
     // Short user-facing probe-failure reasons (generic source labels only —
     // never a source name). Kept as literals like the other resolver
@@ -436,6 +442,8 @@ class StreamingFallbackResolver(
         StreamingSource.FILMJOO -> FILMJOO_PROBE_TIMEOUT_MS
         StreamingSource.BOLBOL_JAN -> BOLBOL_JAN_PROBE_TIMEOUT_MS
         StreamingSource.ANIMEX -> ANIMEX_PROBE_TIMEOUT_MS
+        StreamingSource.HANIME -> ADULT_PROBE_TIMEOUT_MS
+        StreamingSource.WATCHHENTAI -> ADULT_PROBE_TIMEOUT_MS
       }
 
     fun defaultProviders(
