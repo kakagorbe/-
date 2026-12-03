@@ -698,7 +698,13 @@ class AnimexApiClient(
         val name = obj.optString("name").takeIf { it.isNotBlank() } ?: continue
         add(
           AnimeCharacter(
-            id = obj.optInt("id", 0),
+            // 1.0.31: the live `/extras` payload names the character id
+            // `cid`, not `id` (verified 2026-12-03 on items 3672 + 3848:
+            // every character carries `cid`, none carries `id`). Reading
+            // `id` gave EVERY character id 0, so the characters LazyRow
+            // (key = id) threw Key "0" was already used on scroll-down
+            // and crashed the details page on every Animex title.
+            id = obj.optInt("cid", obj.optInt("id", 0)),
             name = name,
             nativeName =
               obj.optString("native_name").takeIf { it.isNotBlank() }
