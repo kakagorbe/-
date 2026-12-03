@@ -1174,7 +1174,9 @@ class AdultResolver(
       episodesCount = 1,
       genres = tags.take(6),
       countryOfOrigin = null,
-      coverImageUrl = posterUrl.ifBlank { coverUrl }.takeIf { it.isNotBlank() },
+      // 1.0.38: `cover_url` is the dedicated 268x394 portrait key art;
+      // `poster_url` is a 16:9 scene frame — cover first, poster fallback.
+      coverImageUrl = coverUrl.ifBlank { posterUrl }.takeIf { it.isNotBlank() },
       episodes =
         listOf(
           Episode(
