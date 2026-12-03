@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -32,16 +33,19 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.example.R
 import com.example.domain.model.Anime
 import com.example.ui.components.MehrLottieEmptyState
@@ -82,8 +86,9 @@ import com.example.ui.theme.LocalMehrColors
  * to find a genre, Apply + Reset pinned at the bottom, a count
  * badge on the filter icon, and removable chips under the search
  * bar. Name + genres combine (AND). Blank query + no genres shows
- * the 100 most-viewed titles. A failed catalog load shows the
- * silent «فیلترشکن بزن» state, like the home section.
+ * the whole catalog by views, 20 titles at a time (end-reached
+ * infinite scroll appends the next page). A failed catalog load shows
+ * the silent «فیلترشکن بزن» state, like the home section.
  */
 @Composable
 fun AdultSearchScreen(
@@ -269,7 +274,36 @@ fun AdultSearchScreen(
         }
 
         else -> {
+          val listState = rememberLazyListState()
+
+          // The scroll watcher is keyed only on listState: keying it on result
+          // size / paging flags restarted it on every page load. Live state is
+          // read from the ViewModel inside the collector instead of a stale
+          // composition capture. Same pattern as SearchScreen — appending is
+          // instant local slicing, so there is no loading spinner at the end.
+          LaunchedEffect(listState) {
+            snapshotFlow {
+              val layoutInfo = listState.layoutInfo
+              val totalItems = layoutInfo.totalItemsCount
+              val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+              lastVisible to totalItems
+            }
+              .distinctUntilChanged()
+              .collect { (lastVisible, totalItems) ->
+                val state = viewModel.uiState.value
+                if (
+                  totalItems > 0 &&
+                    lastVisible >= totalItems - 3 &&
+                    state.hasMoreResults &&
+                    !state.isLoading
+                ) {
+                  viewModel.loadMore()
+                }
+              }
+          }
+
           LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp).testTag("adult_search_results_list"),
             contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
