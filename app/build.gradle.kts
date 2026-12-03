@@ -85,7 +85,7 @@ android {
     applicationId = "com.mehranime.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 25
+    versionCode = 26
     versionName = "1.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -179,6 +179,12 @@ dependencies {
   implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.exoplayer.hls)
+  // 1.0.25: DASH playback (HStream serves .mpd manifests). Same media3
+  // 1.5.1 family as the other exoplayer artifacts — without this
+  // artifact DefaultMediaSourceFactory throws at prepare() time
+  // (DashMediaSource is loaded via Class.forName), so no .mpd item
+  // could play at all.
+  implementation(libs.androidx.media3.exoplayer.dash)
   implementation(libs.androidx.media3.datasource.okhttp)
   implementation(libs.androidx.media3.ui)
   implementation(libs.androidx.room.ktx)
