@@ -118,6 +118,27 @@ object TitleNormalizer {
     return TitleMatcher.similarity(rawQuery, rawTitle)
   }
 
+  /**
+   * 1.0.28 (Bug B): strip a trailing episode/volume number ("… 1",
+   * "… 2") or season marker ("… Season 1") from a catalog title for
+   * fallback *searches*. 94.5% of the Hanime catalog carries such a
+   * suffix, and the fallback sites require every search term to
+   * match, so the extra number yields zero candidates before the
+   * 0.80 matcher ever runs. The stripped form is only a search query
+   * — the episode-number and identity proofs still use the real
+   * numbers. Stripping never empties a title: a blank result returns
+   * the input (e.g. a title that is only a number stays as-is).
+   */
+  fun stripTrailingNumber(rawTitle: String): String {
+    val trimmed = rawTitle.trim()
+    if (trimmed.isBlank()) return trimmed
+    val withoutSeason =
+      Regex("\\s+Season\\s+\\d+\\s*$", RegexOption.IGNORE_CASE)
+        .replace(trimmed, "")
+    val stripped = Regex("\\s+\\d+\\s*$").replace(withoutSeason, "")
+    return stripped.ifBlank { trimmed }
+  }
+
   /** True when [score] reaches the streaming matchers' threshold (0.80). */
   fun matches(query: String, title: String): Boolean =
     score(query, title) >= MATCH_THRESHOLD
