@@ -38,6 +38,9 @@ interface SettingsRepository {
 
   suspend fun updatePlaybackSource3Enabled(enabled: Boolean)
 
+  // 1.0.25: source 4 = AniVault.
+  suspend fun updatePlaybackSource4Enabled(enabled: Boolean)
+
   suspend fun updateEnableSubtitlesByDefault(enabled: Boolean)
 
   suspend fun updateDataSaverEnabled(enabled: Boolean)
