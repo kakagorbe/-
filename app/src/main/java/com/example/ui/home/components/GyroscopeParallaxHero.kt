@@ -7,6 +7,7 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -62,7 +63,17 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.domain.model.Anime
+import com.example.ui.theme.CutCornerShape
 import com.example.ui.theme.LocalMehrColors
+import com.example.ui.theme.LocalMehrThemeMode
+import com.example.ui.theme.MangaSticker
+import com.example.ui.theme.isMangaTheme
+import com.example.ui.theme.isNeonTheme
+import com.example.ui.theme.mangaHardShadow
+import com.example.ui.theme.neonBadgeGlow
+import com.example.ui.theme.primaryButtonGlow
+import com.example.ui.theme.primaryButtonShape
+import com.example.ui.theme.withNeonTitleGlow
 
 @Composable
 fun GyroscopeParallaxHero(
@@ -150,7 +161,15 @@ private fun HeroGlassCard(
   onToggleWatchlist: () -> Unit,
 ) {
   val mehrColors = LocalMehrColors.current
-  val cardShape = RoundedCornerShape(24.dp)
+  // 1.0.20 (Neon/Manga/Royal): the hero card + poster take the Neon
+  // 10px chamfer in Neon only; the play button takes the per-theme
+  // shape/glow/shadow (see ThemeOverlays.kt). Other themes keep the
+  // 1.0.13 rounded card (24dp) and poster (18dp).
+  val themeMode = LocalMehrThemeMode.current
+  val isNeon = isNeonTheme()
+  val isManga = isMangaTheme()
+  val cardShape =
+    if (isNeon) CutCornerShape(10.dp) else RoundedCornerShape(24.dp)
   val density = LocalDensity.current
 
   val bgShiftX = with(density) { (parallaxOffset.x * 8.dp.toPx()) }
@@ -233,7 +252,8 @@ private fun HeroGlassCard(
             },
         contentAlignment = Alignment.Center,
       ) {
-        val posterShape = RoundedCornerShape(18.dp)
+        val posterShape =
+          if (isNeon) CutCornerShape(10.dp) else RoundedCornerShape(18.dp)
         AsyncImage(
           model = anime.coverImageUrl,
           contentDescription = anime.displayTitle,
@@ -259,6 +279,23 @@ private fun HeroGlassCard(
                 borderWidth = 1.dp,
               ),
         )
+
+        // 1.0.20 (Manga): tilted sticker on the poster's inline-end
+        // corner (top-left in RTL) — top 30dp, 10dp in from the edge.
+        // RULE, real data only: shown only while the anime is
+        // currently airing AND its latest aired episode is fresh —
+        // the next episode airs within 7 days, so the latest episode
+        // aired within the current weekly cycle. The text is the real
+        // latest episode number ("قسمت N"). No next-airing info, or
+        // nothing aired yet, shows no sticker at all — never a guess.
+        // (The poster has no 'جدید'/'داغ' badge to rotate; the
+        // trending badge below is the real "hot" badge.)
+        heroStickerEpisode(anime)?.let { episode ->
+          MangaSticker(
+            text = "${stringResource(R.string.episode_prefix)} ${toPersianNumber(episode)}",
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 30.dp, end = 10.dp),
+          )
+        }
       }
 
       // Layer 3 (Foreground speed): 60% Left-side Info, Badges, Score, and Pill Play CTA
@@ -279,13 +316,26 @@ private fun HeroGlassCard(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Surface(
+              // 1.0.20 (Neon): badges are pink #ff2e7e with a 0 0 10px
+              // pink glow. (Manga): the "hot" badge tilts -4deg.
+              // There is no 'جدید'/'داغ' badge in the app — this
+              // trending badge is the real "hot" badge.
+              modifier =
+                Modifier.then(
+                  if (isManga) Modifier.graphicsLayer { rotationZ = -4f } else Modifier
+                ).then(
+                  if (isNeon) Modifier.neonBadgeGlow(RoundedCornerShape(100.dp)) else Modifier
+                ),
               shape = RoundedCornerShape(100.dp),
-              color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+              color =
+                if (isNeon) MaterialTheme.colorScheme.secondary
+                else MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
             ) {
               Text(
                 text = stringResource(R.string.hero_trending_badge),
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.primary,
+                color =
+                  if (isNeon) Color.White else MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
               )
             }
@@ -312,7 +362,11 @@ private fun HeroGlassCard(
 
           Text(
             text = anime.displayTitle,
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            // 1.0.20 (Neon): app/details titles glow 0 0 12px
+            // rgba(0,224,255,.45). No-op outside Neon.
+            style =
+              MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                .withNeonTitleGlow(),
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -348,13 +402,25 @@ private fun HeroGlassCard(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
+          // 1.0.20 (Neon/Manga/Royal): primary button — Neon chamfer
+          // (10px cut) + cyan button glow, Manga 3px radius + 3px 3px
+          // 0 #e62e2e hard shadow + 1.6px #0d0d0d border, Royal /
+          // Emerald Cinema emerald button glow. See ThemeOverlays.kt.
+          val playShape = primaryButtonShape(themeMode)
           Button(
             onClick = onPlayClick,
             modifier =
               Modifier.weight(1f)
                 .minimumInteractiveComponentSize()
-                .testTag("hero_play_${anime.id}"),
-            shape = RoundedCornerShape(100.dp),
+                .testTag("hero_play_${anime.id}")
+                .primaryButtonGlow(themeMode, playShape)
+                .then(
+                  if (isManga) Modifier.mangaHardShadow(playShape) else Modifier
+                ),
+            shape = playShape,
+            border =
+              if (isManga) BorderStroke(1.6.dp, MaterialTheme.colorScheme.onPrimary)
+              else null,
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
             colors =
               ButtonDefaults.buttonColors(
@@ -464,6 +530,22 @@ private fun HeroPagerIndicators(
       )
     }
   }
+}
+
+/**
+ * 1.0.20 (Manga home sticker): the latest aired episode number, or
+ * null when there is nothing genuinely new to say. The rule is
+ * strict on purpose — the sticker must never claim "new" from a
+ * guess: the anime must have a next airing episode scheduled within
+ * 7 days (so the latest episode aired within the current weekly
+ * cycle) and at least one episode must have aired already. Finished
+ * shows (no next airing) and unknown schedules show no sticker.
+ */
+private fun heroStickerEpisode(anime: Anime): Int? {
+  val next = anime.nextAiringEpisode ?: return null
+  val latest = (next.episode - 1).takeIf { it >= 1 } ?: return null
+  val fresh = next.timeUntilAiringSec?.let { it in 0L..7L * 24 * 3600 } ?: false
+  return if (fresh) latest else null
 }
 
 @Composable
