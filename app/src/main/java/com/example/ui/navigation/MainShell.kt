@@ -2,6 +2,8 @@
 
 package com.example.ui.navigation
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -81,6 +83,8 @@ import com.example.ui.home.HomeScreen
 import com.example.ui.home.HomeViewModel
 import com.example.ui.library.LibraryScreen
 import com.example.ui.library.LibraryViewModel
+import com.example.ui.search.AdultSearchScreen
+import com.example.ui.search.AdultSearchViewModel
 import com.example.ui.search.SearchHistoryDataStore
 import com.example.ui.search.SearchScreen
 import com.example.ui.search.SearchViewModel
@@ -415,12 +419,46 @@ fun MainShell(
                     // 1.0.5 (group F): persistent search history. Without
                     // this the history is session-only (in-memory store).
                     searchHistoryStore = SearchHistoryDataStore(appContext),
+                    // 1.0.23: the shared Animex client for the filter
+                    // sheet (live genre + country lists, WP country
+                    // branch). Same instance Browse uses.
+                    animexApiClient = browseAnimexApiClient,
                   ),
               )
             SearchScreen(
               viewModel = searchViewModel,
               onBackClick = { navController.popBackStack() },
               onOpenAnimeDetails = { anime, sharedKey -> openDetails(anime.id, sharedKey) },
+              // 1.0.23: the adults search entry → the locked adults
+              // search screen (password gate there).
+              onOpenAdultSearch = { navController.navigate(MehrRoutes.ADULT_SEARCH) },
+              sharedTransitionScope = this@SharedTransitionLayout,
+              animatedVisibilityScope = this@composable,
+            )
+          }
+          composable(route = MehrRoutes.ADULT_SEARCH) {
+            // 1.0.23: adults search — its own ViewModel with the SAME
+            // AdultPasswordStore instance as the home section, so the
+            // session unlock is shared: unlocking once unlocks both
+            // for the session, closing the app locks both again.
+            val adultSearchViewModel: AdultSearchViewModel =
+              viewModel(
+                key = "adult_search_vm",
+                factory =
+                  AdultSearchViewModel.Factory(
+                    animeRepository = animeRepository,
+                    adultPasswordStore = adultPasswordStore,
+                  ),
+              )
+            val context = LocalContext.current
+            AdultSearchScreen(
+              viewModel = adultSearchViewModel,
+              onBackClick = { navController.popBackStack() },
+              onOpenAnimeDetails = { anime, sharedKey -> openDetails(anime.id, sharedKey) },
+              onDontKnowPassword = {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/Aminnoo99"))
+                context.startActivity(intent)
+              },
               sharedTransitionScope = this@SharedTransitionLayout,
               animatedVisibilityScope = this@composable,
             )
