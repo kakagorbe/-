@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.domain.model.AnimeCharacter
+import com.example.domain.model.AppThemeMode
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.model.DownloadItem
 import com.example.domain.model.DownloadStatus
@@ -99,9 +100,16 @@ import com.example.ui.home.components.rememberNeonPulseAlpha
 import com.example.ui.home.components.tilt3DCard
 import com.example.ui.home.components.toPersianNumber
 import com.example.ui.home.components.toPersianDigitsString
+import com.example.ui.theme.CutCornerShape
 import com.example.ui.theme.EpisodeCardStyle
 import com.example.ui.theme.LocalMehrColors
+import com.example.ui.theme.LocalMehrThemeMode
 import com.example.ui.theme.LocalMehrThemeStyle
+import com.example.ui.theme.isMangaTheme
+import com.example.ui.theme.isNeonTheme
+import com.example.ui.theme.mangaHardShadow
+import com.example.ui.theme.primaryButtonGlow
+import com.example.ui.theme.primaryButtonShape
 import com.example.ui.theme.themeTexture
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -119,6 +127,13 @@ fun DetailsActionSection(
   showWatchlistButton: Boolean = true,
 ) {
   val mehrColors = LocalMehrColors.current
+  // 1.0.20 (Neon/Manga/Royal): the play button takes the per-theme
+  // shape/glow/shadow — Neon 10px chamfer + cyan glow, Manga 3px
+  // radius + 3px 3px 0 #e62e2e hard shadow + 1.6px #0d0d0d border,
+  // Royal / Emerald Cinema emerald glow. See ThemeOverlays.kt.
+  val themeMode = LocalMehrThemeMode.current
+  val isManga = themeMode == AppThemeMode.MANGA
+  val playShape = primaryButtonShape(themeMode)
 
   Column(
     modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -131,12 +146,19 @@ fun DetailsActionSection(
     ) {
       Button(
         onClick = onPlayClick,
-        shape = RoundedCornerShape(100.dp),
+        shape = playShape,
+        border =
+          if (isManga) BorderStroke(1.6.dp, MaterialTheme.colorScheme.onPrimary)
+          else null,
         modifier =
           Modifier.weight(1.25f)
             .minimumInteractiveComponentSize()
             .heightIn(min = 50.dp)
-            .testTag("details_play_button"),
+            .testTag("details_play_button")
+            .primaryButtonGlow(themeMode, playShape)
+            .then(
+              if (isManga) Modifier.mangaHardShadow(playShape) else Modifier
+            ),
         colors =
           ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
@@ -293,6 +315,7 @@ fun DetailsSeasonTabsRow(
 ) {
   if (seasons.isEmpty()) return
   val pulseAlpha = rememberNeonPulseAlpha(minAlpha = 0.5f, maxAlpha = 0.9f)
+  val isManga = isMangaTheme()
   val seasonRowState = rememberLazyListState()
   val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = seasonRowState)
 
@@ -314,7 +337,13 @@ fun DetailsSeasonTabsRow(
     ) {
       items(items = seasons, key = { it.animeId }) { season ->
         val selected = season.animeId == selectedSeasonAnimeId
-        val pillShape = RoundedCornerShape(100.dp)
+        // 1.0.20: the ACTIVE segment takes the Neon 10px chamfer;
+        // in Manga it takes the 2px 2px 0 #e62e2e hard shadow.
+        // (The shadow must sit BEFORE .clip() below, or the offset
+        // part is clipped away.)
+        val pillShape =
+          if (selected && isNeonTheme()) CutCornerShape(10.dp)
+          else RoundedCornerShape(100.dp)
         val containerColor by
           animateColorAsState(
             targetValue =
@@ -335,6 +364,13 @@ fun DetailsSeasonTabsRow(
         Surface(
           modifier =
             Modifier.minimumInteractiveComponentSize()
+              .then(
+                if (selected && isManga) {
+                  Modifier.mangaHardShadow(pillShape, offset = 2.dp)
+                } else {
+                  Modifier
+                }
+              )
               .clip(pillShape)
               .then(
                 if (selected) {
