@@ -37,6 +37,7 @@ import com.airbnb.lottie.compose.rememberLottieComposition
 import com.example.R
 import com.example.ui.home.components.toPersianDigitsString
 import com.example.ui.theme.LocalMehrColors
+import com.example.ui.theme.glassBackdropBlur
 
 @Composable
 fun MehrLottieEmptyState(
@@ -55,7 +56,12 @@ fun MehrLottieEmptyState(
     )
 
   Surface(
-    modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp)
+        // 1.0.20 (Glass): real 10dp backdrop blur. No-op in other themes.
+        .glassBackdropBlur(shape = RoundedCornerShape(24.dp)),
     shape = RoundedCornerShape(24.dp),
     color = mehrColors.glassSurface,
     border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.45f)),
@@ -130,7 +136,12 @@ fun MehrLottieLoadingBadge(
     )
 
   Surface(
-    modifier = modifier.padding(horizontal = 16.dp).testTag("lottie_loading_badge"),
+    modifier =
+      modifier
+        .padding(horizontal = 16.dp)
+        .testTag("lottie_loading_badge")
+        // 1.0.20 (Glass): real 10dp backdrop blur. No-op in other themes.
+        .glassBackdropBlur(shape = RoundedCornerShape(100.dp)),
     shape = RoundedCornerShape(100.dp),
     color = mehrColors.glassSurface,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
