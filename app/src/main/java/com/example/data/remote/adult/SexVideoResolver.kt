@@ -47,11 +47,16 @@ data class SexVideoFeedPage(
  * ONLY, its latest feed filtered to the site's own "Full Video"
  * cards (see [SexVideoApiClient.fetchFullVideoFeedPage]). No other
  * source ever feeds this list.
+ *
+ * 1.0.42: [brazzers] is the "Brazzers" studio row — FreePornVideos
+ * ONLY, its /networks/brazzers-com/ feed (see
+ * [SexVideoApiClient.fetchBrazzersFeedPage]).
  */
 data class SexVideoHomeFeeds(
   val trending: List<Anime>,
   val newest: List<Anime>,
   val fullVideo: List<Anime> = emptyList(),
+  val brazzers: List<Anime> = emptyList(),
 )
 
 /**
@@ -113,6 +118,7 @@ class SexVideoResolver(
               trending = registerAll(feeds.trending).map { it.toAnime() },
               newest = registerAll(feeds.newest).map { it.toAnime() },
               fullVideo = registerAll(feeds.fullVideo).map { it.toAnime() },
+              brazzers = registerAll(feeds.brazzers).map { it.toAnime() },
             ),
             result.fromCache,
           )
@@ -224,6 +230,29 @@ class SexVideoResolver(
   suspend fun fetchFullVideoFeedPage(page: Int): NetworkResult<SexVideoFeedPage> {
     return try {
       when (val result = apiClient.fetchFullVideoFeedPage(page = page)) {
+        is NetworkResult.Error -> NetworkResult.Error(result.failure)
+        is NetworkResult.Success -> {
+          val items = registerAll(result.data.items)
+          NetworkResult.Success(
+            SexVideoFeedPage(items = items.map { it.toAnime() }, hasMore = result.data.hasMore),
+          )
+        }
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(NetworkFailure.Unknown(e))
+    }
+  }
+
+  /**
+   * 1.0.42: one "Brazzers" studio page for its «مشاهده همه»
+   * section page — FreePornVideos ONLY, its /networks/brazzers-com/
+   * feed. Pages endlessly like the other sex-video sections.
+   */
+  suspend fun fetchBrazzersFeedPage(page: Int): NetworkResult<SexVideoFeedPage> {
+    return try {
+      when (val result = apiClient.fetchBrazzersFeedPage(page = page)) {
         is NetworkResult.Error -> NetworkResult.Error(result.failure)
         is NetworkResult.Success -> {
           val items = registerAll(result.data.items)
