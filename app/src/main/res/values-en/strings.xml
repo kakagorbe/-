@@ -70,6 +70,7 @@
     <string name="home_error_title">Error loading data</string>
     <string name="episode_prefix">Episode</string>
     <string name="genre_all">All</string>
+    <string name="country_all">All countries</string>
     <string name="genre_action">Action</string>
     <string name="genre_romance">Romance</string>
     <string name="genre_fantasy">Fantasy</string>
@@ -269,6 +270,9 @@
     <string name="downloads_empty_subtitle">On any anime details page, tap the download icon next to an episode to start a background download.</string>
     <string name="downloads_started_msg">Download of episode %1$s started.</string>
     <string name="downloads_no_direct_link_msg">No direct download link was found for this episode; you can use the ad-free player instead.</string>
+    <string name="download_send_to_adm">Send to ADM</string>
+    <string name="downloads_sent_to_adm_msg">Sent to ADM</string>
+    <string name="downloads_adm_not_installed_msg">ADM is not installed; downloading in the app instead</string>
     <string name="downloads_status_failed">Download error</string>
     <string name="downloads_section_failed">Failed</string>
     <string name="downloads_delete_confirm_msg">Are you sure you want to delete the download “%1$s”? The downloaded file will be deleted too.</string>
