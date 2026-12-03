@@ -71,7 +71,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -178,16 +177,18 @@ fun ProgressRingBadge(
  * Adds a section header and a horizontal snap-scrolling carousel of 2:3 poster cards
  * with 3D tilt + neon edge highlight.
  *
- * 1.0.26 (Sample 2 — pull ring): optional trailing pull indicator
- * ([endCardLabel] / [onEndCardClick]). Pulling past the end of the row
- * fills a gold progress ring around an arrow; when the ring is complete
- * the arrow turns gold, and releasing opens the section page
+ * 1.0.26c (Sample 2 — pull ring, floating): the pull indicator is a
+ * frameless gold progress ring around an arrow ([onEndCardClick]).
+ * It is invisible until the user pulls past the end of the row — there
+ * is no trailing card in the row — then it floats over the row's
+ * trailing edge (no Surface, border, background or text) and fades in
+ * as the ring fills. Pulling past the end fills the ring; at a full
+ * ring the arrow turns gold and releasing opens the section page
  * ([onEndCardClick]). Releasing early springs the ring back to empty
  * and opens nothing. The gesture only engages when the row is already
- * at its end, so it never fights normal horizontal scrolling. The
- * indicator appears only when both params are non-null; the label is a
- * plain String resolved by the caller (this is a [LazyListScope]
- * extension, not a @Composable, so it never calls stringResource).
+ * at its end, so it never fights normal horizontal scrolling. The same
+ * indicator is used by every home row (normal sections and Adults
+ * feeds) — no per-section variations.
  */
 fun LazyListScope.animePosterCarouselSection(
   sectionKey: String,
@@ -205,10 +206,9 @@ fun LazyListScope.animePosterCarouselSection(
   onItemVisible: ((Anime) -> Unit)? = null,
   onSeeAllClick: (() -> Unit)?,
   onAnimeClick: (Anime, String) -> Unit,
-  // 1.0.26 (Sample 2 — pull ring): optional trailing pull indicator;
-  // [onEndCardClick] fires when a full-ring pull is released (or the
-  // indicator is tapped) and opens the dedicated section page.
-  endCardLabel: String? = null,
+  // 1.0.26c (Sample 2 — pull ring): [onEndCardClick] fires when a
+  // full-ring pull is released (or the floating indicator is tapped)
+  // and opens the dedicated section page. Null = no indicator.
   onEndCardClick: (() -> Unit)? = null,
 ) {
   if (items.isEmpty()) return
@@ -219,13 +219,14 @@ fun LazyListScope.animePosterCarouselSection(
     val rowState = rememberLazyListState()
     val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = rowState)
 
-    // 1.0.26 (Sample 2 — pull ring): pull-to-open state. [pullPx] is the
+    // 1.0.26c (Sample 2 — pull ring): pull-to-open state. [pullPx] is the
     // overscroll distance accumulated while the row is already at its
     // end; the ring fills pullPx / threshold and the arrow turns gold
-    // at 1.0. Normal scrolling never touches it: the connection only
+    // at 1.0. Threshold is 64dp (was 120dp — too far a pull to fill the
+    // ring). Normal scrolling never touches it: the connection only
     // accumulates unconsumed drags while the row cannot scroll forward.
     val density = LocalDensity.current
-    val pullThresholdPx = with(density) { 120.dp.toPx() }
+    val pullThresholdPx = with(density) { 64.dp.toPx() }
     var pullPx by remember { mutableFloatStateOf(0f) }
     val pullProgress = (pullPx / pullThresholdPx).coerceIn(0f, 1f)
     val pullComplete = pullPx >= pullThresholdPx
@@ -280,106 +281,83 @@ fun LazyListScope.animePosterCarouselSection(
         onSeeAllClick = onSeeAllClick,
       )
 
-      LazyRow(
-        state = rowState,
-        flingBehavior = snapFlingBehavior,
-        modifier = Modifier.fillMaxWidth().testTag("${sectionKey}_carousel_row"),
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        items(
-          items = displayed,
-          key = { anime -> "${sectionKey}_item_${anime.id}" },
-        ) { anime ->
-          // LaunchedEffect keyed on the id: fires when this card first
-          // composes (becomes visible) and re-fires only if the id changes.
-          // The ViewModel dedupes, so a recomposition never re-probes.
-          LaunchedEffect(anime.id) { onItemVisible?.invoke(anime) }
-          val sharedKey = "${sectionKey}_poster_${anime.id}"
-          AnimePosterGridCard(
-            anime = anime,
-            showEpisodeBadge = showEpisodeBadge,
-            sharedKey = sharedKey,
-            sharedTransitionScope = sharedTransitionScope,
-            animatedVisibilityScope = animatedVisibilityScope,
-            parallaxOffset = parallaxOffset,
-            onClick = { onAnimeClick(anime, sharedKey) },
-            modifier = Modifier.width(124.dp),
-          )
+      Box(modifier = Modifier.fillMaxWidth()) {
+        LazyRow(
+          state = rowState,
+          flingBehavior = snapFlingBehavior,
+          modifier = Modifier.fillMaxWidth().testTag("${sectionKey}_carousel_row"),
+          contentPadding = PaddingValues(horizontal = 16.dp),
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          items(
+            items = displayed,
+            key = { anime -> "${sectionKey}_item_${anime.id}" },
+          ) { anime ->
+            // LaunchedEffect keyed on the id: fires when this card first
+            // composes (becomes visible) and re-fires only if the id changes.
+            // The ViewModel dedupes, so a recomposition never re-probes.
+            LaunchedEffect(anime.id) { onItemVisible?.invoke(anime) }
+            val sharedKey = "${sectionKey}_poster_${anime.id}"
+            AnimePosterGridCard(
+              anime = anime,
+              showEpisodeBadge = showEpisodeBadge,
+              sharedKey = sharedKey,
+              sharedTransitionScope = sharedTransitionScope,
+              animatedVisibilityScope = animatedVisibilityScope,
+              parallaxOffset = parallaxOffset,
+              onClick = { onAnimeClick(anime, sharedKey) },
+              modifier = Modifier.width(124.dp),
+            )
+          }
         }
 
-        // 1.0.26 (Sample 2 — pull ring): the trailing pull indicator.
-        // The gold ring fills with the overscroll distance; at a full
-        // ring the arrow turns gold and releasing opens the section
-        // page. Tapping the indicator opens it too.
-        val endLabel = endCardLabel
-        val endClick = onEndCardClick
-        if (endLabel != null && endClick != null) {
-          item(key = "${sectionKey}_see_more") {
-            val endCardShape = LocalMehrThemeStyle.current.posterShape
-            val gold = LocalMehrColors.current.goldAccent
-            Surface(
-              modifier =
-                Modifier.width(124.dp)
-                  .aspectRatio(2f / 3f)
-                  .clickable(onClick = endClick)
-                  .testTag("${sectionKey}_see_more_card"),
-              shape = endCardShape,
-              color = MaterialTheme.colorScheme.surfaceContainerLow,
-              border =
-                BorderStroke(
-                  1.dp,
-                  MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                ),
-            ) {
-              Column(
-                modifier = Modifier.fillMaxSize().padding(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-              ) {
-                Box(
-                  modifier = Modifier.size(76.dp),
-                  contentAlignment = Alignment.Center,
-                ) {
-                  Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawArc(
-                      color = gold.copy(alpha = 0.25f),
-                      startAngle = -90f,
-                      sweepAngle = 360f,
-                      useCenter = false,
-                      style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round),
-                    )
-                    if (pullProgress > 0f) {
-                      drawArc(
-                        color = gold,
-                        startAngle = -90f,
-                        sweepAngle = 360f * pullProgress,
-                        useCenter = false,
-                        style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round),
-                      )
-                    }
-                  }
-                  Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                    contentDescription = null,
-                    tint = if (pullComplete) gold else MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(30.dp),
-                  )
+        // 1.0.26c (Sample 2 — pull ring, floating): NO trailing card in
+        // the row — the indicator is invisible until the user pulls past
+        // the end, then floats over the row's trailing edge with no
+        // Surface, border, background or text. Same gold ring + arrow in
+        // every home row (normal sections and Adults feeds); tapping it
+        // opens the section page too.
+        if (pullPx > 0f && onEndCardClick != null) {
+          val gold = LocalMehrColors.current.goldAccent
+          Box(
+            modifier =
+              Modifier.align(Alignment.CenterEnd)
+                .padding(end = 8.dp)
+                .size(64.dp)
+                .graphicsLayer {
+                  alpha = pullProgress.coerceIn(0.2f, 1f)
+                  val scale = 0.85f + 0.15f * pullProgress
+                  scaleX = scale
+                  scaleY = scale
                 }
-                Spacer(modifier = Modifier.size(8.dp))
-                Text(
-                  text = endLabel,
-                  style =
-                    MaterialTheme.typography.titleSmall.copy(
-                      fontWeight = FontWeight.Bold
-                    ),
-                  color = MaterialTheme.colorScheme.primary,
-                  textAlign = TextAlign.Center,
-                  maxLines = 2,
-                  overflow = TextOverflow.Ellipsis,
+                .clickable { endClickState.value?.invoke() }
+                .testTag("${sectionKey}_pull_indicator"),
+            contentAlignment = Alignment.Center,
+          ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+              drawArc(
+                color = gold.copy(alpha = 0.25f),
+                startAngle = -90f,
+                sweepAngle = 360f,
+                useCenter = false,
+                style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round),
+              )
+              if (pullProgress > 0f) {
+                drawArc(
+                  color = gold,
+                  startAngle = -90f,
+                  sweepAngle = 360f * pullProgress,
+                  useCenter = false,
+                  style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round),
                 )
               }
             }
+            Icon(
+              imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+              contentDescription = null,
+              tint = if (pullComplete) gold else MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(28.dp),
+            )
           }
         }
       }
