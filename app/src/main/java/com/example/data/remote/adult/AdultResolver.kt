@@ -231,9 +231,56 @@ class AdultResolver(
         is NetworkResult.Error -> NetworkResult.Error(result.failure)
         is NetworkResult.Success ->
           NetworkResult.Success(
-            SexVideoSearchOutcome(results = result.data.results),
+            SexVideoSearchOutcome(results = result.data.results, hasMore = result.data.hasMore),
           )
       }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(NetworkFailure.Unknown(e))
+    }
+  }
+
+  /**
+   * 1.0.36: one further sex-video search page (page 2+). Same
+   * query + filters as [searchSexVideo]; the caller pages on while
+   * [SexVideoSearchOutcome.hasMore] is true.
+   */
+  suspend fun searchSexVideoPage(
+    query: String,
+    genres: Set<String>,
+    countries: Set<String>,
+    page: Int,
+  ): NetworkResult<SexVideoSearchOutcome> {
+    return try {
+      val resolver = sexVideo
+        ?: return NetworkResult.Error(NetworkFailure.SourceUnavailable())
+      when (val result = resolver.searchPage(query, genres, countries, page)) {
+        is NetworkResult.Error -> NetworkResult.Error(result.failure)
+        is NetworkResult.Success ->
+          NetworkResult.Success(
+            SexVideoSearchOutcome(results = result.data.results, hasMore = result.data.hasMore),
+          )
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(NetworkFailure.Unknown(e))
+    }
+  }
+
+  /**
+   * 1.0.36: one sex-video feed page for a «مشاهده همه» section
+   * page — [trending] picks most-viewed, otherwise newest-first.
+   */
+  suspend fun fetchSexVideoFeedPage(
+    trending: Boolean,
+    page: Int,
+  ): NetworkResult<SexVideoFeedPage> {
+    return try {
+      val resolver = sexVideo
+        ?: return NetworkResult.Error(NetworkFailure.SourceUnavailable())
+      resolver.fetchFeedPage(trending, page)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
