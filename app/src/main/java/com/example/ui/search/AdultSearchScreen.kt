@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+
 package com.example.ui.search
 
 import androidx.compose.animation.AnimatedVisibilityScope
