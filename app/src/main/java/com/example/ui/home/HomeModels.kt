@@ -57,6 +57,20 @@ data class AnimeGenreOption(
 }
 
 /**
+ * One country chip (1.0.15).
+ *
+ * [id] is the animex WordPress `country` term id (e.g. 68 = ژاپن) — it is
+ * what goes into the server-side `?country=` filter; [name] is the
+ * Persian name exactly as the source taxonomy spells it. The list comes
+ * from the source itself (`AnimexApiClient.fetchCountries`), never from
+ * a hardcoded guess list; until it lands there is no country row at all.
+ */
+data class AnimeCountryOption(
+  val id: Int,
+  val name: String,
+)
+
+/**
  * 1.0.5: one "next up" entry — the episode after the last watched one
  * of a started anime. Derived from continue-watching + episode count
  * (see [buildNextUpItems]); it carries no progress of its own, only
