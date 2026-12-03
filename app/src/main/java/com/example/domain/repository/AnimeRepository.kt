@@ -53,6 +53,10 @@ interface AnimeRepository {
     // feed filtered to the site's own "Full Video" cards. Empty when
     // that feed returns nothing — the row hides like the others.
     val sexVideoFullVideo: List<Anime> = emptyList(),
+    // 1.0.42: "Brazzers" studio row — FreePornVideos ONLY, its
+    // /networks/brazzers-com/ feed. Empty when that feed returns
+    // nothing — the row hides like the others.
+    val sexVideoBrazzers: List<Anime> = emptyList(),
   )
 
   /**
@@ -118,6 +122,15 @@ interface AnimeRepository {
    * [getSexVideoFeedPage].
    */
   suspend fun getSexVideoFullVideoFeedPage(
+    page: Int,
+  ): NetworkResult<com.example.data.remote.adult.SexVideoFeedPage>
+
+  /**
+   * 1.0.42: one "Brazzers" studio feed page for its «مشاهده همه»
+   * section page — FreePornVideos ONLY, its /networks/brazzers-com/
+   * feed. Pages endlessly like [getSexVideoFeedPage].
+   */
+  suspend fun getSexVideoBrazzersFeedPage(
     page: Int,
   ): NetworkResult<com.example.data.remote.adult.SexVideoFeedPage>
 
