@@ -1,0 +1,160 @@
+package com.example.ui.home.components
+
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.domain.model.Anime
+import com.example.ui.home.AdultsStatus
+import com.example.ui.home.HomeUiState
+import com.example.ui.theme.LocalMehrColors
+
+/**
+ * 1.0.17: the adults section at the end of the home feed. Manual-only
+ * and password-gated: it never auto-loads with the normal feeds, and
+ * the lists stay hidden until the password gate unlocks them.
+ *
+ * A [LazyListScope] extension (like [animePosterCarouselSection]) so it
+ * can add its rows straight into the home LazyColumn. The password
+ * dialog is rendered directly in the LazyColumn content scope — it is
+ * a window, not a list row, so scrolling never dismisses it.
+ */
+@Composable
+fun LazyListScope.AdultsHomeSection(
+  state: HomeUiState,
+  onRefreshClick: () -> Unit,
+  onPasswordEntered: (String, String?) -> Unit,
+  onPasswordDismissed: () -> Unit,
+  onForgotPassword: () -> Unit,
+  onOpenAnimeDetails: (Anime, String) -> Unit,
+  parallaxOffset: ParallaxOffset = ParallaxOffset(),
+  sharedTransitionScope: SharedTransitionScope? = null,
+  animatedVisibilityScope: AnimatedVisibilityScope? = null,
+) {
+  item(key = "adults_header") {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Box(modifier = Modifier.weight(1f)) {
+        HomeSectionHeader(
+          title = stringResource(R.string.section_adults),
+          showSeeAll = false,
+        )
+      }
+      IconButton(
+        onClick = onRefreshClick,
+        modifier = Modifier.minimumInteractiveComponentSize().testTag("adults_refresh"),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Refresh,
+          contentDescription = stringResource(R.string.adults_refresh),
+        )
+      }
+    }
+  }
+
+  when (state.adultsStatus) {
+    AdultsStatus.IDLE -> {
+      item(key = "adults_hint") {
+        Text(
+          text = stringResource(R.string.adults_hint_idle),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        )
+      }
+    }
+    AdultsStatus.CHECKING -> {
+      item(key = "adults_checking") {
+        Box(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+          contentAlignment = Alignment.CenterStart,
+        ) {
+          CircularProgressIndicator(modifier = Modifier.size(24.dp))
+        }
+      }
+    }
+    AdultsStatus.UNREACHABLE -> {
+      item(key = "adults_unreachable") {
+        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+          Surface(
+            shape = RoundedCornerShape(100.dp),
+            color = LocalMehrColors.current.goldAccent.copy(alpha = 0.12f),
+            border =
+              BorderStroke(
+                width = 1.dp,
+                color = LocalMehrColors.current.goldAccent.copy(alpha = 0.5f),
+              ),
+          ) {
+            Text(
+              text = stringResource(R.string.adults_vpn_message),
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onBackground,
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+          }
+        }
+      }
+    }
+    AdultsStatus.UNLOCKED -> {
+      animePosterCarouselSection(
+        sectionKey = "adults_trending",
+        title = stringResource(R.string.section_adults),
+        items = state.adultsTrending,
+        maxItems = 14,
+        showEpisodeBadge = false,
+        parallaxOffset = parallaxOffset,
+        sharedTransitionScope = sharedTransitionScope,
+        animatedVisibilityScope = animatedVisibilityScope,
+        onSeeAllClick = null,
+        onAnimeClick = onOpenAnimeDetails,
+      )
+      animePosterCarouselSection(
+        sectionKey = "adults_newest",
+        title = stringResource(R.string.adults_newest),
+        items = state.adultsNewest,
+        maxItems = 14,
+        showEpisodeBadge = false,
+        parallaxOffset = parallaxOffset,
+        sharedTransitionScope = sharedTransitionScope,
+        animatedVisibilityScope = animatedVisibilityScope,
+        onSeeAllClick = null,
+        onAnimeClick = onOpenAnimeDetails,
+      )
+    }
+  }
+
+  val dialog = state.adultsPasswordDialog
+  if (dialog != null) {
+    AdultsPasswordDialog(
+      mode = dialog,
+      error = state.adultsPasswordError,
+      onConfirm = onPasswordEntered,
+      onDismiss = onPasswordDismissed,
+      onForgotPassword = onForgotPassword,
+    )
+  }
+}
