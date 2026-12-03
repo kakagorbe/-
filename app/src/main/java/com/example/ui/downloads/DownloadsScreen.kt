@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
@@ -39,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +59,8 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.domain.model.DownloadExportFailure
+import com.example.domain.model.DownloadExportResult
 import com.example.domain.model.DownloadItem
 import com.example.domain.model.DownloadStatus
 import com.example.ui.components.MehrLottieEmptyState
@@ -79,6 +83,7 @@ fun DownloadsScreen(
 ) {
   val context = LocalContext.current
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  val exportingIds by viewModel.exportingIds.collectAsStateWithLifecycle()
   val toastState = rememberMehrToastState()
   val missingFileMsg = stringResource(R.string.downloads_file_missing_msg)
   val clearedMsg = stringResource(R.string.settings_msg_downloads_cleared)
@@ -87,6 +92,30 @@ fun DownloadsScreen(
   var showClearAllDialog by remember { mutableStateOf(false) }
   var pendingDeleteItem by remember { mutableStateOf<DownloadItem?>(null) }
   var missingFileItem by remember { mutableStateOf<DownloadItem?>(null) }
+
+  // 1.0.18: "Save to phone" outcomes arrive here as one-shot events and
+  // show as toasts — saved (with the file name) or a short reason.
+  LaunchedEffect(Unit) {
+    viewModel.exportEvents.collect { event ->
+      val message =
+        when (val result = event.result) {
+          is DownloadExportResult.Saved ->
+            context.getString(R.string.downloads_export_saved, result.fileName)
+          is DownloadExportResult.Failed ->
+            context.getString(
+              when (result.reason) {
+                DownloadExportFailure.SOURCE_MISSING ->
+                  R.string.downloads_export_failed_source
+                DownloadExportFailure.DESTINATION_UNAVAILABLE ->
+                  R.string.downloads_export_failed_destination
+                DownloadExportFailure.COPY_FAILED ->
+                  R.string.downloads_export_failed_generic
+              }
+            )
+        }
+      toastState.show(message)
+    }
+  }
 
   fun playDownloadedItem(item: DownloadItem) {
     val file = item.localFilePath?.let(::File)?.takeIf { it.exists() }
@@ -231,6 +260,8 @@ fun DownloadsScreen(
               onResume = { viewModel.resumeDownload(item.id) },
               onDelete = { pendingDeleteItem = item },
               onPlayCompleted = { playDownloadedItem(item) },
+              onExport = { viewModel.exportDownload(item.id) },
+              isExporting = item.id in exportingIds,
             )
           }
         }
@@ -249,6 +280,8 @@ fun DownloadsScreen(
               onResume = { viewModel.resumeDownload(item.id) },
               onDelete = { pendingDeleteItem = item },
               onPlayCompleted = { playDownloadedItem(item) },
+              onExport = { viewModel.exportDownload(item.id) },
+              isExporting = item.id in exportingIds,
             )
           }
         }
@@ -267,6 +300,8 @@ fun DownloadsScreen(
               onResume = { viewModel.resumeDownload(item.id) },
               onDelete = { pendingDeleteItem = item },
               onPlayCompleted = { playDownloadedItem(item) },
+              onExport = { viewModel.exportDownload(item.id) },
+              isExporting = item.id in exportingIds,
             )
           }
         }
@@ -285,6 +320,8 @@ fun DownloadsScreen(
               onResume = { viewModel.resumeDownload(item.id) },
               onDelete = { pendingDeleteItem = item },
               onPlayCompleted = { playDownloadedItem(item) },
+              onExport = { viewModel.exportDownload(item.id) },
+              isExporting = item.id in exportingIds,
             )
           }
         }
@@ -465,6 +502,8 @@ private fun DownloadItemCard(
   onResume: () -> Unit,
   onDelete: () -> Unit,
   onPlayCompleted: () -> Unit,
+  onExport: () -> Unit,
+  isExporting: Boolean,
   modifier: Modifier = Modifier,
 ) {
   val mehrColors = LocalMehrColors.current
@@ -679,6 +718,39 @@ private fun DownloadItemCard(
                   imageVector = Icons.Rounded.PlayArrow,
                   contentDescription = stringResource(R.string.cd_play_downloaded),
                   tint = MaterialTheme.colorScheme.onPrimary,
+                )
+              }
+            }
+          }
+        }
+
+        // 1.0.18: "Save to phone" — copies the finished file to the public
+        // Downloads folder (local byte copy, never overwrites). Only on
+        // completed rows whose file is still there; while a copy runs the
+        // button shows a spinner and ignores taps.
+        if (isCompleted && !item.localFilePath.isNullOrBlank()) {
+          Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+          ) {
+            IconButton(
+              onClick = onExport,
+              enabled = !isExporting,
+              modifier =
+                Modifier.minimumInteractiveComponentSize()
+                  .testTag("download_export_${item.id}"),
+            ) {
+              if (isExporting) {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(18.dp),
+                  strokeWidth = 2.dp,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              } else {
+                Icon(
+                  imageVector = Icons.Outlined.FileDownload,
+                  contentDescription = stringResource(R.string.downloads_export_save_to_phone),
+                  tint = MaterialTheme.colorScheme.primary,
                 )
               }
             }
