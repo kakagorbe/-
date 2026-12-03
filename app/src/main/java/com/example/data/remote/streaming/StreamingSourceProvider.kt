@@ -496,6 +496,9 @@ class StreamingFallbackResolver(
       is NetworkFailure.RateLimited -> REASON_RATE_LIMITED
       is NetworkFailure.ParsingError -> REASON_PARSING
       is NetworkFailure.SourceUnavailable -> REASON_NOT_FOUND
+      // 1.0.28: every source was tried and none had this title — the
+      // same "no link for this episode" reason as NotFound.
+      is NetworkFailure.NotAvailableInAnySource -> REASON_NOT_FOUND
       is NetworkFailure.GraphQLError -> REASON_UNKNOWN
       is NetworkFailure.Unknown -> REASON_UNKNOWN
     }
