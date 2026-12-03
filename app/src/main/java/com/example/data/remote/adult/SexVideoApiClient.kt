@@ -85,6 +85,13 @@ import org.jsoup.Jsoup
  * parse time. Single "Auto" MP4s of unknown height (Eporner gvideo,
  * like WatchHentai's single MP4) pass through, as before.
  *
+ * 1.0.36: endless paging — every source's page param verified live
+ * 2026-12-04 (page 1 vs 2, zero overlap except one shared sticky
+ * card on XVideos lists): Pornhub/RedTube/Eporner `page=` (1-based),
+ * XVideos search `p=` (0-based) + `/new/<n>/`, XNXX
+ * `/search/<q>/<0-based>/`, xHamster search `?page=` + newest
+ * `/newest/<n>/` (`?page=` is ignored on /newest).
+ *
  * Every suspend function returns a [NetworkResult] and never throws,
  * except for coroutine cancellation, which is rethrown.
  */
@@ -133,6 +140,22 @@ data class SexVideoFeeds(
   val newest: List<SexVideoItem>,
 )
 
+/**
+ * One page of sex-video results (1.0.36: search + feed pages page
+ * endlessly instead of stopping at a cap). [hasMore] is true while
+ * at least one source's RAW page is non-empty — it may have more
+ * pages. A page where every source comes back empty ends the paging:
+ * servers return consecutive pages, so an empty page means the
+ * source is exhausted, never a gap before more results. It is judged
+ * on the raw pages, never on the client-filtered ones: the
+ * genre/country re-check can shrink a page to nothing while later
+ * pages still match.
+ */
+data class SexVideoPage(
+  val items: List<SexVideoItem>,
+  val hasMore: Boolean,
+)
+
 class SexVideoApiClient(
   private val okHttpClient: OkHttpClient,
 ) {
@@ -165,21 +188,29 @@ class SexVideoApiClient(
    * catalog); non-blank query -> round-robin over the per-source
    * relevance orders (cross-source view counts are not comparable:
    * Pornhub counts hundreds of millions, RedTube thousands).
+   *
+   * 1.0.36: [page] is 1-based and shared by all six sources (each
+   * maps it to its own convention — Pornhub/RedTube/Eporner take it
+   * as-is, XVideos/XNXX take page-1, xHamster search takes `?page=`).
+   * The old 150-result cap is gone: the caller pages on while
+   * [SexVideoPage.hasMore] is true. Each page is merged on its own,
+   * so a blank-query page is views-sorted within itself.
    */
   suspend fun searchSexVideos(
     query: String,
     genres: Set<String>,
     countries: Set<String>,
-  ): NetworkResult<List<SexVideoItem>> {
+    page: Int = 1,
+  ): NetworkResult<SexVideoPage> {
     return try {
       val trimmedQuery = query.trim()
       val genreList = genres.mapNotNull { SexVideoGenres.GENRE_BY_KEY[it] }
-      val perSource =
+      val rawPerSource =
         coroutineScope {
           SexVideoSource.entries.map { source ->
             async {
               try {
-                searchOneSource(source, trimmedQuery, genreList, countries)
+                searchOneSource(source, trimmedQuery, genreList, countries, page)
               } catch (e: CancellationException) {
                 throw e
               } catch (_: Exception) {
@@ -188,6 +219,12 @@ class SexVideoApiClient(
             }
           }.awaitAll()
         }
+      // 1.0.36: hasMore is judged on the RAW pages (see SexVideoPage).
+      val hasMore = rawPerSource.any { it.isNotEmpty() }
+      val perSource =
+        rawPerSource.mapIndexed { index, raw ->
+          filterSearchResults(SexVideoSource.entries[index], raw, genreList, countries)
+        }
       val merged =
         if (trimmedQuery.isBlank()) {
           perSource.flatten().distinctBy { it.pageUrl }
@@ -195,7 +232,7 @@ class SexVideoApiClient(
         } else {
           roundRobinMerge(perSource)
         }
-      NetworkResult.Success(merged.take(MAX_SEARCH_RESULTS))
+      NetworkResult.Success(SexVideoPage(items = merged, hasMore = hasMore))
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -256,6 +293,60 @@ class SexVideoApiClient(
   }
 
   /**
+   * One feed page for a «مشاهده همه» section page (1.0.36: the
+   * sex-video section pages page endlessly instead of slicing one
+   * fetched list). [trending] picks the most-viewed derivation,
+   * otherwise newest-first. Same source sets and merge rules as
+   * [fetchFeeds] (XNXX stays search-only — no browse page); only
+   * the pages its kind needs are fetched. [SexVideoPage.hasMore]
+   * is true while any source's raw page is non-empty.
+   */
+  suspend fun fetchFeedPage(trending: Boolean, page: Int): NetworkResult<SexVideoPage> {
+    return try {
+      val rawLists =
+        coroutineScope {
+          val jobs =
+            if (trending) {
+              listOf(
+                async { runCatching { pornhubFeed(orderingMostViewed = true, page) }.getOrDefault(emptyList()) },
+                async { runCatching { redTubeFeed(page) }.getOrDefault(emptyList()) },
+                async { runCatching { epornerFeed(page) }.getOrDefault(emptyList()) },
+                async { runCatching { xHamsterNewest(page) }.getOrDefault(emptyList()) },
+              )
+            } else {
+              listOf(
+                async { runCatching { pornhubFeed(orderingMostViewed = false, page) }.getOrDefault(emptyList()) },
+                async { runCatching { redTubeFeed(page) }.getOrDefault(emptyList()) },
+                async { runCatching { epornerFeed(page) }.getOrDefault(emptyList()) },
+                async { runCatching { xVideosNew(page) }.getOrDefault(emptyList()) },
+                async { runCatching { xHamsterNewest(page) }.getOrDefault(emptyList()) },
+              )
+            }
+          jobs.awaitAll()
+        }
+      val hasMore = rawLists.any { it.isNotEmpty() }
+      val merged =
+        if (trending) {
+          roundRobinMerge(rawLists.map { it.sortedByDescending { item -> item.views } })
+        } else {
+          roundRobinMerge(
+            rawLists.map { list ->
+              list.sortedWith(
+                compareByDescending<SexVideoItem> { it.publishedAtUnix ?: Long.MIN_VALUE }
+                  .thenByDescending { it.views },
+              )
+            },
+          )
+        }
+      NetworkResult.Success(SexVideoPage(items = merged, hasMore = hasMore))
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(mapFailure(e))
+    }
+  }
+
+  /**
    * Direct playable links for one video, from its own page.
    * MP4s first (downloadable), HLS after (playback-only). Empty when
    * the page carries no playable link at all.
@@ -292,23 +383,36 @@ class SexVideoApiClient(
     query: String,
     genres: List<SexVideoGenre>,
     countries: Set<String>,
+    page: Int = 1,
   ): List<SexVideoItem> {
     // The keyword every source searches: the typed query + the country
     // terms (text search matches tags/titles on all six sources).
     val keyword = (listOf(query) + countries.sorted()).filter { it.isNotBlank() }.joinToString(" ").trim()
-    val raw =
-      when (source) {
-        SexVideoSource.PORNHUB -> pornhubSearch(keyword, genres.firstOrNull()?.pornhubCategory)
-        SexVideoSource.REDTUBE -> redTubeSearch(keyword, genres.firstOrNull()?.redTubeTag)
-        SexVideoSource.EPORNER -> epornerSearch(keyword)
-        SexVideoSource.XVIDEOS -> xVideosSearch(keyword, genres.firstOrNull())
-        SexVideoSource.XNXX -> xNxxSearch(keyword, genres.firstOrNull())
-        SexVideoSource.XHAMSTER -> xHamsterSearch(keyword, genres.firstOrNull())
-      }
-    // Client-side re-check where the source returns tags: every
-    // selected genre must be carried, every selected country mentioned.
-    // Scrape sources return no tags, so the keyword search IS their
-    // filter and there is nothing to re-check.
+    // 1.0.36: the RAW page — the caller applies the client-side
+    // re-check ([filterSearchResults]) and judges hasMore on the raw
+    // page, so a filtered-empty page never ends the paging early.
+    return when (source) {
+      SexVideoSource.PORNHUB -> pornhubSearch(keyword, genres.firstOrNull()?.pornhubCategory, page)
+      SexVideoSource.REDTUBE -> redTubeSearch(keyword, genres.firstOrNull()?.redTubeTag, page)
+      SexVideoSource.EPORNER -> epornerSearch(keyword, page)
+      SexVideoSource.XVIDEOS -> xVideosSearch(keyword, genres.firstOrNull(), page)
+      SexVideoSource.XNXX -> xNxxSearch(keyword, genres.firstOrNull(), page)
+      SexVideoSource.XHAMSTER -> xHamsterSearch(keyword, genres.firstOrNull(), page)
+    }
+  }
+
+  /**
+   * Client-side re-check where the source returns tags: every
+   * selected genre must be carried, every selected country mentioned.
+   * Scrape sources return no tags, so the keyword search IS their
+   * filter and there is nothing to re-check.
+   */
+  private fun filterSearchResults(
+    source: SexVideoSource,
+    raw: List<SexVideoItem>,
+    genres: List<SexVideoGenre>,
+    countries: Set<String>,
+  ): List<SexVideoItem> {
     if (genres.isEmpty() && countries.isEmpty()) return raw
     return raw.filter { item ->
       val tags = item.tags
@@ -359,6 +463,7 @@ class SexVideoApiClient(
   private suspend fun pornhubSearch(
     keyword: String,
     category: String?,
+    page: Int = 1,
   ): List<SexVideoItem> {
     val url =
       buildString {
@@ -368,13 +473,17 @@ class SexVideoApiClient(
           append("&category=")
           append(encode(category))
         }
+        // 1.0.36: 1-based page — verified live 2026-12-04 (page 1 vs
+        // 2: 30 vs 30 videos, zero overlap).
+        append("&page=")
+        append(page.coerceAtLeast(1))
       }
     return parsePornhubVideos(fetchText(url))
   }
 
-  private suspend fun pornhubFeed(orderingMostViewed: Boolean): List<SexVideoItem> {
+  private suspend fun pornhubFeed(orderingMostViewed: Boolean, page: Int = 1): List<SexVideoItem> {
     val ordering = if (orderingMostViewed) "mostviewed" else "newest"
-    val url = "https://www.pornhub.com/webmasters/search?search=&ordering=$ordering"
+    val url = "https://www.pornhub.com/webmasters/search?search=&ordering=$ordering&page=${page.coerceAtLeast(1)}"
     return parsePornhubVideos(fetchText(url))
   }
 
@@ -466,6 +575,7 @@ class SexVideoApiClient(
   private suspend fun redTubeSearch(
     keyword: String,
     tag: String?,
+    page: Int = 1,
   ): List<SexVideoItem> {
     val url =
       buildString {
@@ -475,13 +585,16 @@ class SexVideoApiClient(
           append("&tags[]=")
           append(encode(tag))
         }
-        append("&output=json&page=1")
+        // 1.0.36: 1-based page — verified live 2026-12-04 (page 1 vs
+        // 2: 20 vs 20 videos, zero overlap).
+        append("&output=json&page=")
+        append(page.coerceAtLeast(1))
       }
     return parseRedTubeVideos(fetchText(url))
   }
 
-  private suspend fun redTubeFeed(): List<SexVideoItem> {
-    val url = "https://api.redtube.com/?data=redtube.Videos.searchVideos&search=&output=json&page=1"
+  private suspend fun redTubeFeed(page: Int = 1): List<SexVideoItem> {
+    val url = "https://api.redtube.com/?data=redtube.Videos.searchVideos&search=&output=json&page=${page.coerceAtLeast(1)}"
     return parseRedTubeVideos(fetchText(url))
   }
 
@@ -549,16 +662,18 @@ class SexVideoApiClient(
   // Eporner (JSON API v2)
   // ------------------------------------------------------------------
 
-  private suspend fun epornerSearch(keyword: String): List<SexVideoItem> {
+  private suspend fun epornerSearch(keyword: String, page: Int = 1): List<SexVideoItem> {
+    // 1.0.36: 1-based page — verified live 2026-12-04 (page 1 vs 2:
+    // 5 vs 5 videos at per_page=5, zero overlap).
     val url =
       "https://www.eporner.com/api/v2/video/search/?query=" + encode(keyword) +
-        "&per_page=20&page=1&thumbsize=big&order=latest&gay=0&lq=0&format=json"
+        "&per_page=20&page=${page.coerceAtLeast(1)}&thumbsize=big&order=latest&gay=0&lq=0&format=json"
     return parseEpornerVideos(fetchText(url))
   }
 
-  private suspend fun epornerFeed(): List<SexVideoItem> {
+  private suspend fun epornerFeed(page: Int = 1): List<SexVideoItem> {
     val url =
-      "https://www.eporner.com/api/v2/video/search/?query=&per_page=20&page=1" +
+      "https://www.eporner.com/api/v2/video/search/?query=&per_page=20&page=${page.coerceAtLeast(1)}" +
         "&thumbsize=big&order=latest&gay=0&lq=0&format=json"
     return parseEpornerVideos(fetchText(url))
   }
@@ -646,22 +761,30 @@ class SexVideoApiClient(
   private suspend fun xVideosSearch(
     keyword: String,
     genre: SexVideoGenre?,
+    page: Int = 1,
   ): List<SexVideoItem> {
     val q = (listOf(keyword) + listOfNotNull(genre?.key)).filter { it.isNotBlank() }.joinToString(" ").trim()
-    val url = "https://www.xvideos.com/?k=" + encode(q)
+    // 1.0.36: 0-based `p` — verified live 2026-12-04 (p=0 vs p=1:
+    // 28 vs 28 cards, 1 shared sticky card, deduped by pageUrl).
+    val url = "https://www.xvideos.com/?k=" + encode(q) + "&p=${(page - 1).coerceAtLeast(0)}"
     return parseXVideosCards(fetchText(url), SexVideoSource.XVIDEOS)
   }
 
-  private suspend fun xVideosNew(): List<SexVideoItem> {
-    return parseXVideosCards(fetchText("https://www.xvideos.com/new/1/"), SexVideoSource.XVIDEOS)
+  private suspend fun xVideosNew(page: Int = 1): List<SexVideoItem> {
+    // 1.0.36: /new/<1-based>/ — verified live 2026-12-04 (/new/1/
+    // vs /new/2/: 28 vs 28 cards, 1 shared sticky card).
+    return parseXVideosCards(fetchText("https://www.xvideos.com/new/${page.coerceAtLeast(1)}/"), SexVideoSource.XVIDEOS)
   }
 
   private suspend fun xNxxSearch(
     keyword: String,
     genre: SexVideoGenre?,
+    page: Int = 1,
   ): List<SexVideoItem> {
     val q = (listOf(keyword) + listOfNotNull(genre?.key)).filter { it.isNotBlank() }.joinToString(" ").trim()
-    val url = "https://www.xnxx.com/search/" + encode(q) + "/0/"
+    // 1.0.36: 0-based page segment — verified live 2026-12-04
+    // (/0/ vs /1/: 36 vs 36 cards, zero overlap).
+    val url = "https://www.xnxx.com/search/" + encode(q) + "/${(page - 1).coerceAtLeast(0)}/"
     return parseXVideosCards(fetchText(url), SexVideoSource.XNXX)
   }
 
@@ -735,14 +858,25 @@ class SexVideoApiClient(
   private suspend fun xHamsterSearch(
     keyword: String,
     genre: SexVideoGenre?,
+    page: Int = 1,
   ): List<SexVideoItem> {
     val q = (listOf(keyword) + listOfNotNull(genre?.key)).filter { it.isNotBlank() }.joinToString(" ").trim()
-    val url = "https://xhamster.com/search/" + encode(q)
+    // 1.0.36: `?page=` (1-based) — verified live 2026-12-04
+    // (pageLinkTemplate `?page={#}`; page 1 vs 2: 46 vs 46 videos,
+    // zero overlap).
+    val url = "https://xhamster.com/search/" + encode(q) + "?page=${page.coerceAtLeast(1)}"
     return parseXHamsterObjects(fetchText(url))
   }
 
-  private suspend fun xHamsterNewest(): List<SexVideoItem> {
-    return parseXHamsterObjects(fetchText("https://xhamster.com/newest"))
+  private suspend fun xHamsterNewest(page: Int = 1): List<SexVideoItem> {
+    // 1.0.36: /newest/<1-based>/ — verified live 2026-12-04
+    // (pageLinkTemplate `/newest/{#}`; page 1 vs /2: 46 vs 46
+    // videos, zero overlap; `?page=` is IGNORED here, so the
+    // segment form is the only one that pages).
+    val url =
+      if (page <= 1) "https://xhamster.com/newest"
+      else "https://xhamster.com/newest/${page.coerceAtLeast(1)}"
+    return parseXHamsterObjects(fetchText(url))
   }
 
   /**
@@ -984,7 +1118,8 @@ class SexVideoApiClient(
     // App-wide adult cap (same as Hanime/HentaiMama): nothing above
     // 720p is ever offered.
     const val MAX_ADULT_HEIGHT = 720
-    const val MAX_SEARCH_RESULTS = 150
+    // 1.0.36: the old 150-result search cap is gone — search pages
+    // endlessly while SexVideoPage.hasMore is true.
     const val FEED_SIZE = 30
   }
 }
