@@ -74,9 +74,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.annotation.StringRes
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.domain.model.AnimeCharacter
@@ -87,6 +89,7 @@ import com.example.domain.model.DownloadStatus
 import com.example.domain.model.Episode
 import com.example.domain.model.NextAiringInfo
 import com.example.domain.model.RelatedAnime
+import com.example.ui.details.DetailsRelatedTab
 import com.example.domain.model.WatchlistStatus
 import com.example.domain.repository.EpisodeProgress
 import com.example.ui.components.MehrLottieLoadingBadge
@@ -1242,11 +1245,75 @@ fun DetailsContinueBanner(
   }
 }
 
+/**
+ * 1.0.34: the Related/Similar segmented switch above the card row —
+ * two pills in one row ("مرتبط‌ها" | "پیشنهادی شبیه"), same pill style
+ * as the season chips (primary background when selected). Both tabs
+ * are always shown once the section is visible, even when one tab's
+ * list is empty — tapping it shows the honest empty line, never a
+ * fake list.
+ */
+@Composable
+fun DetailsRelatedTabSwitch(
+  selected: DetailsRelatedTab,
+  onSelect: (DetailsRelatedTab) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Row(
+    modifier = modifier,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    for (tab in DetailsRelatedTab.entries) {
+      val isSelected = tab == selected
+      val containerColor by
+        animateColorAsState(
+          targetValue =
+            if (isSelected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.surfaceContainerLow,
+          animationSpec = spring(),
+          label = "related_tab_bg",
+        )
+      val textColor by
+        animateColorAsState(
+          targetValue =
+            if (isSelected) MaterialTheme.colorScheme.onPrimary
+            else MaterialTheme.colorScheme.onSurface,
+          animationSpec = spring(),
+          label = "related_tab_text",
+        )
+      Surface(
+        onClick = { onSelect(tab) },
+        shape = RoundedCornerShape(100.dp),
+        color = containerColor,
+        modifier =
+          Modifier.weight(1f)
+            .testTag("details_related_tab_${tab.name.lowercase()}"),
+      ) {
+        Text(
+          text =
+            stringResource(
+              if (tab == DetailsRelatedTab.RELATED) R.string.related_titles
+              else R.string.details_similar_title,
+            ),
+          style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+          color = textColor,
+          textAlign = TextAlign.Center,
+          maxLines = 1,
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+        )
+      }
+    }
+  }
+}
+
 @Composable
 fun DetailsRelatedAnimeRow(
   relations: List<RelatedAnime>,
   onRelationClick: (RelatedAnime) -> Unit,
   modifier: Modifier = Modifier,
+  // 1.0.34: the section header follows the selected tab (Related vs
+  // Similar) — same cards, same row, only the title changes.
+  @StringRes titleRes: Int = R.string.details_related_anime_title,
 ) {
   if (relations.isEmpty()) return
   val mehrColors = LocalMehrColors.current
@@ -1258,7 +1325,7 @@ fun DetailsRelatedAnimeRow(
     verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
     HomeSectionHeader(
-      title = stringResource(R.string.details_related_anime_title),
+      title = stringResource(titleRes),
       showSeeAll = false,
     )
 
