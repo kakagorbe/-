@@ -71,4 +71,8 @@ interface SettingsRepository {
   // 1.0.41: pinned backup proxy URL ("" = Auto). The full URL may
   // carry credentials — private preferences only, never displayed.
   suspend fun updateBackupProxySelection(selection: String)
+
+  // 1.0.43: automatic VPN detection (default ON) — when the public
+  // IP is not Iranian, the in-app proxy turns off for adult traffic.
+  suspend fun updateAutoDetectVpn(enabled: Boolean)
 }
