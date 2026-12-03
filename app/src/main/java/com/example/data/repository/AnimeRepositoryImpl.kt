@@ -7,8 +7,10 @@ import com.example.data.local.db.dao.WatchlistDao
 import com.example.data.local.db.entity.BrokenLinkReportEntity
 import com.example.data.local.db.entity.TitleMappingEntity
 import com.example.data.remote.adult.AdultResolver
+import com.example.data.remote.adult.HStreamApiClient
 import com.example.data.remote.adult.HanimeApiClient
 import com.example.data.remote.adult.HanimeWebSigner
+import com.example.data.remote.adult.HentaiMamaApiClient
 import com.example.data.remote.adult.WatchHentaiApiClient
 import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
@@ -70,6 +72,11 @@ class AnimeRepositoryImpl(
   private val hanimeApiClient: HanimeApiClient? = null,
   private val watchHentaiApiClient: WatchHentaiApiClient? = null,
   private val hanimeSigner: HanimeWebSigner? = null,
+  // 1.0.25: adult fallbacks after WatchHentai (HentaiMama, then
+  // HStream). Same nullable-optional pattern: without them the adult
+  // chain simply skips those sources (see [adultResolver]).
+  private val hentaiMamaApiClient: HentaiMamaApiClient? = null,
+  private val hStreamApiClient: HStreamApiClient? = null,
 ) : AnimeRepository {
 
   // 1.0.10: in-memory cache of the last successful home feeds (5 min).
@@ -87,7 +94,7 @@ class AnimeRepositoryImpl(
     val watchHentai = watchHentaiApiClient
     val signer = hanimeSigner
     if (hanime == null || watchHentai == null || signer == null) null
-    else AdultResolver(hanime, watchHentai, signer)
+    else AdultResolver(hanime, watchHentai, signer, hentaiMamaApiClient, hStreamApiClient)
   }
 
   // 1.0.10: Filmjoo search hits by mediaId, so [filmjooDetails] can build
