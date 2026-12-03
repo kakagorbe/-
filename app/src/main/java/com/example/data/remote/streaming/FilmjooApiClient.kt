@@ -486,7 +486,7 @@ class FilmjooApiClient(
             seasonNumber = obj.optInt("season_number", season),
             episodeNumber = obj.optInt("episode_number", -1),
             displayName = obj.optString("display_name"),
-            quality = obj.optString("quality").takeIf { it.isNotBlank() } ?: "standard",
+            quality = normalizeQualityLabel(obj.optString("quality")),
             fileSize = obj.optString("file_size").takeIf { it.isNotBlank() },
             badgeLabel = obj.optString("badge_label").takeIf { it.isNotBlank() },
             directDownloadUrl = directUrl,
