@@ -27,27 +27,78 @@ import java.util.Locale
  * crash-log-3.txt) — the About screen's share button falls back to it.
  * The previous system handler is still called, so the app still closes
  * the way Android normally closes a crashing app.
+ *
+ * 1.0.31: the catcher is OFF by default — Amin turns it on in Settings
+ * (see [isEnabled]/[setEnabled]) only when a crash needs diagnosing.
+ * When off, no log file is created at all: turn it on, reproduce the
+ * crash, and the file appears in Downloads.
  */
 object CrashLogger {
   const val FILE_NAME = "crash-log.txt"
   private const val PUBLIC_FILE_PREFIX = "mehr-anime-crash-"
   private const val MAX_KEPT_LOGS = 3
 
+  // 1.0.31: one flag in SharedPreferences — a synchronous read fits
+  // Application.onCreate (DataStore's async read does not), and no new
+  // dependency is introduced. Default OFF.
+  private const val PREFS_NAME = "crash_logger_prefs"
+  private const val KEY_ENABLED = "crash_log_enabled"
+
   @Volatile
   private var installed = false
+
+  @Volatile
+  private var previousHandler: Thread.UncaughtExceptionHandler? = null
+
+  /** Synchronous read — safe from Application.onCreate. Default OFF. */
+  fun isEnabled(context: Context): Boolean =
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      .getBoolean(KEY_ENABLED, false)
+
+  /**
+   * 1.0.31: called from the Settings toggle. ON installs the handler
+   * immediately (no restart); OFF restores the previous default handler
+   * immediately. The flag is persisted first, so an install() in a fresh
+   * process sees the new value.
+   */
+  fun setEnabled(context: Context, enabled: Boolean) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      .edit().putBoolean(KEY_ENABLED, enabled).apply()
+    if (enabled) install(context) else uninstall()
+  }
 
   fun install(context: Context) {
     // 1.0.30: install() is called from both MehrAnimeApp and MainActivity —
     // installing twice would run the handler twice per crash (two log
     // files, rotation churn). The second call is a no-op.
     if (installed) return
+    // 1.0.31: default OFF — install only when the user opted in via
+    // Settings. This gates BOTH call sites (MehrAnimeApp + MainActivity)
+    // in one place. (apply() updates the in-memory prefs synchronously,
+    // so setEnabled(true) -> install() sees the new value.)
+    if (!isEnabled(context)) return
     installed = true
-    val previous = Thread.getDefaultUncaughtExceptionHandler()
+    // 1.0.31: the handler lives in this static object — never capture an
+    // Activity context (setEnabled is called from Settings with one).
+    val appContext = context.applicationContext
+    previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+    val previous = previousHandler
     Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-      runCatching { writeLog(context, thread, throwable) }
+      runCatching { writeLog(appContext, thread, throwable) }
       previous?.uncaughtException(thread, throwable)
         ?: runCatching { android.os.Process.killProcess(android.os.Process.myPid()) }
     }
+  }
+
+  /**
+   * 1.0.31: restores the handler that was active before install().
+   * No-op when not installed.
+   */
+  fun uninstall() {
+    if (!installed) return
+    installed = false
+    Thread.setDefaultUncaughtExceptionHandler(previousHandler)
+    previousHandler = null
   }
 
   fun logFile(context: Context): File = File(context.filesDir, FILE_NAME)
