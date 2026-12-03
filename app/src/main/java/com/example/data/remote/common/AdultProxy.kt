@@ -278,7 +278,7 @@ class AdultProxySelector : ProxySelector() {
 class AdultProxyAuthenticator : OkHttpAuthenticator {
   override fun authenticate(route: Route?, response: Response): Request? {
     if (response.request.header("Proxy-Authorization") != null) return null
-    val address = route?.proxy()?.address() as? InetSocketAddress ?: return null
+    val address = route?.proxy.address() as? InetSocketAddress ?: return null
     val endpoint =
       AdultProxyConfigHolder.current.credentialsFor(address.hostString, address.port)
         ?: return null
