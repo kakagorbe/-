@@ -119,6 +119,8 @@ fun HomeScreen(
   // 1.0.35: sex-video rows (same Adults gate).
   val sexVideoTitle = stringResource(R.string.sex_video_trending)
   val sexVideoNewestTitle = stringResource(R.string.sex_video_newest)
+  // 1.0.40: "full video 18+" row (FreePornVideos only).
+  val sexVideoFullVideoTitle = stringResource(R.string.sex_video_full_video)
   val genreResultsPrefix = stringResource(R.string.genre_results_prefix)
   val selectedGenreLabel =
     uiState.selectedGenre.customLabel
@@ -494,6 +496,7 @@ fun HomeScreen(
                   adultsNewestTitle = adultsNewestTitle,
                   sexVideoTitle = sexVideoTitle,
                   sexVideoNewestTitle = sexVideoNewestTitle,
+                  sexVideoFullVideoTitle = sexVideoFullVideoTitle,
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
