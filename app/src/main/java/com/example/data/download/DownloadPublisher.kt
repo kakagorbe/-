@@ -48,6 +48,59 @@ private const val TAG = "DownloadPublisher"
 private const val COPY_BUFFER_SIZE = 64 * 1024
 private const val MAX_NAME_ATTEMPTS = 100
 
+/** 1.0.32: published copies live in `Download/MehrAnime/` (public Downloads). */
+const val PUBLIC_DOWNLOADS_SUBFOLDER = "MehrAnime"
+
+/** Subtitle sidecar extensions a download may carry next to the video. */
+private val SUBTITLE_SIDECAR_EXTENSIONS = listOf("srt", "vtt", "ass", "ssa")
+
+/**
+ * 1.0.32: readable publish name — "$title - قسمت $episode ($quality).$ext".
+ * The title is sanitised for filesystems (illegal characters dropped,
+ * whitespace collapsed, capped at 100 chars) so the file is safe on the
+ * phone, on a USB stick and on a PC. Latin digits: players and file
+ * managers sort them predictably, and Persian digits in a file name
+ * break some players' subtitle matching.
+ */
+fun readableDownloadName(
+  animeTitle: String,
+  episodeNumber: Int,
+  qualityLabel: String,
+  extension: String,
+): String {
+  val title = sanitizeFileNameStem(animeTitle).takeIf { it.isNotBlank() } ?: "MehrAnime"
+  val quality = qualityLabel.trim().takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+  val ext = extension.trim().trimStart('.').takeIf { it.isNotBlank() } ?: "mp4"
+  return "$title - قسمت $episodeNumber$quality.$ext"
+}
+
+/** Drops filesystem-illegal characters, collapses whitespace, caps length. */
+fun sanitizeFileNameStem(text: String): String {
+  return text
+    .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "")
+    .replace(Regex("\\s+"), " ")
+    .trim()
+    .take(100)
+}
+
+/** The subtitle file sitting next to [video], if one exists (same stem). */
+private fun findSubtitleSidecar(video: File): File? {
+  val dir = video.parentFile ?: return null
+  val stem = video.nameWithoutExtension
+  for (ext in SUBTITLE_SIDECAR_EXTENSIONS) {
+    val candidate = File(dir, "$stem.$ext")
+    if (candidate.exists() && candidate.isFile) return candidate
+  }
+  return null
+}
+
+private fun subtitleMimeType(file: File): String =
+  when (file.extension.lowercase()) {
+    "srt" -> "application/x-subrip"
+    "vtt" -> "text/vtt"
+    else -> "text/plain"
+  }
+
 /**
  * Collision-safe name: "episode.mkv" stays "episode.mkv" when free, else
  * "episode (2).mkv", "episode (3).mkv", … — the extension is kept intact
@@ -79,10 +132,18 @@ fun mimeTypeForFile(file: File): String {
 
 /**
  * Copies [source] into the phone's public Downloads folder (MediaStore),
- * so it shows up in the file manager. The copy is named after the source
- * file, with a " (2)" suffix when that name is already taken.
+ * under `Download/MehrAnime/`, so it shows up in the file manager. The
+ * copy is named [displayName] when given (the readable 1.0.32 name),
+ * else after the source file, with a " (2)" suffix when that name is
+ * already taken. A subtitle sidecar next to the source (same stem,
+ * .srt/.vtt/.ass/.ssa — when one exists) is copied alongside it with
+ * the same readable stem, so the external player finds it.
  */
-fun exportToPublicDownloads(context: Context, source: File): DownloadExportResult {
+fun exportToPublicDownloads(
+  context: Context,
+  source: File,
+  displayName: String? = null,
+): DownloadExportResult {
   if (!source.exists() || !source.isFile) {
     return DownloadExportResult.Failed(DownloadExportFailure.SOURCE_MISSING)
   }
@@ -91,13 +152,37 @@ fun exportToPublicDownloads(context: Context, source: File): DownloadExportResul
     return DownloadExportResult.Failed(DownloadExportFailure.DESTINATION_UNAVAILABLE)
   }
   val resolver = context.contentResolver
+  val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/$PUBLIC_DOWNLOADS_SUBFOLDER"
   val name =
-    uniqueFileName(source.name) { candidate -> publicDownloadExists(resolver, candidate) }
+    uniqueFileName(displayName?.takeIf { it.isNotBlank() } ?: source.name) { candidate ->
+      publicDownloadExists(resolver, candidate, relativePath)
+    }
+  val result = insertPublicDownload(resolver, name, mimeTypeForFile(source), source)
+  if (result is DownloadExportResult.Saved) {
+    findSubtitleSidecar(source)?.let { sidecar ->
+      val stem = name.substringBeforeLast('.')
+      val sidecarName =
+        uniqueFileName("$stem.${sidecar.extension}") { candidate ->
+          publicDownloadExists(resolver, candidate, relativePath)
+        }
+      insertPublicDownload(resolver, sidecarName, subtitleMimeType(sidecar), sidecar)
+    }
+  }
+  return result
+}
+
+/** One MediaStore insert + streamed copy into the public Downloads folder. */
+private fun insertPublicDownload(
+  resolver: ContentResolver,
+  displayName: String,
+  mimeType: String,
+  source: File,
+): DownloadExportResult {
   val values =
     ContentValues().apply {
-      put(MediaStore.Downloads.DISPLAY_NAME, name)
-      put(MediaStore.Downloads.MIME_TYPE, mimeTypeForFile(source))
-      put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+      put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+      put(MediaStore.Downloads.MIME_TYPE, mimeType)
+      put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$PUBLIC_DOWNLOADS_SUBFOLDER")
       // IS_PENDING hides the half-written file from the file manager and
       // the media scanner until the copy is done.
       put(MediaStore.Downloads.IS_PENDING, 1)
@@ -112,7 +197,7 @@ fun exportToPublicDownloads(context: Context, source: File): DownloadExportResul
     } ?: throw IOException("openOutputStream returned null")
     ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
       .let { done -> resolver.update(uri, done, null, null) }
-    DownloadExportResult.Saved(name)
+    DownloadExportResult.Saved(displayName)
   } catch (e: Exception) {
     Log.w(TAG, "Copy to public Downloads failed", e)
     // Never leave a half-copied entry behind.
@@ -121,15 +206,19 @@ fun exportToPublicDownloads(context: Context, source: File): DownloadExportResul
   }
 }
 
-/** True when a file with this display name already sits in Downloads. */
-private fun publicDownloadExists(resolver: ContentResolver, displayName: String): Boolean {
+/** True when a file with this display name already sits in [relativePath]. */
+private fun publicDownloadExists(
+  resolver: ContentResolver,
+  displayName: String,
+  relativePath: String,
+): Boolean {
   return runCatching {
     resolver.query(
       MediaStore.Downloads.EXTERNAL_CONTENT_URI,
       arrayOf(MediaStore.Downloads._ID),
       "${MediaStore.Downloads.DISPLAY_NAME} = ? AND " +
         "${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
-      arrayOf(displayName, "${Environment.DIRECTORY_DOWNLOADS}/"),
+      arrayOf(displayName, "$relativePath/"),
       null,
     )?.use { cursor -> cursor.count > 0 } ?: false
   }.getOrDefault(false)
@@ -145,6 +234,7 @@ fun exportToCustomFolder(
   context: Context,
   treeUriString: String,
   source: File,
+  displayName: String? = null,
 ): DownloadExportResult {
   if (!source.exists() || !source.isFile) {
     return DownloadExportResult.Failed(DownloadExportFailure.SOURCE_MISSING)
@@ -165,7 +255,10 @@ fun exportToCustomFolder(
         DocumentsContract.getTreeDocumentId(treeUri),
       )
     val existingNames = existingChildNames(resolver, treeUri)
-    val name = uniqueFileName(source.name) { it in existingNames }
+    val name =
+      uniqueFileName(displayName?.takeIf { it.isNotBlank() } ?: source.name) {
+        it in existingNames
+      }
     val documentUri =
       DocumentsContract.createDocument(resolver, treeDocumentUri, mimeTypeForFile(source), name)
         ?: return DownloadExportResult.Failed(DownloadExportFailure.DESTINATION_UNAVAILABLE)
@@ -178,7 +271,30 @@ fun exportToCustomFolder(
       throw e
     }
     // The provider may have adjusted the name; report the real one.
-    DownloadExportResult.Saved(readDisplayName(resolver, documentUri) ?: name)
+    val savedName = readDisplayName(resolver, documentUri) ?: name
+    // 1.0.32: subtitle sidecar (when present) travels with the same
+    // readable stem, like the public-Downloads copy above.
+    findSubtitleSidecar(source)?.let { sidecar ->
+      val stem = savedName.substringBeforeLast('.')
+      val sidecarName =
+        uniqueFileName("$stem.${sidecar.extension}") {
+          it in existingChildNames(resolver, treeUri)
+        }
+      runCatching {
+        DocumentsContract.createDocument(
+            resolver,
+            treeDocumentUri,
+            subtitleMimeType(sidecar),
+            sidecarName,
+          )
+          ?.let { sidecarDoc ->
+            resolver.openOutputStream(sidecarDoc)?.use { out ->
+              sidecar.inputStream().use { input -> input.copyTo(out, COPY_BUFFER_SIZE) }
+            }
+          }
+      }
+    }
+    DownloadExportResult.Saved(savedName)
   } catch (e: SecurityException) {
     Log.w(TAG, "Custom folder permission revoked", e)
     DownloadExportResult.Failed(DownloadExportFailure.DESTINATION_UNAVAILABLE)
@@ -256,14 +372,16 @@ fun publishFinishedDownload(
   finishedFile: File,
   location: DownloadLocation,
   customFolderUri: String?,
+  displayName: String? = null,
 ): DownloadExportResult? {
   return when (location) {
     DownloadLocation.PRIVATE -> null
-    DownloadLocation.PUBLIC_DOWNLOADS -> exportToPublicDownloads(context, finishedFile)
+    DownloadLocation.PUBLIC_DOWNLOADS ->
+      exportToPublicDownloads(context, finishedFile, displayName)
     DownloadLocation.CUSTOM_FOLDER -> {
       val uriString = customFolderUri?.takeIf { it.isNotBlank() }
         ?: return DownloadExportResult.Failed(DownloadExportFailure.DESTINATION_UNAVAILABLE)
-      exportToCustomFolder(context, uriString, finishedFile)
+      exportToCustomFolder(context, uriString, finishedFile, displayName)
     }
   }
 }
