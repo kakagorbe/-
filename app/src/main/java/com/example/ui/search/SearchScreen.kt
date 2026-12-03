@@ -240,6 +240,18 @@ fun SearchScreen(
                 ),
               )
             }
+            // 1.0.32: in "except" mode the country chips below are
+            // exclusions — this leading chip says so, and tapping its
+            // X flips back to include mode (countries stay picked).
+            if (uiState.countryExclude && uiState.selectedCountries.isNotEmpty()) {
+              add(
+                ActiveFilterChip(
+                  key = "country_exclude_mode",
+                  label = stringResource(R.string.search_filter_country_except),
+                  onRemove = { viewModel.setCountryExclude(false) },
+                ),
+              )
+            }
             uiState.selectedCountries.sortedBy { it.id }.forEach { country ->
               add(
                 ActiveFilterChip(
@@ -329,13 +341,16 @@ fun SearchScreen(
 
       // Scroll back to the top when the user commits a filter/preset change.
       // 1.0.23: genre/country apply through the sheet too, so they are
-      // keys here as well.
+      // keys here as well. 1.0.32: a new typed query is a new search, so
+      // the query itself is a key too — and the country-exclude mode.
       LaunchedEffect(
+        uiState.query,
         uiState.selectedFilter,
         uiState.selectedStatus,
         uiState.selectedYear,
         uiState.selectedGenres,
         uiState.selectedCountries,
+        uiState.countryExclude,
         uiState.activePreset,
       ) {
         listState.scrollToItem(0)
@@ -520,6 +535,28 @@ fun SearchScreen(
         }
         if (uiState.availableCountries.isNotEmpty()) {
           FilterSheetGroup(title = stringResource(R.string.search_filter_country)) {
+            // 1.0.32: country mode — include vs "except these
+            // countries". Only shown once at least one country is
+            // picked: with no selection the mode changes nothing.
+            if (uiState.draftCountries.isNotEmpty()) {
+              FilterChipFlow(
+                items =
+                  listOf(
+                    FilterSheetItem(
+                      key = "country_mode_include",
+                      label = stringResource(R.string.search_filter_country_only),
+                      selected = !uiState.draftCountryExclude,
+                      onToggle = { viewModel.setDraftCountryExclude(false) },
+                    ),
+                    FilterSheetItem(
+                      key = "country_mode_except",
+                      label = stringResource(R.string.search_filter_country_except),
+                      selected = uiState.draftCountryExclude,
+                      onToggle = { viewModel.setDraftCountryExclude(true) },
+                    ),
+                  ),
+              )
+            }
             FilterChipFlow(
               items =
                 uiState.availableCountries.map { country ->
