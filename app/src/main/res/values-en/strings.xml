@@ -169,6 +169,7 @@
     <string name="settings_section_language_display">Language &amp; Display</string>
     <string name="settings_section_playback_quality">Playback &amp; Quality</string>
     <string name="settings_section_cache_index">Cache &amp; Index</string>
+    <string name="settings_section_download_location">Download location</string>
     <string name="settings_section_about">About</string>
     <!-- 1.0.4: connectivity test -->
     <string name="settings_connectivity_title">Connection test</string>
@@ -277,6 +278,13 @@
     <string name="downloads_section_failed">Failed</string>
     <string name="downloads_delete_confirm_msg">Are you sure you want to delete the download “%1$s”? The downloaded file will be deleted too.</string>
     <string name="downloads_permission_denied_msg">Notification permission is required to start a download.</string>
+
+    <!-- 1.0.18: "Save to phone" — copy a finished download to the public Downloads folder -->
+    <string name="downloads_export_save_to_phone">Save to phone</string>
+    <string name="downloads_export_saved">“%1$s” saved to Downloads</string>
+    <string name="downloads_export_failed_source">Downloaded file not found</string>
+    <string name="downloads_export_failed_destination">Downloads folder is unavailable</string>
+    <string name="downloads_export_failed_generic">Couldn’t save; try again</string>
     <string name="cd_pause_download">Pause download</string>
     <string name="cd_resume_download">Resume download</string>
     <string name="cd_delete_download">Delete download</string>
@@ -512,6 +520,17 @@
     <string name="details_character_voice_actor">Voice: %1$s</string>
     <string name="details_studio_label">Studio</string>
     <string name="settings_section_playback_sources">Playback sources</string>
+
+    <!-- 1.0.18: download location (where finished downloads go) -->
+    <string name="settings_download_location_desc">New downloads are saved here. Existing downloads stay where they are.</string>
+    <string name="settings_download_location_private">In-app</string>
+    <string name="settings_download_location_public">Downloads</string>
+    <string name="settings_download_location_custom">Custom folder</string>
+    <string name="settings_download_location_choose_folder">Choose folder</string>
+    <string name="settings_download_location_choose_folder_desc">Choose the folder where new downloads will be saved</string>
+    <string name="settings_download_location_current_folder">Current folder: %1$s</string>
+    <string name="settings_download_location_folder_saved">Folder selected</string>
+    <string name="settings_download_location_folder_failed">Couldn’t use that folder</string>
     <string name="settings_playback_source_1">Playback source 1</string>
     <string name="settings_playback_source_1_desc">Enable playback from source 1; turning it off removes this source from playback.</string>
     <string name="settings_playback_source_2">Playback source 2</string>
