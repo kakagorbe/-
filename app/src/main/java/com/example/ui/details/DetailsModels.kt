@@ -128,6 +128,32 @@ sealed interface DetailsUiState {
     val selectedSeasonAnimeId: Int = anime.id,
     /** 1-based position of this anime among its season chain, null when unknown. */
     val currentSeasonNumber: Int? = null,
+    /**
+     * 1.0.29: the season the in-page selector is showing, from the
+     * episodes' own [Episode.seasonNumber] groups. Default = the first
+     * (smallest) season present, set when details load; null = all
+     * episodes, when no episode carries season info (season-blind
+     * titles: the animex `1..aired` fallback, AniVault-only titles,
+     * adults). The cross-page PREQUEL/SEQUEL path ([seasonTabs] /
+     * [selectedSeasonAnimeId]) is untouched — this only filters the
+     * episodes of the anime already open.
+     */
+    val selectedSeasonNumber: Int? = null,
+    /** Distinct seasons present on [anime]'s episodes, sorted ascending. Empty when season-blind. */
+    val availableSeasons: List<Int> = emptyList(),
+    /**
+     * 1.0.29: the episodes the UI shows for [selectedSeasonNumber] —
+     * that season's episodes, plus episodes with unknown season (their
+     * effective season IS the selected one, same rule the ViewModel's
+     * resolve path uses). Null selection = the whole list, unchanged.
+     */
+    val visibleEpisodes: List<Episode>
+      get() {
+        val selected = selectedSeasonNumber ?: return anime.episodes
+        return anime.episodes.filter { episode ->
+          (episode.seasonNumber ?: selected) == selected
+        }
+      },
     val episodeDownloads: Map<Int, DownloadItem> = emptyMap(),
     /** Per-episode progress, keyed by (effective season, episode number). */
     val episodeProgressByKey: Map<Pair<Int, Int>, EpisodeProgress> = emptyMap(),
