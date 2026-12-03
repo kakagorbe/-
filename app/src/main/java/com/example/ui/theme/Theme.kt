@@ -32,6 +32,13 @@ object NumberFormatConfig {
 val LocalNumberFormatMode = staticCompositionLocalOf { NumberFormatMode.AUTO }
 
 /**
+ * The theme mode the user picked (Glass = AppThemeMode.GLASS_LIGHT).
+ * GlassBackground / glassBackdropBlur read this to stay a strict no-op
+ * in every other theme. Default = Emerald, the current default theme.
+ */
+val LocalMehrThemeMode = staticCompositionLocalOf { AppThemeMode.EMERALD }
+
+/**
  * The font family the user picked in Settings. Previously the choice only
  * reached MaterialTheme.typography, so any composable building its own
  * TextStyle (or caching one) silently ignored it. Anything that needs a
@@ -105,6 +112,7 @@ fun MehrAnimeTheme(
     LocalMehrThemeStyle provides themeStyle,
     LocalMehrFontFamily provides fontFamily,
     LocalNumberFormatMode provides numberFormatMode,
+    LocalMehrThemeMode provides themeMode,
   ) {
     MaterialTheme(
       colorScheme = colorScheme,
