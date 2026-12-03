@@ -33,6 +33,9 @@
     <string name="preview_anime_synopsis">In a world where giant walls are humanity\'s last shelter, the secrets of the past and the fateful battle for freedom begin.</string>
     <string name="badge_persian_dub">Persian Dub</string>
     <string name="badge_persian_sub">Persian Subtitle</string>
+    <!-- 1.0.25: AniVault / HStream serve English subtitles — the
+         external-player subtitle track name must not call them Persian. -->
+    <string name="badge_english_sub">English Subtitle</string>
     <string name="action_watch_now">Watch Online</string>
     <string name="action_add_watchlist">Add to List</string>
 
@@ -182,6 +185,7 @@
     <string name="settings_connectivity_stream_1">Playback server 1</string>
     <string name="settings_connectivity_stream_2">Playback server 2</string>
     <string name="settings_connectivity_stream_3">Playback server 3</string>
+    <string name="settings_connectivity_stream_4">Playback server 4</string>
     <string name="settings_connectivity_server">Server</string>
     <string name="settings_connectivity_ok">Reachable</string>
     <string name="settings_connectivity_err_dns">DNS error: server name not found</string>
@@ -548,6 +552,8 @@
     <string name="settings_playback_source_2_desc">Enable playback from source 2; turning it off removes this source from playback.</string>
     <string name="settings_playback_source_3">Playback source 3</string>
     <string name="settings_playback_source_3_desc">Enable playback from source 3; turning it off removes this source from playback.</string>
+    <string name="settings_playback_source_4">Playback source 4</string>
+    <string name="settings_playback_source_4_desc">Enable playback from source 4; turning it off removes this source from playback.</string>
     <!-- 1.0.17: adults section -->
     <string name="section_adults">Adults</string>
     <string name="adults_refresh">Refresh</string>
