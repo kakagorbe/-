@@ -767,6 +767,185 @@ class AnimeRepositoryImpl(
   }
 
   /**
+   * 1.0.34: "similar" suggestions — anime roughly the same genre/style
+   * as the base title, NOT franchise relatives (those live in
+   * [getRelatedAnime] and are excluded here). Animex is the only source
+   * with a server-side genre filter (`fetchItemsPage(genre=...)`,
+   * Persian vocabulary — verified live 2026-12-03: `genre=اکشن` returns
+   * action titles with their genre arrays, and `sort=rating` returns
+   * the best-rated ones first). The base genres come from the details
+   * when the source reported them (Animex details, Bolbol index
+   * entries); Filmjoo/AniVault details carry no genres, so those
+   * resolve through Animex (search + identity match + item details).
+   * Candidates are ranked by shared-genre count, then MAL score.
+   * Best-effort like Related: any failure yields an empty list, never
+   * an error — except a details error, which is returned as-is (the
+   * base title is unknown). Adult (Hanime) ids always return an empty
+   * list: adult titles are never searched as normal anime.
+   */
+  override suspend fun getSimilarAnime(animeId: Int): NetworkResult<List<Anime>> {
+    if (SourceIds.kindOf(animeId) == SourceIds.SourceKind.HANIME) {
+      return NetworkResult.Success(emptyList())
+    }
+    val base =
+      when (
+        val detailsResult =
+          try {
+            getAnimeDetails(animeId)
+          } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            return NetworkResult.Error(
+              NetworkFailure.SourceUnavailable("منبع پخش در دسترس نیست.")
+            )
+          }
+      ) {
+        is NetworkResult.Success -> detailsResult.data
+        is NetworkResult.Error -> return detailsResult
+      }
+    val queryGenres = usableGenres(base)
+    if (queryGenres.isEmpty()) return NetworkResult.Success(emptyList())
+    val baseGenreNorms = queryGenres.map(::normalizeGenreName).toSet()
+    val client = animexApiClient ?: return NetworkResult.Success(emptyList())
+    // One top-rated page per base genre, in parallel — a failing genre
+    // contributes nothing instead of failing the whole lookup.
+    val pages =
+      try {
+        coroutineScope {
+          queryGenres.take(MAX_SIMILAR_GENRE_QUERIES).map { genre ->
+            async {
+              try {
+                client.fetchItemsPage(
+                  sort = AnimexItemsSort.RATING,
+                  genre = genre,
+                  page = 1,
+                )
+              } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                null
+              }
+            }
+          }.awaitAll()
+        }
+      } catch (t: Throwable) {
+        if (t is CancellationException) throw t
+        return NetworkResult.Success(emptyList())
+      }
+    val baseForms = titleForms(base)
+    val scored =
+      pages
+        .filterNotNull()
+        .flatMap { page ->
+          when (page) {
+            is NetworkResult.Success -> page.data.items
+            is NetworkResult.Error -> emptyList()
+          }
+        }
+        .map { it.toDomainAnime() }
+        .distinctBy { it.id }
+        .filter { it.id != base.id }
+        .map { hit -> hit to hit.genres.count { normalizeGenreName(it) in baseGenreNorms } }
+        .filter { (_, shared) -> shared > 0 }
+        .filterNot { (hit, _) ->
+          // Franchise relatives belong to the Related tab, never here.
+          val hitForms = titleForms(hit)
+          baseForms.any { baseForm ->
+            hitForms.any { hitForm -> isRelativeTitlePair(baseForm, hitForm) }
+          }
+        }
+        .sortedWith(
+          compareByDescending<Pair<Anime, Int>> { it.second }
+            .thenByDescending { it.first.averageScore ?: -1 },
+        )
+        .distinctBy { TitleNormalizer.normalizeSearchText(it.first.displayTitle) }
+        .map { it.first }
+    return NetworkResult.Success(scored.take(MAX_SIMILAR_ANIME))
+  }
+
+  /**
+   * 1.0.34: the base genres for [getSimilarAnime], as the server
+   * spells them (Persian, e.g. "اکشن") — the details' own genres when
+   * the source reported any, otherwise resolved through Animex (see
+   * [resolveAnimexGenres]). Generic tags carry no signal and are
+   * dropped. Empty means "no genre data anywhere": the Similar tab
+   * stays empty rather than guessing.
+   */
+  private suspend fun usableGenres(base: Anime): List<String> {
+    val direct =
+      base.genres
+        .map { it.trim() }
+        .filter { it.isNotBlank() && normalizeGenreName(it) !in GENERIC_GENRE_NAMES }
+        .distinct()
+    if (direct.isNotEmpty()) return direct
+    return resolveAnimexGenres(base)
+  }
+
+  /**
+   * 1.0.34: resolve the base title's genres through Animex when the
+   * details carry none (Filmjoo/AniVault). Search by the cleaned
+   * title, take the first hit whose title is the same title in any
+   * script ([TitleNormalizer.isDuplicate]), then read its genres from
+   * the item details. Nothing matched, or any failure, is an empty
+   * list — never a guessed genre.
+   */
+  private suspend fun resolveAnimexGenres(base: Anime): List<String> {
+    val client = animexApiClient ?: return emptyList()
+    val queries =
+      listOf(base.displayTitle, base.romajiTitle, base.englishTitle)
+        .mapNotNull { it?.takeIf { title -> title.isNotBlank() } }
+        .map { TitleCleaner.cleanTitleForDisplay(it) }
+        .filter { it.isNotBlank() }
+        .distinct()
+    for (query in queries) {
+      val hits =
+        try {
+          client.search(query)
+        } catch (t: Throwable) {
+          if (t is CancellationException) throw t
+          continue
+        }
+      val best =
+        hits.firstOrNull { hit ->
+          listOf(base.displayTitle, base.romajiTitle, base.englishTitle).any { baseTitle ->
+            baseTitle != null &&
+              (
+                TitleNormalizer.isDuplicate(hit.title, baseTitle) ||
+                  (
+                    hit.titleFa.isNotBlank() &&
+                      TitleNormalizer.isDuplicate(hit.titleFa, baseTitle)
+                  )
+              )
+          }
+        } ?: continue
+      val details = client.fetchItemDetails(best.id)
+      if (details is NetworkResult.Success) {
+        val genres =
+          details.data.genres
+            .map { it.trim() }
+            .filter { it.isNotBlank() && normalizeGenreName(it) !in GENERIC_GENRE_NAMES }
+            .distinct()
+        if (genres.isNotEmpty()) return genres
+      }
+    }
+    return emptyList()
+  }
+
+  /**
+   * 1.0.34: genre names for comparison only — the two sources spell
+   * the same genre differently ("علمی-تخیلی" on Animex vs "علمی تخیلی"
+   * on Bolbol, "مدرسه‌ای" vs "مدرسه ای"), so separators, tatweel and
+   * the half-space are stripped. The ORIGINAL spelling is what goes
+   * to the server query, never this form.
+   */
+  private fun normalizeGenreName(genre: String): String =
+    genre
+      .trim()
+      .replace("ـ", "")
+      .replace("\u200C", "")
+      .replace("-", "")
+      .replace("_", "")
+      .replace(" ", "")
+
+  /**
    * 1.0.29: one franchise search for [getRelatedAnime]. Same per-source
    * calls and timeouts as [searchAnime], but the results are NEVER
    * routed through [mergeSearchHits]: that merge dedupes by
@@ -1513,6 +1692,15 @@ class AnimeRepositoryImpl(
     // 1.0.29: at most this many related titles are returned by
     // getRelatedAnime (see filterRelatedTitles).
     const val MAX_RELATED_ANIME = 10
+    // 1.0.34: at most this many similar titles are returned by
+    // getSimilarAnime, and at most this many genre pages are fetched
+    // in parallel for them.
+    const val MAX_SIMILAR_ANIME = 10
+    const val MAX_SIMILAR_GENRE_QUERIES = 6
+    // 1.0.34: genre names that carry no signal (Bolbol files every
+    // title under "انیمه"/"انیمیشن") — never used for matching or for
+    // the server query. Compared after [normalizeGenreName].
+    val GENERIC_GENRE_NAMES = setOf("انیمه", "انیمیشن")
     // 1.0.10: Filmjoo details — season probe cap (1..N until a season
     // returns zero episodes), title-candidate cap and hit-verification
     // cap for the mapping recovery, and the in-memory hit-cache cap.
