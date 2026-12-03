@@ -16,7 +16,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Sex-video search outcome. [results] are real videos from the seven
+ * Sex-video search outcome. [results] are real videos from the eight
  * sources only. There are no genre counts here: the sex-video genre
  * list is the fixed proven vocabulary ([SexVideoGenres.GENRES]),
  * not a live catalog aggregation like the Hanime genres.
@@ -42,17 +42,23 @@ data class SexVideoFeedPage(
 
 /**
  * Sex-video home feeds (Anime lists, like [AdultFeeds] for hentai).
+ *
+ * 1.0.40: [fullVideo] is the "full video 18+" row — FreePornVideos
+ * ONLY, its latest feed filtered to the site's own "Full Video"
+ * cards (see [SexVideoApiClient.fetchFullVideoFeedPage]). No other
+ * source ever feeds this list.
  */
 data class SexVideoHomeFeeds(
   val trending: List<Anime>,
   val newest: List<Anime>,
+  val fullVideo: List<Anime> = emptyList(),
 )
 
 /**
  * Sex-video (18+ real movies, NOT hentai) resolver (1.0.35).
  *
  * Feeds + search come from [SexVideoApiClient] (Pornhub -> RedTube ->
- * Eporner -> HQPorner -> XVideos -> XNXX -> xHamster, best first). Playback
+ * Eporner -> HQPorner -> FreePornVideos (1.0.40) -> XVideos -> XNXX -> xHamster, best first). Playback
  * resolves a video's own page to direct MP4s (HLS fallback where a
  * source only offers a manifest); when the own source fails, the
  * same title is tried on the next sources, with the 1.0.24 identity
@@ -106,6 +112,7 @@ class SexVideoResolver(
             SexVideoHomeFeeds(
               trending = registerAll(feeds.trending).map { it.toAnime() },
               newest = registerAll(feeds.newest).map { it.toAnime() },
+              fullVideo = registerAll(feeds.fullVideo).map { it.toAnime() },
             ),
             result.fromCache,
           )
@@ -118,15 +125,22 @@ class SexVideoResolver(
     }
   }
 
+  /**
+   * 1.0.40: [sources] restricts the search to the picked sources
+   * (empty = all eight — the filter default). The restriction is
+   * applied by the client before merging, so an unpicked source
+   * contributes nothing, not even to [SexVideoSearchOutcome.hasMore].
+   */
   suspend fun search(
     query: String,
     genres: Set<String>,
     countries: Set<String>,
+    sources: Set<SexVideoSource> = emptySet(),
   ): NetworkResult<SexVideoSearchOutcome> {
     return try {
       when (
         val result =
-          apiClient.searchSexVideos(query = query, genres = genres, countries = countries, page = 1)
+          apiClient.searchSexVideos(query = query, genres = genres, countries = countries, page = 1, sources = sources)
       ) {
         is NetworkResult.Error -> NetworkResult.Error(result.failure)
         is NetworkResult.Success -> {
@@ -153,11 +167,12 @@ class SexVideoResolver(
     genres: Set<String>,
     countries: Set<String>,
     page: Int,
+    sources: Set<SexVideoSource> = emptySet(),
   ): NetworkResult<SexVideoSearchOutcome> {
     return try {
       when (
         val result =
-          apiClient.searchSexVideos(query = query, genres = genres, countries = countries, page = page)
+          apiClient.searchSexVideos(query = query, genres = genres, countries = countries, page = page, sources = sources)
       ) {
         is NetworkResult.Error -> NetworkResult.Error(result.failure)
         is NetworkResult.Success -> {
@@ -183,6 +198,32 @@ class SexVideoResolver(
   suspend fun fetchFeedPage(trending: Boolean, page: Int): NetworkResult<SexVideoFeedPage> {
     return try {
       when (val result = apiClient.fetchFeedPage(trending = trending, page = page)) {
+        is NetworkResult.Error -> NetworkResult.Error(result.failure)
+        is NetworkResult.Success -> {
+          val items = registerAll(result.data.items)
+          NetworkResult.Success(
+            SexVideoFeedPage(items = items.map { it.toAnime() }, hasMore = result.data.hasMore),
+          )
+        }
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(NetworkFailure.Unknown(e))
+    }
+  }
+
+  /**
+   * 1.0.40: one "full video 18+" page for its «مشاهده همه» section
+   * page — FreePornVideos ONLY, latest feed filtered to the site's
+   * own "Full Video" cards. Pages endlessly like the other
+   * sex-video sections ([SexVideoFeedPage.hasMore] is judged on the
+   * raw latest page, so a filtered-empty page never ends the paging
+   * early).
+   */
+  suspend fun fetchFullVideoFeedPage(page: Int): NetworkResult<SexVideoFeedPage> {
+    return try {
+      when (val result = apiClient.fetchFullVideoFeedPage(page = page)) {
         is NetworkResult.Error -> NetworkResult.Error(result.failure)
         is NetworkResult.Success -> {
           val items = registerAll(result.data.items)
@@ -383,6 +424,8 @@ class SexVideoResolver(
         Regex("/video-([0-9A-Za-z]+)/").find(pageUrl)?.groupValues?.getOrNull(1)
       SexVideoSource.HQPORNER ->
         Regex("/hdporn/(\\d+)-").find(pageUrl)?.groupValues?.getOrNull(1)
+      SexVideoSource.FREEPORNVIDEOS ->
+        Regex("/videos/(\\d+)/").find(pageUrl)?.groupValues?.getOrNull(1)
       SexVideoSource.XVIDEOS ->
         Regex("/video\\.([^/]+)/").find(pageUrl)?.groupValues?.getOrNull(1)
       SexVideoSource.XNXX ->
@@ -521,6 +564,7 @@ private fun SexVideoSource.toStreamingSource(): StreamingSource =
     SexVideoSource.REDTUBE -> StreamingSource.REDTUBE
     SexVideoSource.EPORNER -> StreamingSource.EPORNER
     SexVideoSource.HQPORNER -> StreamingSource.HQPORNER
+    SexVideoSource.FREEPORNVIDEOS -> StreamingSource.FREEPORNVIDEOS
     SexVideoSource.XVIDEOS -> StreamingSource.XVIDEOS
     SexVideoSource.XNXX -> StreamingSource.XNXX
     SexVideoSource.XHAMSTER -> StreamingSource.XHAMSTER
