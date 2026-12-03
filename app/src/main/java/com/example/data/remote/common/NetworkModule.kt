@@ -1,6 +1,8 @@
 package com.example.data.remote.common
 
+import java.net.ProxySelector
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.OkHttpClient
 
 /**
@@ -38,8 +40,52 @@ object NetworkModule {
       .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
       .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
       .callTimeout(60, TimeUnit.SECONDS)
+      // 1.0.41: the adult proxy lives here, as the shared client's
+      // ProxySelector — adult hosts go through the fallback chain
+      // (see AdultProxy.kt), everything else goes DIRECT. The
+      // selector reads the live state per request, so a Settings
+      // change needs no rebuild. newBuilder() copies keep the
+      // selector (download worker, Coil, ZEUS list fetch).
+      // proxyAuthenticator answers 407s for HTTP proxies with
+      // credentials (SOCKS5 auth goes through the JVM authenticator
+      // instead — OkHttp never asks this one for SOCKS).
+      .proxySelector(AdultProxySelector())
+      .proxyAuthenticator(AdultProxyAuthenticator())
       .build()
   }
 
   fun provideStreamingOkHttpClient(): OkHttpClient = streamingOkHttpClientInstance
+
+  /**
+   * 1.0.41: pushes a new adult-proxy state into the holder the
+   * selector reads (called from MainShell whenever the Settings
+   * toggle/address/country/selection changes). Applies to the next
+   * adult request.
+   */
+  fun updateAdultProxyState(state: AdultProxyState) {
+    AdultProxyConfigHolder.update(state)
+  }
+
+  /**
+   * 1.0.41: pushes a freshly fetched (or cached) ZEUS country list
+   * into the holder (called from the Settings screen and from
+   * MainShell's cache load). Applies to the next adult request.
+   */
+  fun updateBackupProxies(proxies: List<ProxyEndpoint>) {
+    AdultProxyConfigHolder.updateCountryProxies(proxies)
+  }
+
+  private val defaultSelectorInstalled = AtomicBoolean(false)
+
+  /**
+   * 1.0.41: installs the same selector as the JVM default, so
+   * HttpURLConnection users (HanimeWebSigner's homepage fetch) also
+   * route adult hosts through the proxy. Non-adult hosts still get
+   * DIRECT from this selector, so nothing else changes. Idempotent;
+   * called once from MehrAnimeApp.onCreate.
+   */
+  fun installDefaultProxySelector() {
+    if (!defaultSelectorInstalled.compareAndSet(false, true)) return
+    runCatching { ProxySelector.setDefault(AdultProxySelector()) }
+  }
 }
