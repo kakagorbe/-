@@ -107,16 +107,6 @@ data class AdultSearchOutcome(
   val genreCounts: List<AdultGenreCount>,
 )
 
-/**
- * 1.0.35: sex-video search outcome. [results] are real videos from
- * the six sex-video sources only. No genre counts: the sex-video
- * genre list is the fixed proven vocabulary
- * ([SexVideoGenres.GENRES]), not a live catalog aggregation.
- */
-data class SexVideoSearchOutcome(
-  val results: List<Anime>,
-)
-
 class AdultResolver(
   private val hanime: HanimeApiClient,
   private val watchHentai: WatchHentaiApiClient,
