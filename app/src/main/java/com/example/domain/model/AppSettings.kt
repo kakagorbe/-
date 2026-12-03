@@ -104,6 +104,31 @@ enum class AppAudioLanguage(val storageKey: String, val exoLanguage: String) {
   }
 }
 
+/**
+ * 1.0.18: where finished downloads are placed. PRIVATE is the historical
+ * behaviour (the app's own `filesDir/downloads`, invisible to file
+ * managers). PUBLIC_DOWNLOADS is the phone's public Downloads folder
+ * (MediaStore, Android 10+). CUSTOM_FOLDER is a folder the user picked
+ * with the system picker — its SAF tree URI lives in
+ * [UserSettings.customDownloadFolderUri].
+ *
+ * Only the FINISHED file goes to the chosen location, as a local byte
+ * copy. The in-progress file always lives in private storage (that is
+ * what makes resume, the HLS `.seg` meta and the container rename safe);
+ * if publishing fails, the private file stays and the download still
+ * completes — the user can export it by hand from Downloads.
+ */
+enum class DownloadLocation(val storageKey: String) {
+  PRIVATE("private"),
+  PUBLIC_DOWNLOADS("public_downloads"),
+  CUSTOM_FOLDER("custom_folder");
+
+  companion object {
+    fun fromStorageKey(value: String?): DownloadLocation =
+      entries.firstOrNull { it.storageKey == value } ?: PRIVATE
+  }
+}
+
 data class UserSettings(
   val themeMode: AppThemeMode = AppThemeMode.EMERALD,
   val fontStyle: AppFontStyle = AppFontStyle.VAZIRMATN,
@@ -130,4 +155,10 @@ data class UserSettings(
   val playbackSpeed: Float = 1.0f,
   val subtitleTextColorName: String = "WHITE",
   val subtitleBackgroundName: String = "TRANSLUCENT",
+  // 1.0.18: where finished downloads go (private by default — old
+  // downloads stay where they are, nothing is moved or re-downloaded).
+  val downloadLocation: DownloadLocation = DownloadLocation.PRIVATE,
+  // 1.0.18: SAF tree URI of the custom download folder, if the user
+  // picked one (persisted URI permission, taken by the Settings screen).
+  val customDownloadFolderUri: String? = null,
 )
