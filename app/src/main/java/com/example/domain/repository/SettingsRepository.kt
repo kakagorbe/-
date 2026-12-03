@@ -5,6 +5,7 @@ import com.example.domain.model.AppFontStyle
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.AppThemeMode
 import com.example.domain.model.DefaultStreamQuality
+import com.example.domain.model.DownloadLocation
 import com.example.domain.model.NumberFormatMode
 import com.example.domain.model.UserSettings
 import kotlinx.coroutines.flow.Flow
@@ -48,4 +49,10 @@ interface SettingsRepository {
   suspend fun updateSubtitleTextColor(colorName: String)
 
   suspend fun updateSubtitleBackground(backgroundName: String)
+
+  // 1.0.18: where finished downloads are placed (private by default).
+  suspend fun updateDownloadLocation(location: DownloadLocation)
+
+  // 1.0.18: SAF tree URI of the custom download folder (null clears it).
+  suspend fun updateCustomDownloadFolderUri(uriString: String?)
 }
