@@ -256,6 +256,8 @@
     <string name="settings_crash_log_title">Share crash report</string>
     <string name="settings_crash_log_subtitle">Send the latest crash report file for review</string>
     <string name="settings_crash_log_empty">No crash report recorded yet</string>
+    <string name="settings_crash_log_enabled_title">Record crash reports</string>
+    <string name="settings_crash_log_enabled_subtitle">Turn on only for troubleshooting — after a crash, the report is created in Downloads</string>
 
     <!-- Phase 9 Library Screen -->
     <string name="library_title">My Library</string>
