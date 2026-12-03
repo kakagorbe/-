@@ -81,7 +81,9 @@ import com.example.ui.details.components.DetailsCountdownCard
 import com.example.ui.details.components.DetailsEpisodeCard
 import com.example.ui.details.components.DetailsHeroHeader
 import com.example.ui.details.components.DetailsLoadingShimmer
+import com.example.ui.details.DetailsRelatedTab
 import com.example.ui.details.components.DetailsRelatedAnimeRow
+import com.example.ui.details.components.DetailsRelatedTabSwitch
 import com.example.ui.details.components.DetailsSeasonChipsRow
 import com.example.ui.details.components.DetailsSeasonTabsRow
 import com.example.ui.details.components.DetailsStudioRow
@@ -392,6 +394,14 @@ fun DetailsScreen(
         // season indicator now; there are no per-group headers any
         // more, so the list is one flat list.
         val visibleEpisodes = state.visibleEpisodes
+        // 1.0.34: Related/Similar tab — pure UI state, resets per anime.
+        // No pick yet = follow the default (Related when it has items,
+        // otherwise Similar); once the user picks a tab it sticks, even
+        // if the other list lands later.
+        var pickedRelatedTab by remember(anime.id) { mutableStateOf<DetailsRelatedTab?>(null) }
+        val defaultRelatedTab =
+          if (anime.relations.isNotEmpty()) DetailsRelatedTab.RELATED else DetailsRelatedTab.SIMILAR
+        val relatedTab = pickedRelatedTab ?: defaultRelatedTab
 
         LazyColumn(
           modifier =
@@ -649,14 +659,49 @@ fun DetailsScreen(
           // DetailsComponents.kt and lights up as soon as the
           // repository fills anime.relations (Worker C owns the
           // data); nothing further to wire here.
-          if (anime.relations.isNotEmpty()) {
+          // 1.0.34: the section shows when EITHER tab has items; the
+          // switch flips between franchise Related and genre Similar.
+          // An empty selected tab shows an honest empty line, never a
+          // fake list; both tabs hidden means the whole section hides.
+          if (anime.relations.isNotEmpty() || state.similarAnime.isNotEmpty()) {
             item(key = "details_related_anime") {
-              DetailsRelatedAnimeRow(
-                relations = anime.relations,
-                onRelationClick = { related ->
-                  onOpenRelatedAnime(related.id, "related_poster_${related.id}")
-                },
-              )
+              Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                DetailsRelatedTabSwitch(
+                  selected = relatedTab,
+                  onSelect = { pickedRelatedTab = it },
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                )
+                val shownRelations =
+                  if (relatedTab == DetailsRelatedTab.RELATED) anime.relations
+                  else state.similarAnime
+                val shownTitleRes =
+                  if (relatedTab == DetailsRelatedTab.RELATED) {
+                    R.string.details_related_anime_title
+                  } else {
+                    R.string.details_similar_title
+                  }
+                if (shownRelations.isEmpty()) {
+                  Text(
+                    text = stringResource(R.string.details_related_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier =
+                      Modifier.fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                  )
+                } else {
+                  DetailsRelatedAnimeRow(
+                    relations = shownRelations,
+                    titleRes = shownTitleRes,
+                    onRelationClick = { related ->
+                      onOpenRelatedAnime(related.id, "related_poster_${related.id}")
+                    },
+                  )
+                }
+              }
             }
           }
         }
