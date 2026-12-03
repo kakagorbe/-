@@ -148,6 +148,24 @@ fun DetailsScreen(
 
   LaunchedEffect(Unit) {
     viewModel.downloadFeedback.collect { event ->
+      // 1.0.15: ADM handoff — the intent fires here (UI layer). When ADM
+      // is missing or rejects the intent, toast and fall back to the
+      // in-app download with the same episode + quality.
+      if (event is DownloadFeedbackEvent.SendToAdm) {
+        if (AdmSender.sendToAdm(context, event.url)) {
+          toastState.show(
+            context.getString(R.string.downloads_sent_to_adm_msg),
+            isError = false,
+          )
+        } else {
+          toastState.show(
+            context.getString(R.string.downloads_adm_not_installed_msg),
+            isError = true,
+          )
+          viewModel.resolveAndDownload(event.episode, event.qualityLabel)
+        }
+        return@collect
+      }
       val (message, isError) =
         when (event) {
           is DownloadFeedbackEvent.Started ->
@@ -157,6 +175,9 @@ fun DetailsScreen(
             ) to false
           DownloadFeedbackEvent.NoDirectLink ->
             context.getString(R.string.downloads_no_direct_link_msg) to true
+          is DownloadFeedbackEvent.SendToAdm ->
+            // Unreachable: handled above, before the generic toast.
+            "" to false
         }
       toastState.show(message, isError = isError)
     }
@@ -628,6 +649,7 @@ fun DetailsScreen(
       DownloadQualityDialog(
         choice = qualityDialog,
         onConfirm = viewModel::confirmDownloadQuality,
+        onSendToAdm = viewModel::confirmDownloadWithAdm,
         onDismiss = viewModel::dismissDownloadQualityDialog,
       )
     }
@@ -757,6 +779,7 @@ private fun WatchlistStatusDialog(
 private fun DownloadQualityDialog(
   choice: DownloadQualityChoice,
   onConfirm: (String) -> Unit,
+  onSendToAdm: (String) -> Unit,
   onDismiss: () -> Unit,
 ) {
   var selected by remember(choice) { mutableStateOf(choice.selectedQuality) }
@@ -807,6 +830,20 @@ private fun DownloadQualityDialog(
               color = MaterialTheme.colorScheme.onSurface,
             )
           }
+        }
+        // 1.0.15: send the picked quality's link to ADM instead of the
+        // in-app downloader. Full-width, below the quality radios — the
+        // confirm (download) and cancel buttons stay as they are.
+        OutlinedButton(
+          onClick = { onSendToAdm(selected) },
+          shape = RoundedCornerShape(100.dp),
+          modifier =
+            Modifier.fillMaxWidth()
+              .padding(top = 8.dp)
+              .minimumInteractiveComponentSize()
+              .testTag("download_quality_send_adm"),
+        ) {
+          Text(text = stringResource(R.string.download_send_to_adm))
         }
       }
     },
