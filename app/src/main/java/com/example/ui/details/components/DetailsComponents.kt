@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -41,10 +42,14 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -67,6 +72,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -83,6 +89,7 @@ import com.example.domain.model.RelatedAnime
 import com.example.domain.model.WatchlistStatus
 import com.example.domain.repository.EpisodeProgress
 import com.example.ui.components.MehrLottieLoadingBadge
+import com.example.ui.details.DownloadQualityChoice
 import com.example.ui.details.SeasonTabOption
 import com.example.ui.home.components.HomeSectionHeader
 import com.example.ui.home.components.diagonalGlassShimmer
@@ -412,6 +419,17 @@ fun DetailsEpisodeCard(
   isReportDisabled: Boolean = false,
   onPlayEpisode: () -> Unit,
   onDownloadEpisode: () -> Unit,
+  /**
+   * 1.0.19: the anchored download menu's choice — non-null only for the
+   * episode whose qualities were just resolved. The menu is rendered
+   * inside this row, anchored to its download button.
+   */
+  downloadMenuChoice: DownloadQualityChoice? = null,
+  onDownloadMenuDismiss: () -> Unit = {},
+  /** In-app download with the quality picked in the menu. */
+  onDownloadMenuConfirm: (String) -> Unit = {},
+  /** Send the picked quality's link to ADM. */
+  onDownloadMenuSendToAdm: (String) -> Unit = {},
   onReportBrokenLink: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
@@ -692,66 +710,258 @@ fun DetailsEpisodeCard(
           }
         }
 
-        Surface(
-          shape = RoundedCornerShape(10.dp),
-          color =
-            if (downloadItem?.status == DownloadStatus.COMPLETED)
-              MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
-            else Color.Transparent,
-          modifier =
-            Modifier.size(36.dp)
-              .clip(RoundedCornerShape(10.dp))
-              .clickable(onClick = onDownloadEpisode)
-              .testTag("episode_download_${episode.episodeNumber}"),
-        ) {
-          Box(contentAlignment = Alignment.Center) {
-            when (downloadItem?.status) {
-              DownloadStatus.COMPLETED -> {
-                Icon(
-                  imageVector = Icons.Rounded.CheckCircle,
-                  contentDescription = stringResource(R.string.cd_episode_downloaded),
-                  tint = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.size(20.dp),
-                )
-              }
-              DownloadStatus.DOWNLOADING -> {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(20.dp)) {
-                  CircularProgressIndicator(
-                    progress = { (downloadItem.progressPercent.coerceIn(0, 100) / 100f) },
+        // 1.0.19: the download button is the menu's anchor — the
+        // DropdownMenu below positions itself against this Box, flips
+        // above the button when there is no room below, and dismisses
+        // on an outside tap or back press.
+        Box {
+          Surface(
+            shape = RoundedCornerShape(10.dp),
+            color =
+              if (downloadItem?.status == DownloadStatus.COMPLETED)
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+              else Color.Transparent,
+            modifier =
+              Modifier.size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onDownloadEpisode)
+                .testTag("episode_download_${episode.episodeNumber}"),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              when (downloadItem?.status) {
+                DownloadStatus.COMPLETED -> {
+                  Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = stringResource(R.string.cd_episode_downloaded),
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                  )
+                }
+                DownloadStatus.DOWNLOADING -> {
+                  Box(contentAlignment = Alignment.Center, modifier = Modifier.size(20.dp)) {
+                    CircularProgressIndicator(
+                      progress = { (downloadItem.progressPercent.coerceIn(0, 100) / 100f) },
+                      modifier = Modifier.size(20.dp),
+                      strokeWidth = 2.dp,
+                      color = MaterialTheme.colorScheme.primary,
+                      trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    )
+                  }
+                }
+                DownloadStatus.PAUSED -> {
+                  Icon(
+                    imageVector = Icons.Rounded.PauseCircle,
+                    contentDescription = stringResource(R.string.cd_episode_download_paused),
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                    modifier = Modifier.size(20.dp),
+                  )
+                }
+                DownloadStatus.FAILED -> {
+                  Icon(
+                    imageVector = Icons.Rounded.ErrorOutline,
+                    contentDescription = stringResource(R.string.downloads_status_failed),
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(20.dp),
+                  )
+                }
+                null -> {
+                  Icon(
+                    imageVector = Icons.Outlined.FileDownload,
+                    contentDescription = stringResource(R.string.cd_download_episode),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
                   )
                 }
               }
-              DownloadStatus.PAUSED -> {
-                Icon(
-                  imageVector = Icons.Rounded.PauseCircle,
-                  contentDescription = stringResource(R.string.cd_episode_download_paused),
-                  tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                  modifier = Modifier.size(20.dp),
-                )
-              }
-              DownloadStatus.FAILED -> {
-                Icon(
-                  imageVector = Icons.Rounded.ErrorOutline,
-                  contentDescription = stringResource(R.string.downloads_status_failed),
-                  tint = MaterialTheme.colorScheme.error,
-                  modifier = Modifier.size(20.dp),
-                )
-              }
-              null -> {
-                Icon(
-                  imageVector = Icons.Outlined.FileDownload,
-                  contentDescription = stringResource(R.string.cd_download_episode),
-                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                  modifier = Modifier.size(20.dp),
-                )
-              }
             }
           }
+          EpisodeDownloadMenu(
+            choice = downloadMenuChoice,
+            onDismiss = onDownloadMenuDismiss,
+            onConfirm = onDownloadMenuConfirm,
+            onSendToAdm = onDownloadMenuSendToAdm,
+          )
         }
+      }
+    }
+  }
+}
+
+/** ADM's brand accent for the menu's ADM row — fixed across themes, like the sample. */
+private val AdmOrange = Color(0xFFFF8A00)
+
+/**
+ * 1.0.19: the small download menu anchored to an episode row's download
+ * button (sample 5, chosen by Amin). Two sections: quality (gold radio
+ * rows — only qualities that actually exist for this episode) and
+ * download method (ADM in orange, in-app download in the theme accent).
+ * The header shows the episode title and the currently selected quality
+ * (it updates live as quality rows are tapped; a method row confirms
+ * with that quality). [DropdownMenu] handles the anchoring (below the
+ * button, flipping above when there is no room), outside-tap and
+ * back-press dismissal; the menu is 280dp wide and scrolls if its
+ * content ever exceeds the available height.
+ *
+ * Per-quality file sizes are deliberately NOT shown: no source reports
+ * a size per quality ([com.example.data.remote.streaming.StreamLink]
+ * has no size field), so showing one would be invented data.
+ */
+@Composable
+private fun EpisodeDownloadMenu(
+  choice: DownloadQualityChoice?,
+  onDismiss: () -> Unit,
+  onConfirm: (String) -> Unit,
+  onSendToAdm: (String) -> Unit,
+) {
+  // The selected quality is local to the menu: tapping a quality row
+  // only updates the header chip until a method row confirms it.
+  var selected by remember(choice) { mutableStateOf(choice?.selectedQuality.orEmpty()) }
+  val mehrColors = LocalMehrColors.current
+
+  DropdownMenu(
+    expanded = choice != null,
+    onDismissRequest = onDismiss,
+    modifier = Modifier.width(280.dp).testTag("download_menu"),
+  ) {
+    val current = choice ?: return@DropdownMenu
+    // Header: episode title + the currently selected quality.
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Text(
+        text =
+          current.episode.title.ifBlank {
+            stringResource(
+              R.string.episode_fallback_title,
+              toPersianNumber(current.episode.episodeNumber),
+            )
+          },
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
+      )
+      Surface(
+        shape = RoundedCornerShape(100.dp),
+        color = mehrColors.goldAccent.copy(alpha = 0.15f),
+      ) {
+        Text(
+          text = selected,
+          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+          color = mehrColors.goldAccent,
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+      }
+    }
+    Text(
+      text = stringResource(R.string.details_download_quality_title),
+      style = MaterialTheme.typography.labelMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    )
+    current.qualities.forEach { quality ->
+      Row(
+        modifier =
+          Modifier.fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .selectable(
+              selected = selected == quality,
+              onClick = { selected = quality },
+              role = Role.RadioButton,
+            )
+            .minimumInteractiveComponentSize()
+            .testTag("download_quality_option_$quality"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        RadioButton(
+          selected = selected == quality,
+          onClick = { selected = quality },
+          colors =
+            RadioButtonDefaults.colors(
+              selectedColor = mehrColors.goldAccent,
+              unselectedColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+        )
+        Text(
+          text = quality,
+          style = MaterialTheme.typography.bodyLarge,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+      }
+    }
+    HorizontalDivider(
+      modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+      color = MaterialTheme.colorScheme.outlineVariant,
+    )
+    Text(
+      text = stringResource(R.string.details_download_menu_method_title),
+      style = MaterialTheme.typography.labelMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    )
+    // 1.0.15: ADM — the picked quality's link goes to ADM instead of
+    // the in-app downloader (fresh resolve at tap time; the screen
+    // falls back to the in-app download when ADM is missing).
+    Row(
+      modifier =
+        Modifier.fillMaxWidth()
+          .padding(horizontal = 16.dp)
+          .clickable(onClick = { onSendToAdm(selected) })
+          .minimumInteractiveComponentSize()
+          .testTag("download_menu_method_adm"),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Outlined.FileDownload,
+        contentDescription = null,
+        tint = AdmOrange,
+        modifier = Modifier.size(20.dp),
+      )
+      Column {
+        Text(
+          text = "ADM",
+          style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+          text = stringResource(R.string.download_send_to_adm),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
+    Row(
+      modifier =
+        Modifier.fillMaxWidth()
+          .padding(horizontal = 16.dp)
+          .clickable(onClick = { onConfirm(selected) })
+          .minimumInteractiveComponentSize()
+          .testTag("download_menu_method_internal"),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Outlined.FileDownload,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(20.dp),
+      )
+      Column {
+        Text(
+          text = stringResource(R.string.details_download_menu_internal_title),
+          style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+          text = stringResource(R.string.details_download_menu_internal_subtitle),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
       }
     }
   }
