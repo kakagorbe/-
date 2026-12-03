@@ -6,9 +6,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.streaming.AnimexApiClient
+import com.example.data.remote.streaming.toDomainAnime
 import com.example.domain.model.Anime
 import com.example.domain.model.AnimeStatus
+import com.example.domain.model.PagedAnimeResult
 import com.example.domain.repository.AnimeRepository
+import com.example.ui.home.AnimeCountryOption
 import com.example.ui.home.AnimeGenreOption
 import com.example.ui.search.SearchFilterChip
 import com.example.ui.search.SearchViewMode
@@ -35,10 +38,12 @@ class BrowseViewModel(
   private var loadJob: Job? = null
   private var nextPageJob: Job? = null
   private var genresJob: Job? = null
+  private var countriesJob: Job? = null
 
   init {
     loadFirstPage(forceRefresh = false)
     loadGenres()
+    loadCountries()
   }
 
   /**
@@ -80,6 +85,53 @@ class BrowseViewModel(
           }
           is NetworkResult.Error -> {
             // Keep the static list: a failed genre fetch must not
+            // empty the chips or block browsing.
+          }
+        }
+      }
+  }
+
+  /** 1.0.15: country filter — single-select. Tapping a country selects
+   * it; tapping "All" (null) clears it. Every change reloads page 1.
+   * A no-op tap does not reload. */
+  fun selectCountry(country: AnimeCountryOption?) {
+    if (_uiState.value.selectedCountry == country) return
+    _uiState.update { it.copy(selectedCountry = country) }
+    loadFirstPage(forceRefresh = false)
+  }
+
+  /**
+   * 1.0.15: the country chips come from the source taxonomy
+   * ([AnimexApiClient.fetchCountries] — the animex WordPress `country`
+   * terms, Persian names, most-used first). On failure the list stays
+   * empty and the country row stays hidden, so browse never breaks
+   * when the endpoint is down. A country the user picked that the
+   * catalogue does not carry is dropped (and the list reloads once)
+   * instead of filtering on a name the server would never match.
+   */
+  fun loadCountries() {
+    val client = animexApiClient ?: return
+    countriesJob?.cancel()
+    countriesJob =
+      viewModelScope.launch {
+        when (val result = client.fetchCountries()) {
+          is NetworkResult.Success -> {
+            val options = result.data.map { AnimeCountryOption(id = it.id, name = it.name) }
+            if (options.isEmpty()) return@launch
+            val fetchedIds = options.map { it.id }.toSet()
+            var pruned = false
+            _uiState.update { state ->
+              val kept = state.selectedCountry?.takeIf { it.id in fetchedIds }
+              pruned = kept != state.selectedCountry
+              state.copy(
+                availableCountries = options,
+                selectedCountry = kept,
+              )
+            }
+            if (pruned) loadFirstPage(forceRefresh = false)
+          }
+          is NetworkResult.Error -> {
+            // Keep the empty list: a failed country fetch must not
             // empty the chips or block browsing.
           }
         }
@@ -186,6 +238,7 @@ class BrowseViewModel(
         selectedFilter = SearchFilterChip.ALL,
         selectedSort = BrowseSortOption.POPULARITY_DESC,
         selectedYear = null,
+        selectedCountry = null,
         excludedGenres = emptySet(),
       )
     }
@@ -213,6 +266,7 @@ class BrowseViewModel(
             seasonYear = state.selectedYear,
             page = 1,
             forceRefresh = forceRefresh,
+            countryId = state.selectedCountry?.id,
           )
 
         when (result) {
@@ -262,6 +316,7 @@ class BrowseViewModel(
     val capturedGenres = state.selectedGenres
     val capturedExcludedGenres = state.excludedGenres
     val capturedYear = state.selectedYear
+    val capturedCountry = state.selectedCountry
     nextPageJob?.cancel()
     nextPageJob =
       viewModelScope.launch {
@@ -275,6 +330,7 @@ class BrowseViewModel(
             seasonYear = capturedYear,
             page = nextPage,
             forceRefresh = false,
+            countryId = capturedCountry?.id,
           )
 
         val current = _uiState.value
@@ -283,7 +339,8 @@ class BrowseViewModel(
             current.selectedFilter == capturedFilter &&
             current.selectedGenres == capturedGenres &&
             current.excludedGenres == capturedExcludedGenres &&
-            current.selectedYear == capturedYear
+            current.selectedYear == capturedYear &&
+            current.selectedCountry == capturedCountry
         if (!stillCurrent) {
           _uiState.update { it.copy(isLoadingMore = false) }
           return@launch
@@ -323,6 +380,7 @@ class BrowseViewModel(
     seasonYear: Int?,
     page: Int,
     forceRefresh: Boolean,
+    countryId: Int? = null,
   ): NetworkResult<com.example.domain.model.PagedAnimeResult> {
     // 1.0.10: CURRENT_SEASON is a status now — the sources have no
     // season concept, so it means "currently airing" (RELEASING).
@@ -335,6 +393,30 @@ class BrowseViewModel(
         else -> null
       }
     val genreNames = genres.mapNotNull { it.genreName }.distinct()
+
+    // 1.0.15: a country selection switches browse to the WordPress
+    // `anime?country=` endpoint (same site, same post ids — see
+    // AnimexApiClient.fetchAnimeByCountry). Genre/status stay
+    // client-side (applyClientFilter); sort is newest-first there,
+    // since WP has no score sort. When the client is unavailable the
+    // country is ignored and the normal path runs instead.
+    val countryClient = animexApiClient
+    if (countryId != null && countryClient != null) {
+      return when (
+        val result = countryClient.fetchAnimeByCountry(countryId = countryId, page = page)
+      ) {
+        is NetworkResult.Success ->
+          NetworkResult.Success(
+            PagedAnimeResult(
+              items = result.data.items.map { it.toDomainAnime() },
+              currentPage = page,
+              lastPage = result.data.totalPages,
+              hasNextPage = result.data.hasNextPage,
+            )
+          )
+        is NetworkResult.Error -> result
+      }
+    }
 
     // 1.0.10: one server call. The source takes a single `genre=`, so
     // only the first selected genre goes to the server; the rest are
