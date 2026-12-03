@@ -90,7 +90,9 @@ import com.example.ui.home.components.HomeSectionHeader
 import com.example.ui.home.components.toPersianNumber
 import com.example.ui.player.PlayerActivity
 import com.example.ui.player.PlayerQualityOption
+import com.example.ui.theme.GlassBackground
 import com.example.ui.theme.LocalMehrColors
+import com.example.ui.theme.glassBackdropBlur
 import com.example.ui.webview.WebViewPlayerActivity
 
 @Composable
@@ -333,7 +335,15 @@ fun DetailsScreen(
     viewModel.clearResolutionState()
   }
 
-  Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+  // 1.0.20 (Glass): live blurred backdrop (banner when present, else
+  // cover) behind the details. Loading/error states have no anime yet,
+  // so they fall back to the plain Glass background colour.
+  val detailsAnime = (uiState as? DetailsUiState.Success)?.anime
+  GlassBackground(
+    posterUrl = detailsAnime?.bannerImageUrl ?: detailsAnime?.coverImageUrl,
+    modifier = modifier,
+  ) {
+  Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     when (val state = uiState) {
       DetailsUiState.Loading -> {
         DetailsLoadingShimmer(
@@ -705,6 +715,7 @@ fun DetailsScreen(
       modifier = Modifier.align(Alignment.TopCenter),
     )
   }
+  }
 }
 
 @Composable
@@ -952,7 +963,10 @@ private fun DetailsErrorView(
     }
 
     Surface(
-      modifier = Modifier.fillMaxWidth(),
+      modifier =
+        Modifier.fillMaxWidth()
+          // 1.0.20 (Glass): real 10dp backdrop blur. No-op in other themes.
+          .glassBackdropBlur(shape = RoundedCornerShape(24.dp)),
       shape = RoundedCornerShape(24.dp),
       color = mehrColors.glassSurface,
       border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
@@ -995,7 +1009,11 @@ private fun DetailsErrorView(
 private fun DetailsEpisodesEmptyCard() {
   val mehrColors = LocalMehrColors.current
   Surface(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    modifier =
+      Modifier.fillMaxWidth()
+        .padding(horizontal = 16.dp)
+        // 1.0.20 (Glass): real 10dp backdrop blur. No-op in other themes.
+        .glassBackdropBlur(shape = RoundedCornerShape(20.dp)),
     shape = RoundedCornerShape(20.dp),
     color = mehrColors.glassSurface,
     border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.4f)),
