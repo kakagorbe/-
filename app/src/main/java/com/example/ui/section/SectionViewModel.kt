@@ -45,6 +45,9 @@ import kotlinx.coroutines.launch
  * - SEXVIDEO_FULL_VIDEO (1.0.40): same server paging, the
  *   FreePornVideos-only "full video 18+" feed
  *   ([AnimeRepository.getSexVideoFullVideoFeedPage]).
+ * - SEXVIDEO_BRAZZERS (1.0.42): same server paging, the
+ *   FreePornVideos-only "Brazzers" studio feed
+ *   ([AnimeRepository.getSexVideoBrazzersFeedPage]).
  *
  * Client-side pages never re-fetch: the full list is fetched once
  * (page 1) and sliced. Server-paged kinds (anime + 1.0.36 sex-video)
@@ -70,7 +73,7 @@ class SectionViewModel(
   private val isAdultsKind =
     kind == SectionKind.ADULTS_TRENDING || kind == SectionKind.ADULTS_NEWEST ||
       kind == SectionKind.SEXVIDEO_TRENDING || kind == SectionKind.SEXVIDEO_NEWEST ||
-      kind == SectionKind.SEXVIDEO_FULL_VIDEO
+      kind == SectionKind.SEXVIDEO_FULL_VIDEO || kind == SectionKind.SEXVIDEO_BRAZZERS
 
   private val _uiState =
     MutableStateFlow(
@@ -266,6 +269,19 @@ class SectionViewModel(
         // (FreePornVideos only, "Full Video"-marked cards) is
         // fetched as the user scrolls, like the other sex-video kinds.
         animeRepository.getSexVideoFullVideoFeedPage(page = page).map { feedPage ->
+          PagedAnimeResult(
+            items = feedPage.items,
+            currentPage = page,
+            lastPage = if (feedPage.hasMore) page + 1 else page,
+            hasNextPage = feedPage.hasMore,
+          )
+        }
+      }
+      SectionKind.SEXVIDEO_BRAZZERS -> {
+        // 1.0.42: server pages — the next "Brazzers" studio page
+        // (FreePornVideos only, /networks/brazzers-com/) is fetched
+        // as the user scrolls, like the other sex-video kinds.
+        animeRepository.getSexVideoBrazzersFeedPage(page = page).map { feedPage ->
           PagedAnimeResult(
             items = feedPage.items,
             currentPage = page,
