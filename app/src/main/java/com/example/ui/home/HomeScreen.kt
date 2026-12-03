@@ -116,7 +116,6 @@ fun HomeScreen(
   val completedTitle = stringResource(R.string.section_completed)
   val adultsTitle = stringResource(R.string.section_adults)
   val adultsNewestTitle = stringResource(R.string.adults_newest)
-  val seeAllLabel = stringResource(R.string.action_see_all)
   val genreResultsPrefix = stringResource(R.string.genre_results_prefix)
   val selectedGenreLabel =
     uiState.selectedGenre.customLabel
@@ -345,7 +344,6 @@ fun HomeScreen(
                           uiState.selectedGenre.genreName.orEmpty(),
                         )
                       },
-                      endCardLabel = seeAllLabel,
                       onEndCardClick = {
                         onNavigateToSection(
                           SectionKind.GENRE,
@@ -367,7 +365,6 @@ fun HomeScreen(
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
                   onSeeAllClick = { onNavigateToSection(SectionKind.TRENDING, "") },
-                  endCardLabel = seeAllLabel,
                   onEndCardClick = { onNavigateToSection(SectionKind.TRENDING, "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
@@ -391,7 +388,6 @@ fun HomeScreen(
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
                   onSeeAllClick = { onNavigateToSection(SectionKind.LATEST, "") },
-                  endCardLabel = seeAllLabel,
                   onEndCardClick = { onNavigateToSection(SectionKind.LATEST, "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
@@ -415,7 +411,6 @@ fun HomeScreen(
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
                   onSeeAllClick = { onNavigateToSection(SectionKind.TOP_RATED, "") },
-                  endCardLabel = seeAllLabel,
                   onEndCardClick = { onNavigateToSection(SectionKind.TOP_RATED, "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
@@ -439,7 +434,6 @@ fun HomeScreen(
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
                   onSeeAllClick = { onNavigateToSection(SectionKind.WEEKLY_RELEASE, "") },
-                  endCardLabel = seeAllLabel,
                   onEndCardClick = { onNavigateToSection(SectionKind.WEEKLY_RELEASE, "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
@@ -463,7 +457,6 @@ fun HomeScreen(
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
                   onSeeAllClick = { onNavigateToSection(SectionKind.AIRING, "") },
-                  endCardLabel = seeAllLabel,
                   onEndCardClick = { onNavigateToSection(SectionKind.AIRING, "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
@@ -487,7 +480,6 @@ fun HomeScreen(
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
                   onSeeAllClick = { onNavigateToSection(SectionKind.COMPLETED, "") },
-                  endCardLabel = seeAllLabel,
                   onEndCardClick = { onNavigateToSection(SectionKind.COMPLETED, "") },
                   onAnimeClick = onOpenAnimeDetails,
                 )
@@ -512,7 +504,6 @@ fun HomeScreen(
                   parallaxOffset = parallaxOffset,
                   sharedTransitionScope = sharedTransitionScope,
                   animatedVisibilityScope = animatedVisibilityScope,
-                  seeAllLabel = seeAllLabel,
                   onOpenAdultsSection = { kind -> onNavigateToSection(kind, "") },
                 )
               }
