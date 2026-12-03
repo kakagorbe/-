@@ -309,7 +309,7 @@
     <string name="player_error_default">خطا در بارگذاری جریان ویدئو</string>
     <string name="player_buffering_timeout">پخش گیر کرده است؛ اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.</string>
     <string name="player_buffering_timeout_fallback">بارگذاری ویدئو طول کشید؛ در حال تلاش با کیفیت دیگر…</string>
-    <string name="player_quality_standard">کیفیت استاندارد</string>
+    <string name="player_quality_unknown">نامشخص</string>
     <string name="downloads_file_missing_msg">فایل ویدئو در حافظه دستگاه یافت نشد؛ می‌توانید دوباره دانلود کنید.</string>
 
     <!-- Phase 11 Remaining Fixes: Home, Browse, Search Filters, Details, Player, Settings, Cleanup -->
