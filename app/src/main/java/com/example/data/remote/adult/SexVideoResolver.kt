@@ -1,0 +1,454 @@
+package com.example.data.remote.adult
+
+import com.example.data.remote.common.NetworkFailure
+import com.example.data.remote.common.NetworkResult
+import com.example.data.remote.streaming.ResolvedStreamsResult
+import com.example.data.remote.streaming.SourceIds
+import com.example.data.remote.streaming.StreamAudioType
+import com.example.data.remote.streaming.StreamLink
+import com.example.data.remote.streaming.StreamingSource
+import com.example.data.remote.streaming.TitleNormalizer
+import com.example.domain.model.Anime
+import com.example.domain.model.Episode
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Sex-video search outcome. [results] are real videos from the six
+ * sources only. There are no genre counts here: the sex-video genre
+ * list is the fixed proven vocabulary ([SexVideoGenres.GENRES]),
+ * not a live catalog aggregation like the Hanime genres.
+ */
+data class SexVideoSearchOutcome(
+  val results: List<Anime>,
+)
+
+/**
+ * Sex-video home feeds (Anime lists, like [AdultFeeds] for hentai).
+ */
+data class SexVideoHomeFeeds(
+  val trending: List<Anime>,
+  val newest: List<Anime>,
+)
+
+/**
+ * Sex-video (18+ real movies, NOT hentai) resolver (1.0.35).
+ *
+ * Feeds + search come from [SexVideoApiClient] (Pornhub -> RedTube ->
+ * Eporner -> XVideos -> XNXX -> xHamster, best first). Playback
+ * resolves a video's own page to direct MP4s (HLS fallback where a
+ * source only offers a manifest); when the own source fails, the
+ * same title is tried on the next sources, with the 1.0.24 identity
+ * proof ([TitleNormalizer.isDuplicate] >= 0.80) — a different title
+ * is never silently substituted, and a title that exhausts all
+ * sources reports [NetworkFailure.NotAvailableInAnySource].
+ *
+ * Identity: source ids are strings (Pornhub viewkeys, Eporner ids,
+ * XVideos slugs), so domain ids are a stable hash of
+ * `source|rawId` inside the sex-video range ([SourceIds] 4M-10M).
+ * The id alone cannot be inverted back to the video, so every
+ * fetched video is registered in an in-memory registry AND a small
+ * disk JSON cache ([REGISTRY_CACHE_FILE], cap 500) — details and
+ * resolve look the video up there. When the registry misses
+ * (cache wiped), the episode's stored page URL rebuilds the item:
+ * the source comes from the URL host and the raw id from the URL
+ * itself, so playback still works. No fake entries are ever made.
+ *
+ * Every suspend function returns a [NetworkResult] (or a boolean)
+ * and never throws, except for coroutine cancellation, which is
+ * rethrown.
+ */
+class SexVideoResolver(
+  private val apiClient: SexVideoApiClient,
+  private val cacheDir: File?,
+) {
+  private val registry = LinkedHashMap<Int, SexVideoItem>()
+  private var registryLoadedFromDisk = false
+
+  /** True when at least one sex-video source answers. */
+  suspend fun probeReachability(): Boolean {
+    return try {
+      when (val result = apiClient.fetchFeeds()) {
+        is NetworkResult.Success -> true
+        is NetworkResult.Error -> false
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  suspend fun fetchFeeds(): NetworkResult<SexVideoHomeFeeds> {
+    return try {
+      when (val result = apiClient.fetchFeeds()) {
+        is NetworkResult.Error -> NetworkResult.Error(result.failure)
+        is NetworkResult.Success -> {
+          val feeds = result.data
+          NetworkResult.Success(
+            SexVideoHomeFeeds(
+              trending = registerAll(feeds.trending).map { it.toAnime() },
+              newest = registerAll(feeds.newest).map { it.toAnime() },
+            ),
+            result.fromCache,
+          )
+        }
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(NetworkFailure.Unknown(e))
+    }
+  }
+
+  suspend fun search(
+    query: String,
+    genres: Set<String>,
+    countries: Set<String>,
+  ): NetworkResult<SexVideoSearchOutcome> {
+    return try {
+      when (
+        val result =
+          apiClient.searchSexVideos(query = query, genres = genres, countries = countries)
+      ) {
+        is NetworkResult.Error -> NetworkResult.Error(result.failure)
+        is NetworkResult.Success -> {
+          val items = registerAll(result.data)
+          NetworkResult.Success(
+            SexVideoSearchOutcome(results = items.map { it.toAnime() }),
+          )
+        }
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(NetworkFailure.Unknown(e))
+    }
+  }
+
+  suspend fun fetchDetails(domainId: Int): NetworkResult<Anime> {
+    return try {
+      val item = lookup(domainId)
+        ?: return NetworkResult.Error(NetworkFailure.NotFound())
+      NetworkResult.Success(item.toAnime())
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(NetworkFailure.Unknown(e))
+    }
+  }
+
+  /**
+   * Resolve one sex video to playable links. The video's own source
+   * first (fresh signed MP4s from its page, fetched seconds before
+   * playback), then the same title on the next sources in order.
+   * Sex videos are single videos, so [episodeNumber] is always 1 and
+   * is accepted for signature compatibility only.
+   */
+  suspend fun resolveStreams(
+    anime: Anime,
+    @Suppress("UNUSED_PARAMETER") episodeNumber: Int,
+    excludedSources: Set<StreamingSource> = emptySet(),
+  ): NetworkResult<ResolvedStreamsResult> {
+    return try {
+      val item = lookup(anime.id) ?: rebuildFromAnime(anime)
+        ?: return NetworkResult.Error(NetworkFailure.NotFound())
+      val attempted = ArrayList<StreamingSource>()
+      // Own source first.
+      val ownSource = item.source.toStreamingSource()
+      if (ownSource !in excludedSources) {
+        attempted.add(ownSource)
+        val own = trySource(item, ownSource, attempted)
+        if (own is NetworkResult.Success) return own
+      }
+      // Cross-source fallback: same title, identity-proven, in order.
+      for (source in SexVideoSource.entries) {
+        if (source == item.source) continue
+        val streamingSource = source.toStreamingSource()
+        if (streamingSource in excludedSources) continue
+        attempted.add(streamingSource)
+        val candidates = apiClient.searchSource(source, anime.displayTitle)
+        if (candidates.isEmpty()) continue
+        val best =
+          candidates.maxByOrNull { TitleNormalizer.score(anime.displayTitle, it.title) }
+            ?: continue
+        if (!TitleNormalizer.isDuplicate(anime.displayTitle, best.title)) continue
+        val attempt = trySource(best, streamingSource, attempted)
+        if (attempt is NetworkResult.Success) return attempt
+      }
+      NetworkResult.Error(NetworkFailure.NotAvailableInAnySource())
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(NetworkFailure.Unknown(e))
+    }
+  }
+
+  private suspend fun trySource(
+    item: SexVideoItem,
+    source: StreamingSource,
+    attempted: List<StreamingSource>,
+  ): NetworkResult<ResolvedStreamsResult>? {
+    return try {
+      when (val result = apiClient.fetchVideoLinks(item)) {
+        is NetworkResult.Error -> null
+        is NetworkResult.Success -> {
+          val links =
+            result.data.map { link ->
+              StreamLink(
+                url = link.url,
+                qualityLabel = link.qualityLabel,
+                isDirectHlsOrVideo = true,
+                audioType = StreamAudioType.PERSIAN_SUB,
+                source = source,
+                headers =
+                  mapOf(
+                    "Referer" to item.source.baseUrl + "/",
+                    "User-Agent" to CHROME_USER_AGENT,
+                  ),
+                matchedTitle = item.title,
+                // MP4s download; HLS manifests do not (like HStream).
+                downloadUrl = link.url.takeIf { link.isDirectMp4 },
+                subtitleUrl = null,
+                audioLanguage = null,
+              )
+            }
+          if (links.isEmpty()) return null
+          NetworkResult.Success(
+            ResolvedStreamsResult(
+              links = links,
+              activeSource = source,
+              attemptedSources = attempted.toList(),
+            ),
+          )
+        }
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Registry: domain ids, memory + disk
+  // ------------------------------------------------------------------
+
+  /** Registers [items], returning them with their final domain ids. */
+  private fun registerAll(items: List<SexVideoItem>): List<RegisteredVideo> {
+    val out = ArrayList<RegisteredVideo>(items.size)
+    for (item in items) {
+      out.add(register(item))
+    }
+    saveRegistryToDisk()
+    return out
+  }
+
+  private fun register(item: SexVideoItem): RegisteredVideo {
+    val baseId = SourceIds.sexVideoDomainId(item.source, item.rawId)
+    var domainId = baseId
+    // Hash collision with a DIFFERENT video: nudge down inside the
+    // range until the id is free (or already this video). Bounded:
+    // the range holds ~6M ids and a list holds hundreds.
+    var guard = 0
+    while (registry[domainId]?.pageUrl != null && registry[domainId]?.pageUrl != item.pageUrl && guard < 10_000) {
+      domainId--
+      guard++
+    }
+    registry[domainId] = item
+    // Cap: drop the eldest entries (insertion-ordered map).
+    while (registry.size > REGISTRY_MAX_ITEMS) {
+      registry.remove(registry.keys.first())
+    }
+    return RegisteredVideo(item = item, domainId = domainId)
+  }
+
+  private fun lookup(domainId: Int): SexVideoItem? {
+    registry[domainId]?.let { return it }
+    loadRegistryFromDisk()
+    return registry[domainId]
+  }
+
+  /**
+   * Rebuilds a video item from the Anime itself: the episode carries
+   * the page URL ([Episode.externalSiteUrl]), the source comes from
+   * its host and the raw id from the URL. The rebuilt item is
+   * registered, so later lookups find it.
+   */
+  private fun rebuildFromAnime(anime: Anime): SexVideoItem? {
+    val pageUrl =
+      anime.episodes.firstOrNull()?.externalSiteUrl?.trim().orEmpty()
+    if (pageUrl.isBlank()) return null
+    val source =
+      SexVideoSource.entries.firstOrNull { pageUrl.startsWith(it.baseUrl) }
+        ?: return null
+    val rawId = rawIdFromPageUrl(source, pageUrl) ?: return null
+    val item =
+      SexVideoItem(
+        source = source,
+        rawId = rawId,
+        title = anime.displayTitle,
+        pageUrl = pageUrl,
+        thumbUrl = anime.coverImageUrl,
+        durationSeconds = anime.durationMinutes?.times(60),
+        views = anime.popularity.toLong(),
+        ratingPercent = anime.averageScore,
+        publishedAtUnix = null,
+        tags = anime.genres,
+      )
+    register(item)
+    saveRegistryToDisk()
+    return item
+  }
+
+  private fun rawIdFromPageUrl(source: SexVideoSource, pageUrl: String): String? {
+    return when (source) {
+      SexVideoSource.PORNHUB ->
+        Regex("viewkey=([0-9a-zA-Z]+)").find(pageUrl)?.groupValues?.getOrNull(1)
+      SexVideoSource.REDTUBE ->
+        pageUrl.trimEnd('/').substringAfterLast('/').takeIf { it.all { c -> c.isDigit() } }
+      SexVideoSource.EPORNER ->
+        Regex("/video-([0-9A-Za-z]+)/").find(pageUrl)?.groupValues?.getOrNull(1)
+      SexVideoSource.XVIDEOS ->
+        Regex("/video\\.([^/]+)/").find(pageUrl)?.groupValues?.getOrNull(1)
+      SexVideoSource.XNXX ->
+        Regex("/video-([^/]+)/").find(pageUrl)?.groupValues?.getOrNull(1)
+      SexVideoSource.XHAMSTER ->
+        pageUrl.trimEnd('/').substringAfterLast('-').takeIf { it.isNotBlank() }
+    }?.takeIf { it.isNotBlank() }
+  }
+
+  private fun loadRegistryFromDisk() {
+    if (registryLoadedFromDisk) return
+    registryLoadedFromDisk = true
+    val dir = cacheDir ?: return
+    try {
+      val file = File(dir, REGISTRY_CACHE_FILE)
+      if (!file.exists()) return
+      val arr = JSONArray(file.readText())
+      for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        val source =
+          runCatching { SexVideoSource.valueOf(obj.optString("source")) }.getOrNull()
+            ?: continue
+        val pageUrl = obj.optString("pageUrl")
+        val rawId = obj.optString("rawId")
+        if (pageUrl.isBlank() || rawId.isBlank()) continue
+        val item =
+          SexVideoItem(
+            source = source,
+            rawId = rawId,
+            title = obj.optString("title"),
+            pageUrl = pageUrl,
+            thumbUrl = obj.optString("thumbUrl").takeIf { it.isNotBlank() },
+            durationSeconds = obj.optInt("durationSeconds", 0).takeIf { it > 0 },
+            views = obj.optLong("views", 0L),
+            ratingPercent = obj.optInt("ratingPercent", -1).takeIf { it >= 0 },
+            publishedAtUnix = obj.optLong("publishedAtUnix", 0L).takeIf { it > 0 },
+            tags = obj.optJSONArray("tags")?.let { tagsArr ->
+              (0 until tagsArr.length()).mapNotNull { tagsArr.optString(it).takeIf { s -> s.isNotBlank() } }
+            } ?: emptyList(),
+          )
+        // Disk entries re-register under their stored domain id when
+        // free, so ids stay stable across restarts.
+        val domainId = obj.optInt("domainId", 0)
+        if (domainId != 0 && registry[domainId] == null) {
+          registry[domainId] = item
+        } else {
+          register(item)
+        }
+      }
+    } catch (_: Exception) {
+      // A corrupt cache is simply ignored — fresh fetches rebuild it.
+    }
+  }
+
+  private fun saveRegistryToDisk() {
+    val dir = cacheDir ?: return
+    try {
+      dir.mkdirs()
+      val arr = JSONArray()
+      for ((domainId, item) in registry) {
+        val obj = JSONObject()
+        obj.put("domainId", domainId)
+        obj.put("source", item.source.name)
+        obj.put("rawId", item.rawId)
+        obj.put("title", item.title)
+        obj.put("pageUrl", item.pageUrl)
+        obj.put("thumbUrl", item.thumbUrl ?: "")
+        obj.put("durationSeconds", item.durationSeconds ?: 0)
+        obj.put("views", item.views)
+        obj.put("ratingPercent", item.ratingPercent ?: -1)
+        obj.put("publishedAtUnix", item.publishedAtUnix ?: 0L)
+        val tagsArr = JSONArray()
+        item.tags.forEach { tagsArr.put(it) }
+        obj.put("tags", tagsArr)
+        arr.put(obj)
+      }
+      File(dir, REGISTRY_CACHE_FILE).writeText(arr.toString())
+    } catch (_: Exception) {
+      // Disk cache is best effort; memory still works.
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Mapping to the shared Anime model
+  // ------------------------------------------------------------------
+
+  private data class RegisteredVideo(
+    val item: SexVideoItem,
+    val domainId: Int,
+  )
+
+  private fun RegisteredVideo.toAnime(): Anime = item.toAnime(domainId)
+
+  private fun SexVideoItem.toAnime(domainId: Int = SourceIds.sexVideoDomainId(source, rawId)): Anime {
+    val country =
+      SexVideoGenres.COUNTRIES.firstOrNull { country ->
+        SexVideoGenres.mentionsCountry(tags, title, country.term)
+      }?.persianName
+    return Anime(
+      id = domainId,
+      romajiTitle = title,
+      displayTitle = title,
+      description = null,
+      episodesCount = 1,
+      durationMinutes = durationSeconds?.div(60),
+      averageScore = ratingPercent,
+      popularity = views.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+      genres = tags.take(6),
+      countryOfOrigin = country,
+      coverImageUrl = thumbUrl,
+      episodes =
+        listOf(
+          Episode(
+            animeId = domainId,
+            episodeNumber = 1,
+            title = "",
+            thumbnailUrl = thumbUrl,
+            // The page URL is the identity: the resolver rebuilds the
+            // video from it when the registry misses. It is NOT a
+            // title candidate (synonyms stay clean for matching).
+            externalSiteUrl = pageUrl,
+          ),
+        ),
+    )
+  }
+
+  private companion object {
+    const val REGISTRY_CACHE_FILE = "sexvideo_registry.json"
+    const val REGISTRY_MAX_ITEMS = 500
+  }
+}
+
+private fun SexVideoSource.toStreamingSource(): StreamingSource =
+  when (this) {
+    SexVideoSource.PORNHUB -> StreamingSource.PORNHUB
+    SexVideoSource.REDTUBE -> StreamingSource.REDTUBE
+    SexVideoSource.EPORNER -> StreamingSource.EPORNER
+    SexVideoSource.XVIDEOS -> StreamingSource.XVIDEOS
+    SexVideoSource.XNXX -> StreamingSource.XNXX
+    SexVideoSource.XHAMSTER -> StreamingSource.XHAMSTER
+  }
