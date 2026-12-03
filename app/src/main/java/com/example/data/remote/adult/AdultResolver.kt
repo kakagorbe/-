@@ -45,6 +45,26 @@ data class AdultFeeds(
   val newest: List<Anime>,
 )
 
+/** 1.0.23: one genre of the Hanime catalog with its title count. */
+data class AdultGenreCount(
+  val tag: String,
+  val count: Int,
+)
+
+/**
+ * 1.0.23: adults-search outcome. [results] are real catalog titles
+ * only (Hanime primary; no WatchHentai search — a WatchHentai-only
+ * title has no Hanime catalog id, so details and stream resolve
+ * could never open it, and showing it would be a dead result).
+ * [genreCounts] covers the WHOLE catalog (not just the filtered
+ * results), so the filter sheet always shows every genre with its
+ * true count. Both lists are real catalog data — nothing is invented.
+ */
+data class AdultSearchOutcome(
+  val results: List<Anime>,
+  val genreCounts: List<AdultGenreCount>,
+)
+
 class AdultResolver(
   private val hanime: HanimeApiClient,
   private val watchHentai: WatchHentaiApiClient,
@@ -93,6 +113,104 @@ class AdultResolver(
       val item = findItem(rawId)
         ?: return NetworkResult.Error(NetworkFailure.NotFound())
       NetworkResult.Success(item.toAnime())
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(NetworkFailure.Unknown(e))
+    }
+  }
+
+  /**
+   * 1.0.23: adults search — client-side search over the live Hanime
+   * guest catalog (same 30-min cache as the feeds, so repeated
+   * keystrokes cost no network). Name query + genre filter combine
+   * (AND): an item matches when every query token is found in its
+   * normalized titles (name / slug / search_titles, scored with
+   * [TitleNormalizer]) AND it carries ALL selected genres.
+   *
+   * Sorting: with a query, best match first (score, then views); with
+   * no query, most-viewed first. Results are capped ([SEARCH_MAX_RESULTS])
+   * so a blank query never builds a 3,484-row list. Genre counts come
+   * from the whole catalog, sorted by frequency — the sheet always
+   * shows every real genre, never a hardcoded list.
+   */
+  suspend fun searchCatalog(
+    query: String,
+    genres: Set<String>,
+  ): NetworkResult<AdultSearchOutcome> {
+    return try {
+      val items =
+        when (val result = hanime.fetchCatalog()) {
+          is NetworkResult.Error -> return NetworkResult.Error(result.failure)
+          is NetworkResult.Success -> result.data
+        }
+      val genreCounts =
+        items
+          .flatMap { it.tags }
+          .filter { it.isNotBlank() }
+          .groupingBy { it }
+          .eachCount()
+          .entries
+          .sortedWith(
+            compareByDescending<Map.Entry<String, Int>> { it.value }
+              .thenBy { it.key },
+          )
+          .map { AdultGenreCount(tag = it.key, count = it.value) }
+      val normalizedQuery = TitleNormalizer.normalizeSearchText(query.trim())
+      val queryTokens =
+        normalizedQuery.split(' ').filter { it.length >= 2 }
+      val matched =
+        items.filter { item ->
+          if (genres.isNotEmpty() && !genres.all { it in item.tags }) {
+            return@filter false
+          }
+          if (normalizedQuery.isBlank()) return@filter true
+          val haystack =
+            TitleNormalizer.normalizeSearchText(
+              listOf(item.name, item.slug.replace('-', ' '), item.searchTitles)
+                .filter { it.isNotBlank() }
+                .joinToString(" "),
+            )
+          val haystackTokens = haystack.split(' ').toSet()
+          val bestScore =
+            listOf(item.name, item.searchTitles)
+              .filter { it.isNotBlank() }
+              .maxOfOrNull { title ->
+                TitleNormalizer.scoreNormalized(
+                  normalizedQuery = normalizedQuery,
+                  normalizedTitle = TitleNormalizer.normalizeSearchText(title),
+                  rawQuery = query,
+                  rawTitle = title,
+                )
+              } ?: 0.0
+          bestScore >= ADULT_SEARCH_MATCH_THRESHOLD ||
+            (queryTokens.isNotEmpty() && queryTokens.all { it in haystackTokens })
+        }
+      val sorted =
+        if (normalizedQuery.isBlank()) {
+          matched.sortedByDescending { it.views }
+        } else {
+          matched.sortedWith(
+            compareByDescending<HanimeItem> { item ->
+              listOf(item.name, item.searchTitles)
+                .filter { it.isNotBlank() }
+                .maxOfOrNull { title ->
+                  TitleNormalizer.scoreNormalized(
+                    normalizedQuery = normalizedQuery,
+                    normalizedTitle = TitleNormalizer.normalizeSearchText(title),
+                    rawQuery = query,
+                    rawTitle = title,
+                  )
+                } ?: 0.0
+            }.thenByDescending { it.views },
+          )
+        }
+      NetworkResult.Success(
+        AdultSearchOutcome(
+          results = sorted.take(SEARCH_MAX_RESULTS).map { it.toAnime() },
+          genreCounts = genreCounts,
+        ),
+      )
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -354,4 +472,12 @@ class AdultResolver(
   private fun parseEpisodeNumber(slug: String): Int =
     Regex("-(\\d+)$").find(slug)?.groupValues?.getOrNull(1)?.toIntOrNull()
       ?: 1
+
+  private companion object {
+    // 1.0.23: adults search caps. A blank query must never build a
+    // 3,484-row list; the match threshold is the same 0.80 the
+    // streaming matchers use (see TitleNormalizer).
+    const val SEARCH_MAX_RESULTS = 100
+    const val ADULT_SEARCH_MATCH_THRESHOLD = 0.80
+  }
 }
