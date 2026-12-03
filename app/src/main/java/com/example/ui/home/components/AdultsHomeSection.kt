@@ -59,8 +59,9 @@ fun LazyListScope.AdultsHomeSection(
   parallaxOffset: ParallaxOffset = ParallaxOffset(),
   sharedTransitionScope: SharedTransitionScope? = null,
   animatedVisibilityScope: AnimatedVisibilityScope? = null,
-  // 1.0.26c: navigation for the floating pull-ring indicator.
-  // Null callback = no indicator.
+  // 1.0.26d: navigation for the "مشاهده همه" header link (the pull
+  // gesture is gone — the header link opens the section page).
+  // Null callback = no header link.
   onOpenAdultsSection: ((SectionKind) -> Unit)? = null,
 ) {
   item(key = "adults_header") {
@@ -134,13 +135,12 @@ fun LazyListScope.AdultsHomeSection(
         sectionKey = "adults_trending",
         title = adultsTitle,
         items = state.adultsTrending,
-        maxItems = 20,
+        maxItems = 30,
         showEpisodeBadge = false,
         parallaxOffset = parallaxOffset,
         sharedTransitionScope = sharedTransitionScope,
         animatedVisibilityScope = animatedVisibilityScope,
-        onSeeAllClick = null,
-        onEndCardClick =
+        onSeeAllClick =
           onOpenAdultsSection?.let { openSection ->
             { openSection(SectionKind.ADULTS_TRENDING) }
           },
@@ -150,13 +150,12 @@ fun LazyListScope.AdultsHomeSection(
         sectionKey = "adults_newest",
         title = adultsNewestTitle,
         items = state.adultsNewest,
-        maxItems = 20,
+        maxItems = 30,
         showEpisodeBadge = false,
         parallaxOffset = parallaxOffset,
         sharedTransitionScope = sharedTransitionScope,
         animatedVisibilityScope = animatedVisibilityScope,
-        onSeeAllClick = null,
-        onEndCardClick =
+        onSeeAllClick =
           onOpenAdultsSection?.let { openSection ->
             { openSection(SectionKind.ADULTS_NEWEST) }
           },
