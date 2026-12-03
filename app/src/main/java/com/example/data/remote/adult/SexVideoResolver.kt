@@ -20,9 +20,24 @@ import org.json.JSONObject
  * sources only. There are no genre counts here: the sex-video genre
  * list is the fixed proven vocabulary ([SexVideoGenres.GENRES]),
  * not a live catalog aggregation like the Hanime genres.
+ *
+ * 1.0.36: [hasMore] is true while at least one source's raw page
+ * was non-empty — another page may exist. The caller pages on
+ * while it is true; a page where every source comes back empty
+ * ends the paging.
  */
 data class SexVideoSearchOutcome(
   val results: List<Anime>,
+  val hasMore: Boolean,
+)
+
+/**
+ * One sex-video feed page for a «مشاهده همه» section page
+ * (1.0.36). Same [hasMore] rule as [SexVideoSearchOutcome].
+ */
+data class SexVideoFeedPage(
+  val items: List<Anime>,
+  val hasMore: Boolean,
 )
 
 /**
@@ -111,13 +126,68 @@ class SexVideoResolver(
     return try {
       when (
         val result =
-          apiClient.searchSexVideos(query = query, genres = genres, countries = countries)
+          apiClient.searchSexVideos(query = query, genres = genres, countries = countries, page = 1)
       ) {
         is NetworkResult.Error -> NetworkResult.Error(result.failure)
         is NetworkResult.Success -> {
-          val items = registerAll(result.data)
+          val items = registerAll(result.data.items)
           NetworkResult.Success(
-            SexVideoSearchOutcome(results = items.map { it.toAnime() }),
+            SexVideoSearchOutcome(results = items.map { it.toAnime() }, hasMore = result.data.hasMore),
+          )
+        }
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(NetworkFailure.Unknown(e))
+    }
+  }
+
+  /**
+   * 1.0.36: one further search page (page 2+). Same query + genres +
+   * countries as [search] — the caller pages on while
+   * [SexVideoSearchOutcome.hasMore] is true.
+   */
+  suspend fun searchPage(
+    query: String,
+    genres: Set<String>,
+    countries: Set<String>,
+    page: Int,
+  ): NetworkResult<SexVideoSearchOutcome> {
+    return try {
+      when (
+        val result =
+          apiClient.searchSexVideos(query = query, genres = genres, countries = countries, page = page)
+      ) {
+        is NetworkResult.Error -> NetworkResult.Error(result.failure)
+        is NetworkResult.Success -> {
+          val items = registerAll(result.data.items)
+          NetworkResult.Success(
+            SexVideoSearchOutcome(results = items.map { it.toAnime() }, hasMore = result.data.hasMore),
+          )
+        }
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(NetworkFailure.Unknown(e))
+    }
+  }
+
+  /**
+   * 1.0.36: one feed page for a «مشاهده همه» section page —
+   * [trending] picks most-viewed, otherwise newest-first. Page 1
+   * is what the home rows show; later pages keep coming while
+   * [SexVideoFeedPage.hasMore] is true.
+   */
+  suspend fun fetchFeedPage(trending: Boolean, page: Int): NetworkResult<SexVideoFeedPage> {
+    return try {
+      when (val result = apiClient.fetchFeedPage(trending = trending, page = page)) {
+        is NetworkResult.Error -> NetworkResult.Error(result.failure)
+        is NetworkResult.Success -> {
+          val items = registerAll(result.data.items)
+          NetworkResult.Success(
+            SexVideoFeedPage(items = items.map { it.toAnime() }, hasMore = result.data.hasMore),
           )
         }
       }
