@@ -50,11 +50,12 @@ data class SearchUiState(
   val selectedFilter: SearchFilterChip = SearchFilterChip.ALL,
   val selectedStatus: SearchStatusFilter = SearchStatusFilter.ALL,
   val selectedYear: Int? = null,
-  // 1.0.23: the filter bottom sheet (sample A — bottom sheet, picked by
-  // the user) replaces the inline advanced-filters panel: genre +
-  // country + status + year live in the sheet, as draft until Apply.
-  // The Tune icon opens the sheet; the badge counts all four groups.
-  val isFilterSheetOpen: Boolean = false,
+  // 1.0.35b: the filter popup (sample 3 as a popup, picked by the
+  // user) replaces the 1.0.23 sheet: genre + country +
+  // status + year live in the popup, as draft until Apply. The
+  // 🎛️ فیلتر button opens the popup; the badge counts all four
+  // groups.
+  val isFilterPopupOpen: Boolean = false,
   // 1.0.23: genre list — the live Animex list when it lands (same
   // source as Browse), the static list until then. The "All" option
   // (genreName == null) is never offered in the sheet: multi-select
@@ -77,7 +78,7 @@ data class SearchUiState(
   // `?country_exclude=`, verified live). Items with no country data
   // still pass through (same pass-through rule as include mode).
   val countryExclude: Boolean = false,
-  // 1.0.23: draft selections inside the sheet — Apply copies them to
+  // 1.0.23: draft selections inside the popup — Apply copies them to
   // the applied sets above; Cancel/dismiss throws them away.
   val draftGenres: Set<AnimeGenreOption> = emptySet(),
   val draftCountries: Set<AnimeCountryOption> = emptySet(),
