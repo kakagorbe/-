@@ -142,8 +142,9 @@ fun DetailsScreen(
         return
       }
     }
-    // 1.0.2: resolves the episode's qualities first, then shows the quality
-    // picker — the download itself starts from the picker.
+    // 1.0.19: resolves the episode's qualities first, then shows the
+    // anchored download menu on the episode row — the download itself
+    // starts from the menu.
     viewModel.requestDownload(episode, preferredQualityLabel)
   }
 
@@ -573,6 +574,17 @@ fun DetailsScreen(
                   onDownloadEpisode = {
                     startDownloadWithPermission(anime, episode)
                   },
+                  // 1.0.19: the anchored download menu lives on this
+                  // row's download button — only the episode whose
+                  // qualities were just resolved shows it (episode
+                  // numbers are unique within one season's list).
+                  downloadMenuChoice =
+                    state.downloadMenuChoice?.takeIf {
+                      it.episode.episodeNumber == episode.episodeNumber
+                    },
+                  onDownloadMenuDismiss = viewModel::dismissDownloadMenu,
+                  onDownloadMenuConfirm = viewModel::confirmDownloadQuality,
+                  onDownloadMenuSendToAdm = viewModel::confirmDownloadWithAdm,
                   onReportBrokenLink = {
                     viewModel.reportBrokenLink(episode)
                   },
@@ -647,20 +659,12 @@ fun DetailsScreen(
       )
     }
 
-    // 1.0.2: download quality picker (only qualities that exist for this
-    // episode; pre-selected = saved playback default when available).
-    val qualityDialog = (uiState as? DetailsUiState.Success)?.downloadQualityDialog
-    if (qualityDialog != null) {
-      DownloadQualityDialog(
-        choice = qualityDialog,
-        onConfirm = viewModel::confirmDownloadQuality,
-        onSendToAdm = viewModel::confirmDownloadWithAdm,
-        onDismiss = viewModel::dismissDownloadQualityDialog,
-      )
-    }
+    // 1.0.19: the download menu is anchored to the episode row's
+    // download button (see DetailsEpisodeCard) — no screen-level
+    // dialog any more.
 
     // 1.0.5: library-status picker (same AlertDialog + radio-row
-    // pattern as the quality picker above). The status is saved only
+    // pattern as the other pickers on this screen). The status is saved only
     // on confirm, and the toast comes from the ViewModel result.
     if (statusDialogOpen) {
       val successState = uiState as? DetailsUiState.Success
@@ -773,99 +777,6 @@ private fun WatchlistStatusDialog(
       TextButton(
         onClick = onDismiss,
         modifier = Modifier.minimumInteractiveComponentSize().testTag("watchlist_status_cancel"),
-      ) {
-        Text(text = stringResource(R.string.action_cancel))
-      }
-    },
-  )
-}
-
-@Composable
-private fun DownloadQualityDialog(
-  choice: DownloadQualityChoice,
-  onConfirm: (String) -> Unit,
-  onSendToAdm: (String) -> Unit,
-  onDismiss: () -> Unit,
-) {
-  var selected by remember(choice) { mutableStateOf(choice.selectedQuality) }
-
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-    title = {
-      Text(
-        text = stringResource(R.string.details_download_quality_title),
-        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-      )
-    },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-          text =
-            choice.episode.title.ifBlank {
-              stringResource(
-                R.string.episode_fallback_title,
-                toPersianNumber(choice.episode.episodeNumber),
-              )
-            },
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        choice.qualities.forEach { quality ->
-          Row(
-            modifier =
-              Modifier.fillMaxWidth()
-                .selectable(
-                  selected = selected == quality,
-                  onClick = { selected = quality },
-                  role = Role.RadioButton,
-                )
-                .minimumInteractiveComponentSize()
-                .testTag("download_quality_option_$quality"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            RadioButton(
-              selected = selected == quality,
-              onClick = { selected = quality },
-            )
-            Text(
-              text = quality,
-              style = MaterialTheme.typography.bodyLarge,
-              color = MaterialTheme.colorScheme.onSurface,
-            )
-          }
-        }
-        // 1.0.15: send the picked quality's link to ADM instead of the
-        // in-app downloader. Full-width, below the quality radios — the
-        // confirm (download) and cancel buttons stay as they are.
-        OutlinedButton(
-          onClick = { onSendToAdm(selected) },
-          shape = RoundedCornerShape(100.dp),
-          modifier =
-            Modifier.fillMaxWidth()
-              .padding(top = 8.dp)
-              .minimumInteractiveComponentSize()
-              .testTag("download_quality_send_adm"),
-        ) {
-          Text(text = stringResource(R.string.download_send_to_adm))
-        }
-      }
-    },
-    confirmButton = {
-      Button(
-        onClick = { onConfirm(selected) },
-        shape = RoundedCornerShape(100.dp),
-        modifier =
-          Modifier.minimumInteractiveComponentSize().testTag("download_quality_confirm"),
-      ) {
-        Text(text = stringResource(R.string.action_download))
-      }
-    },
-    dismissButton = {
-      TextButton(
-        onClick = onDismiss,
-        modifier = Modifier.minimumInteractiveComponentSize().testTag("download_quality_cancel"),
       ) {
         Text(text = stringResource(R.string.action_cancel))
       }
