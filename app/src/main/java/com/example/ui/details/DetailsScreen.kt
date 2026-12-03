@@ -82,6 +82,7 @@ import com.example.ui.details.components.DetailsEpisodeCard
 import com.example.ui.details.components.DetailsHeroHeader
 import com.example.ui.details.components.DetailsLoadingShimmer
 import com.example.ui.details.components.DetailsRelatedAnimeRow
+import com.example.ui.details.components.DetailsSeasonChipsRow
 import com.example.ui.details.components.DetailsSeasonTabsRow
 import com.example.ui.details.components.DetailsStudioRow
 import com.example.ui.details.components.DetailsSynopsisCard
@@ -269,12 +270,19 @@ fun DetailsScreen(
               },
           )
         }
-      val animeEpisodes = resolved.anime.episodes
+      // 1.0.29: the player only ever receives AIRED episodes — the
+      // visible list keeps unaired ("به‌زودی") rows, but auto-play-next
+      // must never land on one (the 1.0.3 ViewModel filter is gone, so
+      // this is the guard now). The resolved episode itself is always
+      // aired (only aired rows are tappable), so this list is never
+      // empty here; both arrays come from the same filtered list, so
+      // numbers and titles stay aligned.
+      val animeEpisodes = resolved.anime.episodes.filter { it.isAired }
       context.startActivity(
         PlayerActivity.createIntent(
           context = context,
           animeId = resolved.anime.id,
-          animeTitle = resolved.anime.displayTitle,
+          animeTitle = resolved.anime.cleanTitle,
           coverImageUrl = resolved.anime.coverImageUrl,
           episodeNumber = resolved.episode.episodeNumber,
           episodeTitle = resolvedEpisodeTitle,
@@ -315,7 +323,7 @@ fun DetailsScreen(
           WebViewPlayerActivity.createIntent(
             context = context,
             url = embedLink.url,
-            title = "${resolved.anime.displayTitle} - $resolvedEpisodeTitle",
+            title = "${resolved.anime.cleanTitle} - $resolvedEpisodeTitle",
             // 1.0.2: no source name in the UI (internal extra only).
             sourceName = embedLink.source.persianName,
             referer = embedLink.headers["Referer"].orEmpty(),
@@ -362,19 +370,28 @@ fun DetailsScreen(
 
       is DetailsUiState.Success -> {
         val anime = state.anime
-        val episodesHeaderTitle = stringResource(R.string.details_episodes_title)
+        // 1.0.29: grouped adult titles show "همهٔ قسمت‌ها" as the
+        // episode-list header — Hanime titles are single-episode by
+        // construction, so >1 episode means grouped (AdultResolver
+        // grouping). Every other title keeps the normal header.
+        val episodesHeaderTitle =
+          if (SourceIds.kindOf(anime.id) == SourceIds.SourceKind.HANIME &&
+            state.visibleEpisodes.size > 1
+          ) {
+            stringResource(R.string.details_all_episodes)
+          } else {
+            stringResource(R.string.details_episodes_title)
+          }
         // 1.0.2: resolving is shown as a small spinner on the episode row
         // itself (see DetailsEpisodeCard) — no modal overlay any more.
         val resolvingEpisodeNumber =
           (streamResolutionState as? StreamResolutionState.Resolving)?.episodeNumber
-        // 1.0.2: episodes grouped by their effective season — the season the
-        // episode itself reports (Episode.seasonNumber), otherwise this
-        // screen's season-tab position. Null key = season unknown: one
-        // plain group with no season header.
-        val groupedEpisodes =
-          remember(anime.episodes, state.currentSeasonNumber) {
-            anime.episodes.groupBy { it.effectiveSeasonNumber(state.currentSeasonNumber) }
-          }
+        // 1.0.29: the episode list is the ViewModel's visibleEpisodes —
+        // the selected season only (or all episodes when the title
+        // carries no season info). The season chips above are the
+        // season indicator now; there are no per-group headers any
+        // more, so the list is one flat list.
+        val visibleEpisodes = state.visibleEpisodes
 
         LazyColumn(
           modifier =
@@ -443,11 +460,11 @@ fun DetailsScreen(
                 // anime have negative ids, so an anilist.co/anime/<id>
                 // URL would be a dead link. The share is just the
                 // title + app name (details_share_text is 1-arg now).
-                val shareBody = context.getString(R.string.details_share_text, anime.displayTitle)
+                val shareBody = context.getString(R.string.details_share_text, anime.cleanTitle)
                 val sendIntent =
                   Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, anime.displayTitle)
+                    putExtra(Intent.EXTRA_SUBJECT, anime.cleanTitle)
                     putExtra(Intent.EXTRA_TEXT, shareBody)
                   }
                 context.startActivity(
@@ -496,12 +513,34 @@ fun DetailsScreen(
           }
 
 
-          item(key = "details_seasons") {
-            DetailsSeasonTabsRow(
-              seasons = state.seasonTabs,
-              selectedSeasonAnimeId = state.selectedSeasonAnimeId,
-              onSelectSeason = viewModel::selectSeason,
-            )
+          // 1.0.29: season selection, under the hero. The chips are the
+          // in-page selector (one per season of THIS anime, shown only
+          // when there is more than one); the old tabs row is
+          // cross-anime navigation (prequel/sequel ids) and renders
+          // only when the chain actually leaves this anime — so the
+          // two never double up as "season" UI, and a lone self-tab
+          // (the no-relations case) no longer shows at all.
+          val hasCrossAnimeSeasons = state.seasonTabs.any { it.animeId != anime.id }
+          val showSeasonChips = state.availableSeasons.size > 1
+          if (hasCrossAnimeSeasons || showSeasonChips) {
+            item(key = "details_seasons") {
+              Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                if (hasCrossAnimeSeasons) {
+                  DetailsSeasonTabsRow(
+                    seasons = state.seasonTabs,
+                    selectedSeasonAnimeId = state.selectedSeasonAnimeId,
+                    onSelectSeason = viewModel::selectSeason,
+                  )
+                }
+                if (showSeasonChips) {
+                  DetailsSeasonChipsRow(
+                    seasons = state.availableSeasons,
+                    selectedSeason = state.selectedSeasonNumber,
+                    onSelectSeason = viewModel::selectSeasonNumber,
+                  )
+                }
+              }
+            }
           }
 
           item(key = "details_episodes_header") {
@@ -540,24 +579,19 @@ fun DetailsScreen(
             }
           }
 
-          if (anime.episodes.isEmpty()) {
+          if (visibleEpisodes.isEmpty()) {
             item(key = "details_episodes_empty") { DetailsEpisodesEmptyCard() }
           } else {
-            groupedEpisodes.forEach { (seasonNumber, seasonEpisodes) ->
-              if (seasonNumber != null && groupedEpisodes.size > 1) {
-                item(key = "details_season_header_$seasonNumber") {
-                  Text(
-                    text = seasonLabelText(seasonNumber),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                  )
-                }
-              }
-              items(
-                items = seasonEpisodes,
-                key = { ep -> "${anime.id}_s${seasonNumber ?: 0}_ep_${ep.episodeNumber}" },
-              ) { episode ->
+            // 1.0.29: one flat list — the selected season only (see
+            // visibleEpisodes above). No per-group season headers:
+            // the chips are the season indicator now.
+            items(
+              items = visibleEpisodes,
+              key = { ep ->
+                val season = ep.effectiveSeasonNumber(state.currentSeasonNumber)
+                "${anime.id}_s${season ?: 0}_ep_${ep.episodeNumber}"
+              },
+            ) { episode ->
                 val progress =
                   state.episodeProgressByKey.progressFor(
                     episode,
@@ -565,7 +599,7 @@ fun DetailsScreen(
                   )
                 DetailsEpisodeCard(
                   episode = episode,
-                  rowSeasonNumber = seasonNumber,
+                  rowSeasonNumber = episode.effectiveSeasonNumber(state.currentSeasonNumber),
                   durationMinutes = anime.durationMinutes,
                   // 1.0.12: episode rows use the anime poster as their
                   // thumbnail (no source sends per-episode stills).
@@ -600,7 +634,6 @@ fun DetailsScreen(
                   },
                 )
               }
-            }
           }
 
           // 1.0.5: characters (separate extras query — hidden until
@@ -611,6 +644,11 @@ fun DetailsScreen(
             }
           }
 
+          // 1.0.29: "مرتبط‌ها" slot (below the episodes) —
+          // DetailsRelatedAnimeRow already exists in
+          // DetailsComponents.kt and lights up as soon as the
+          // repository fills anime.relations (Worker C owns the
+          // data); nothing further to wire here.
           if (anime.relations.isNotEmpty()) {
             item(key = "details_related_anime") {
               DetailsRelatedAnimeRow(
@@ -657,7 +695,7 @@ fun DetailsScreen(
             WebViewPlayerActivity.createIntent(
               context = context,
               url = url,
-              title = "${failedState.anime.displayTitle} - $failedEpTitle",
+              title = "${failedState.anime.cleanTitle} - $failedEpTitle",
               // 1.0.2: no source name in the UI (internal extra only;
               // this fallback URL is the first source's own site search).
               sourceName = StreamingSource.FILMJOO.persianName,
@@ -717,16 +755,6 @@ fun DetailsScreen(
   }
   }
 }
-
-@Composable
-private fun seasonLabelText(seasonNumber: Int): String =
-  when (seasonNumber) {
-    1 -> stringResource(R.string.details_season_first)
-    2 -> stringResource(R.string.details_season_second)
-    3 -> stringResource(R.string.details_season_third)
-    else -> stringResource(R.string.details_season_nth, toPersianNumber(seasonNumber))
-  }
-
 
 @Composable
 private fun WatchlistStatusDialog(
