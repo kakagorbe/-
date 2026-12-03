@@ -103,6 +103,9 @@ class SearchViewModel(
     // in fetchPageForState), so they live here and refetch on change.
     // Genres are client-side only and stay out of this flow.
     val countries: Set<AnimeCountryOption> = emptySet(),
+    // 1.0.32: exclude mode — the same countries, excluded server-side
+    // (`?country_exclude=`). Part of the criteria: flipping it refetches.
+    val countryExclude: Boolean = false,
   )
 
   private val searchQueryFlow = MutableStateFlow("")
@@ -227,6 +230,7 @@ class SearchViewModel(
                   criteria.chip,
                   currentGenreFilterNames(),
                   currentCountryFilterNames(),
+                  criteria.countryExclude,
                 )
               // 1.0.5 (group F): live suggestions are the top rows of this
               // same debounced search — no second network call per
@@ -297,6 +301,7 @@ class SearchViewModel(
         isFilterSheetOpen = true,
         draftGenres = it.selectedGenres,
         draftCountries = it.selectedCountries,
+        draftCountryExclude = it.countryExclude,
         draftStatus = it.selectedStatus,
         draftYear = it.selectedYear,
       )
@@ -331,6 +336,11 @@ class SearchViewModel(
     }
   }
 
+  /** 1.0.32: country mode inside the sheet draft — include vs "except". */
+  fun setDraftCountryExclude(exclude: Boolean) {
+    _uiState.update { it.copy(draftCountryExclude = exclude) }
+  }
+
   /** 1.0.23: status inside the sheet draft (single-select). */
   fun setDraftStatus(status: SearchStatusFilter) {
     _uiState.update { it.copy(draftStatus = status) }
@@ -356,6 +366,7 @@ class SearchViewModel(
         isFilterSheetOpen = false,
         selectedGenres = it.draftGenres,
         selectedCountries = it.draftCountries,
+        countryExclude = it.draftCountryExclude,
         selectedStatus = it.draftStatus,
         selectedYear = it.draftYear,
       )
@@ -365,6 +376,7 @@ class SearchViewModel(
         status = draft.draftStatus,
         year = draft.draftYear,
         countries = draft.draftCountries,
+        countryExclude = draft.draftCountryExclude,
       )
     }
     recomputeResultsFromRaw()
@@ -376,6 +388,7 @@ class SearchViewModel(
       it.copy(
         draftGenres = emptySet(),
         draftCountries = emptySet(),
+        draftCountryExclude = false,
         draftStatus = SearchStatusFilter.ALL,
         draftYear = null,
       )
@@ -386,6 +399,18 @@ class SearchViewModel(
   fun removeGenre(genre: AnimeGenreOption) {
     if (genre !in _uiState.value.selectedGenres) return
     _uiState.update { it.copy(selectedGenres = it.selectedGenres - genre) }
+    recomputeResultsFromRaw()
+  }
+
+  /**
+   * 1.0.32: flip the applied country mode (include <-> "except") from
+   * the mode chip's X. The countries stay selected; the list refetches
+   * through the criteria flow.
+   */
+  fun setCountryExclude(exclude: Boolean) {
+    if (_uiState.value.countryExclude == exclude) return
+    _uiState.update { it.copy(countryExclude = exclude) }
+    criteriaFlow.update { it.copy(countryExclude = exclude) }
     recomputeResultsFromRaw()
   }
 
@@ -439,6 +464,7 @@ class SearchViewModel(
         selectedYear = null,
         selectedGenres = emptySet(),
         selectedCountries = emptySet(),
+        countryExclude = false,
       )
     }
     criteriaFlow.update {
@@ -446,6 +472,7 @@ class SearchViewModel(
         status = SearchStatusFilter.ALL,
         year = null,
         countries = emptySet(),
+        countryExclude = false,
       )
     }
     recomputeResultsFromRaw()
@@ -469,6 +496,9 @@ class SearchViewModel(
   private fun currentCountryFilterNames(): Set<String> =
     _uiState.value.selectedCountries.map { it.name }.toSet()
 
+  /** 1.0.32: whether the country filter currently excludes. */
+  private fun currentCountryExclude(): Boolean = _uiState.value.countryExclude
+
   /** 1.0.23: re-run the client-side filter on the fetched page. */
   private fun recomputeResultsFromRaw() {
     val state = _uiState.value
@@ -480,6 +510,7 @@ class SearchViewModel(
             state.selectedFilter,
             currentGenreFilterNames(),
             currentCountryFilterNames(),
+            currentCountryExclude(),
           ),
       )
     }
@@ -617,6 +648,7 @@ class SearchViewModel(
         status = state.selectedStatus,
         year = state.selectedYear,
         countries = state.selectedCountries,
+        countryExclude = state.countryExclude,
       )
     // 1.0.23: genres are client-side only (not in FilterCriteria) —
     // capture them separately for the same staleness check.
@@ -640,6 +672,7 @@ class SearchViewModel(
             current.selectedStatus == capturedCriteria.status &&
             current.selectedYear == capturedCriteria.year &&
             current.selectedCountries == capturedCriteria.countries &&
+            current.countryExclude == capturedCriteria.countryExclude &&
             currentGenreFilterNames() == capturedGenres
         if (!stillCurrent) {
           _uiState.update { it.copy(isLoadingMore = false) }
@@ -655,6 +688,7 @@ class SearchViewModel(
                 _uiState.value.selectedFilter,
                 currentGenreFilterNames(),
                 currentCountryFilterNames(),
+                currentCountryExclude(),
               )
             _uiState.update {
               it.copy(
@@ -681,13 +715,15 @@ class SearchViewModel(
    * selection never wipes a query search; it bites on the discover
    * lists (items carry genres) and on the WP country branch (items
    * carry both). Genre is ALL-of (an item must carry every selected
-   * genre); country is ANY-of (one of the selected countries).
+   * genre); country is ANY-of (one of the selected countries) — or,
+   * in 1.0.32 exclude mode, NONE-of (none of the selected countries).
    */
   private fun applyFilter(
     items: List<Anime>,
     filter: SearchFilterChip,
     genreNames: Set<String> = emptySet(),
     countryNames: Set<String> = emptySet(),
+    countryExclude: Boolean = false,
   ): List<Anime> {
     val withGenres =
       if (genreNames.isEmpty()) items
@@ -698,7 +734,11 @@ class SearchViewModel(
       }
     val withCountries =
       if (countryNames.isEmpty()) withGenres
-      else {
+      else if (countryExclude) {
+        withGenres.filter { anime ->
+          anime.countryOfOrigin == null || anime.countryOfOrigin !in countryNames
+        }
+      } else {
         withGenres.filter { anime ->
           anime.countryOfOrigin == null || anime.countryOfOrigin in countryNames
         }
@@ -798,14 +838,13 @@ class SearchViewModel(
         )
       criteria.countries.isNotEmpty() ->
         // 1.0.23: country filter (empty query) — the animex WP
-        // country endpoint, first selected country only (the WP API
-        // takes one country per call; the remaining selected countries
-        // are enforced client-side by applyFilter's ANY-of rule).
-        // Browse's fetchAnimeByCountry branch (1.0.15) is the model.
-        // Genre (incl. the GENRE preset) is NOT passed to the server
-        // here — it applies client-side in applyFilter. Without a
-        // wired client, fall back to the normal discover path.
-        fetchCountryPage(criteria.countries, page)
+        // country endpoint. 1.0.32: multi-country is a parallel union
+        // and exclude mode is one `?country_exclude=` call (both
+        // verified live); see fetchCountryPage. Genre (incl. the
+        // GENRE preset) is NOT passed to the server here — it applies
+        // client-side in applyFilter. Without a wired client, fall
+        // back to the normal discover path.
+        fetchCountryPage(criteria.countries, criteria.countryExclude, page)
       initialPreset == SearchPreset.GENRE && initialGenre.isNotBlank() ->
         // 1.0.10: a genre preset is a source browse filtered by that
         // (Persian) genre name, plus any status/year the user picked.
@@ -835,20 +874,29 @@ class SearchViewModel(
   }
 
   /**
-   * 1.0.23: one page from the animex WP country endpoint. The WP API
-   * takes a single country per call, so the first selected country
-   * (lowest WP id, stable order) drives the fetch; any further
-   * selected countries are enforced client-side by applyFilter's
-   * ANY-of rule. [toDomainAnime] fills genres + countryOfOrigin from
-   * the WP post, so the client-side filter can see them.
+   * 1.0.23: one page from the animex WP country endpoint.
+   * 1.0.32: multi-country is a parallel per-country union
+   * ([AnimexApiClient.fetchAnimeByCountries] — the WP API takes one
+   * `country=` id per call, verified live), and exclude mode is one
+   * server call ([AnimexApiClient.fetchAnimeExcludingCountries],
+   * `?country_exclude=`, verified live). [toDomainAnime] fills genres
+   * + countryOfOrigin from the WP post, so the client-side filter
+   * can still see them (it re-applies the same rule on the union).
    */
   private suspend fun fetchCountryPage(
     countries: Set<AnimeCountryOption>,
+    countryExclude: Boolean,
     page: Int,
   ): NetworkResult<com.example.domain.model.PagedAnimeResult> {
     val client = animexApiClient ?: return fetchPresetPage(initialPreset, page)
-    val countryId = countries.sortedBy { it.id }.first().id
-    return when (val result = client.fetchAnimeByCountry(countryId = countryId, page = page)) {
+    val countryIds = countries.map { it.id }
+    val result =
+      if (countryExclude) {
+        client.fetchAnimeExcludingCountries(countryIds = countryIds, page = page)
+      } else {
+        client.fetchAnimeByCountries(countryIds = countryIds, page = page)
+      }
+    return when (result) {
       is NetworkResult.Success ->
         NetworkResult.Success(
           com.example.domain.model.PagedAnimeResult(
