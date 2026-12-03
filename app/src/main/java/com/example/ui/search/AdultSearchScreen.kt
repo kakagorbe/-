@@ -51,6 +51,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.distinctUntilChanged
 import com.example.R
 import com.example.data.remote.adult.SexVideoGenres
+import com.example.data.remote.adult.SexVideoSource
 import com.example.domain.model.Anime
 import com.example.ui.components.MehrLottieEmptyState
 import com.example.ui.components.MehrLottieLoadingBadge
@@ -325,13 +326,40 @@ fun AdultSearchScreen(
                 )
               }
             }
+          // 1.0.40: the source group exists ONLY on the sex-video
+          // tab — the hentai tab searches the Hanime catalog only
+          // (WatchHentai/HentaiMama/HStream are playback fallbacks
+          // with no search index), so there is nothing to pick
+          // there. The chips carry the REAL site names (Amin,
+          // 2026-12-04): that is the whole point of the picker —
+          // pick HQPorner and every result is from HQPorner. Real
+          // names appear ONLY here in the filter, never on video
+          // cards or home rows.
+          if (uiState.tab == AdultSearchTab.SEX_VIDEO) {
+            FilterSheetGroup(
+              title = stringResource(R.string.adult_search_filter_source),
+            ) {
+              FilterChipFlow(
+                items =
+                  SexVideoSource.entries.map { source ->
+                    FilterSheetItem(
+                      key = source.name,
+                      label = sexVideoSourceDisplayName(source),
+                      count = null,
+                      selected = source in uiState.draftSources,
+                      onToggle = { viewModel.toggleDraftSource(source) },
+                    )
+                  },
+              )
+            }
           }
           }
         }
       }
     }
+    }
 
-    if (uiState.selectedGenres.isNotEmpty() || uiState.selectedCountries.isNotEmpty()) {
+    if (uiState.selectedGenres.isNotEmpty() || uiState.selectedCountries.isNotEmpty() || uiState.isSourceFilterActive) {
       val chips =
         uiState.selectedGenres.sorted().map { tag ->
           ActiveFilterChip(
@@ -351,6 +379,15 @@ fun AdultSearchScreen(
               label =
                 SexVideoGenres.COUNTRY_BY_TERM[term]?.persianName ?: term,
               onRemove = { viewModel.removeCountry(term) },
+            )
+          } +
+          // 1.0.40: one removable chip per picked source (real site
+          // name, like the picker — see sexVideoSourceDisplayName).
+          uiState.selectedSources.sortedBy { it.ordinal }.map { source ->
+            ActiveFilterChip(
+              key = "source_${source.name}",
+              label = sexVideoSourceDisplayName(source),
+              onRemove = { viewModel.removeSource(source) },
             )
           }
       ActiveFilterChips(
@@ -569,3 +606,24 @@ private fun AdultSearchTabSwitch(
     }
   }
 }
+
+/**
+ * 1.0.40: the display name of a sex-video source, used ONLY by the
+ * adult-search source filter (picker chips + active chips). Real
+ * site names appear nowhere else in the UI — never on video cards,
+ * home rows or section pages (standing rule; Amin 2026-12-04
+ * explicitly allowed them in the filter picker only, so he can pick
+ * one site and see only its videos). Order is the fixed best-first
+ * merge order.
+ */
+private fun sexVideoSourceDisplayName(source: SexVideoSource): String =
+  when (source) {
+    SexVideoSource.PORNHUB -> "Pornhub"
+    SexVideoSource.REDTUBE -> "RedTube"
+    SexVideoSource.EPORNER -> "Eporner"
+    SexVideoSource.HQPORNER -> "HQPorner"
+    SexVideoSource.FREEPORNVIDEOS -> "FreePornVideos"
+    SexVideoSource.XVIDEOS -> "XVideos"
+    SexVideoSource.XNXX -> "XNXX"
+    SexVideoSource.XHAMSTER -> "xHamster"
+  }
