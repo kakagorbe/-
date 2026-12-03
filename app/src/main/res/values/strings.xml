@@ -428,6 +428,7 @@
     <string name="err_graphql">خطای سرویس اطلاعات انیمه: %1$s</string>
     <string name="err_source_unavailable">منبع پخش در دسترس نیست.</string>
     <string name="err_unknown">خطای غیرمنتظره رخ داد. لطفاً دوباره تلاش کنید.</string>
+    <string name="err_not_available_in_any_source">در هیچ منبعی پیدا نشد. این عنوان فعلاً قابل پخش نیست.</string>
 
     <string name="download_err_generic">خطا در دریافت فایل</string>
     <string name="download_err_empty_body">پاسخ ویدئو خالی است</string>
