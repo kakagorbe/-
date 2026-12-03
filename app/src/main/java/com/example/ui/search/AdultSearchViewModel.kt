@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.remote.adult.AdultPasswordStore
 import com.example.data.remote.common.NetworkResult
+import com.example.domain.model.Anime
 import com.example.domain.repository.AnimeRepository
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -25,11 +26,12 @@ import kotlinx.coroutines.launch
  *
  * The catalog comes from [AnimeRepository.searchAdultCatalog] (same
  * 30-min cache as the home feeds), so typing costs no network.
- * Name query + selected genres combine (AND). Results are capped
- * at 100 by the resolver — a blank query never builds a 3,484-row
- * list. Nothing here ever touches main search, home, library,
- * continue-watching or history: the state and the results live only
- * in this ViewModel.
+ * Name query + selected genres combine (AND). Results come back as
+ * the full matched list and are shown 20 at a time — [loadMore]
+ * appends the next page from the cached full list, so paging never
+ * re-fetches the catalog. Nothing here ever touches main search, home,
+ * library, continue-watching or history: the state and the results
+ * live only in this ViewModel.
  */
 @OptIn(FlowPreview::class)
 class AdultSearchViewModel(
@@ -50,6 +52,10 @@ class AdultSearchViewModel(
   // applies launch separate searches; a stale one finishing late
   // must never overwrite a newer result.
   private var searchGeneration = 0
+  // 1.0.26: the full result list from the resolver; [AdultSearchUiState.results]
+  // holds only the visible window (first page), and [loadMore] slices
+  // the next page from this list — no re-fetch per page.
+  private var allResults: List<Anime> = emptyList()
 
   init {
     observeDebouncedSearch()
@@ -88,6 +94,23 @@ class AdultSearchViewModel(
   /** Retry after an unreachable (VPN) failure. */
   fun retry() {
     refresh()
+  }
+
+  /**
+   * 1.0.26: append the next page of the current full result list.
+   * Instant local slicing over [allResults] — no network, no loading
+   * spinner. A no-op when everything is already visible.
+   */
+  fun loadMore() {
+    val visible = _uiState.value.results.size
+    if (visible >= allResults.size) return
+    val next = allResults.take(visible + ADULT_SEARCH_PAGE_SIZE)
+    _uiState.update {
+      it.copy(
+        results = next,
+        hasMoreResults = allResults.size > next.size,
+      )
+    }
   }
 
   /** Open the genre filter bottom sheet (draft seeded from applied). */
@@ -192,11 +215,13 @@ class AdultSearchViewModel(
     ) {
       is NetworkResult.Success -> {
         if (generation != searchGeneration) return
+        allResults = result.data.results
         _uiState.update {
           it.copy(
             isLoading = false,
             isCatalogLoading = false,
-            results = result.data.results,
+            results = allResults.take(ADULT_SEARCH_PAGE_SIZE),
+            hasMoreResults = allResults.size > ADULT_SEARCH_PAGE_SIZE,
             genreCounts = result.data.genreCounts,
             isUnreachable = false,
           )
@@ -234,5 +259,8 @@ class AdultSearchViewModel(
   private companion object {
     // Same 300 ms debounce as the main search.
     const val SEARCH_DEBOUNCE_MS = 300L
+    // 1.0.26: search page size — the visible window grows by this
+    // many titles per [loadMore] call.
+    const val ADULT_SEARCH_PAGE_SIZE = 20
   }
 }
