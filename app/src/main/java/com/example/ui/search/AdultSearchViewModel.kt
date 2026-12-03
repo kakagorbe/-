@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.remote.adult.AdultPasswordStore
+import com.example.data.remote.adult.SexVideoSource
 import com.example.data.remote.common.NetworkResult
 import com.example.domain.model.Anime
 import com.example.domain.repository.AnimeRepository
@@ -131,20 +132,29 @@ class AdultSearchViewModel(
       if (current.tab == AdultSearchTab.SEX_VIDEO) current.selectedGenres else current.savedSexVideoGenres
     val savedSexVideoCountries =
       if (current.tab == AdultSearchTab.SEX_VIDEO) current.selectedCountries else current.savedSexVideoCountries
+    // 1.0.40: the sex-video source picker is saved/restored with the
+    // tab like the other filters (the hentai tab has no sources).
+    val savedSexVideoSources =
+      if (current.tab == AdultSearchTab.SEX_VIDEO) current.selectedSources else current.savedSexVideoSources
     val restoredGenres =
       if (tab == AdultSearchTab.HENTAI) savedHentaiGenres else savedSexVideoGenres
     val restoredCountries =
       if (tab == AdultSearchTab.HENTAI) emptySet() else savedSexVideoCountries
+    val restoredSources =
+      if (tab == AdultSearchTab.HENTAI) emptySet() else savedSexVideoSources
     _uiState.update {
       it.copy(
         tab = tab,
         savedHentaiGenres = savedHentaiGenres,
         savedSexVideoGenres = savedSexVideoGenres,
         savedSexVideoCountries = savedSexVideoCountries,
+        savedSexVideoSources = savedSexVideoSources,
         selectedGenres = restoredGenres,
         selectedCountries = restoredCountries,
+        selectedSources = restoredSources,
         draftGenres = emptySet(),
         draftCountries = emptySet(),
+        draftSources = emptySet(),
         genreSearchQuery = "",
         countrySearchQuery = "",
         isFilterPopupOpen = false,
@@ -221,6 +231,8 @@ class AdultSearchViewModel(
     val query = _uiState.value.query
     val genres = _uiState.value.selectedGenres
     val countries = _uiState.value.selectedCountries
+    // 1.0.40: the picked sources restrict the next page too.
+    val sources = _uiState.value.selectedSources
     sexVideoPageJob?.cancel()
     sexVideoPageJob =
       viewModelScope.launch {
@@ -231,6 +243,7 @@ class AdultSearchViewModel(
               genres = genres,
               countries = countries,
               page = page,
+              sources = sources,
             )
         ) {
           is NetworkResult.Success -> {
@@ -269,6 +282,7 @@ class AdultSearchViewModel(
         isFilterPopupOpen = true,
         draftGenres = it.selectedGenres,
         draftCountries = it.selectedCountries,
+        draftSources = it.selectedSources,
       )
     }
   }
@@ -300,6 +314,17 @@ class AdultSearchViewModel(
     }
   }
 
+  /** 1.0.40: toggle one source in the popup draft (multi-select). */
+  fun toggleDraftSource(source: SexVideoSource) {
+    _uiState.update {
+      it.copy(
+        draftSources =
+          if (source in it.draftSources) it.draftSources - source
+          else it.draftSources + source,
+      )
+    }
+  }
+
   /** The quick search field inside the popup (finds a genre). */
   fun setGenreSearchQuery(query: String) {
     _uiState.update { it.copy(genreSearchQuery = query) }
@@ -317,6 +342,12 @@ class AdultSearchViewModel(
         isFilterPopupOpen = false,
         selectedGenres = it.draftGenres,
         selectedCountries = it.draftCountries,
+        // 1.0.40: picking all eight sources is the default (no
+        // restriction) — normalise it back to empty, so the badge
+        // and the search both treat it as "all".
+        selectedSources =
+          if (it.draftSources.size >= SexVideoSource.entries.size) emptySet()
+          else it.draftSources,
         genreSearchQuery = "",
         countrySearchQuery = "",
       )
@@ -326,7 +357,7 @@ class AdultSearchViewModel(
 
   /** Reset — clear the sheet draft only (Apply still needed). */
   fun resetFilterPopup() {
-    _uiState.update { it.copy(draftGenres = emptySet(), draftCountries = emptySet()) }
+    _uiState.update { it.copy(draftGenres = emptySet(), draftCountries = emptySet(), draftSources = emptySet()) }
   }
 
   /** Remove one applied genre chip (tapping its X) and re-search. */
@@ -342,6 +373,14 @@ class AdultSearchViewModel(
     if (term !in _uiState.value.selectedCountries) return
     val remaining = _uiState.value.selectedCountries - term
     _uiState.update { it.copy(selectedCountries = remaining) }
+    refresh()
+  }
+
+  /** 1.0.40: remove one applied source chip and re-search. */
+  fun removeSource(source: SexVideoSource) {
+    if (source !in _uiState.value.selectedSources) return
+    val remaining = _uiState.value.selectedSources - source
+    _uiState.update { it.copy(selectedSources = remaining) }
     refresh()
   }
 
@@ -361,8 +400,15 @@ class AdultSearchViewModel(
 
   /** 1.0.35: clear every applied filter (genres + countries). */
   fun clearAllFilters() {
-    if (_uiState.value.selectedGenres.isEmpty() && _uiState.value.selectedCountries.isEmpty()) return
-    _uiState.update { it.copy(selectedGenres = emptySet(), selectedCountries = emptySet()) }
+    if (_uiState.value.selectedGenres.isEmpty() && _uiState.value.selectedCountries.isEmpty() && _uiState.value.selectedSources.isEmpty()) return
+    _uiState.update { it.copy(selectedGenres = emptySet(), selectedCountries = emptySet(), selectedSources = emptySet()) }
+    refresh()
+  }
+
+  /** 1.0.40: clear the applied source restriction and re-search. */
+  fun clearAllSources() {
+    if (_uiState.value.selectedSources.isEmpty()) return
+    _uiState.update { it.copy(selectedSources = emptySet()) }
     refresh()
   }
 
@@ -385,7 +431,7 @@ class AdultSearchViewModel(
    * never fake titles.
    *
    * 1.0.35: the hentai tab searches the Hanime catalog (name +
-   * genres); the sex-video tab searches the six sex-video sources
+   * genres); the sex-video tab searches the eight sex-video sources
    * (name + genres + countries). The sex-video run never fills
    * [AdultSearchUiState.genreCounts] — its genre list is the fixed
    * proven vocabulary, shown without counts.
@@ -404,6 +450,7 @@ class AdultSearchViewModel(
             query = state.query,
             genres = state.selectedGenres,
             countries = state.selectedCountries,
+            sources = state.selectedSources,
           )
       ) {
         is NetworkResult.Success -> {
