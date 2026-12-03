@@ -3,6 +3,7 @@ package com.example.ui.library
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.remote.streaming.SourceIds
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.model.WatchlistAnime
 import com.example.domain.model.WatchlistStatus
@@ -47,6 +48,12 @@ class LibraryViewModel(
   // counts below so the database is observed once, not twice.
   private val rawWatchlist: StateFlow<List<WatchlistAnime>?> =
     libraryRepository.observeWatchlist()
+      // 1.0.17: adult titles never appear in the library (list or counts).
+      .map { list ->
+        list?.filter {
+          SourceIds.kindOf(it.animeId) != SourceIds.SourceKind.HANIME
+        }
+      }
       .stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -92,9 +99,14 @@ class LibraryViewModel(
         libraryRepository.observeContinueWatching(limit = 50),
         _sortMode,
       ) { list, mode ->
+        // 1.0.17: adult titles never appear in the library history.
+        val normal =
+          list.filter {
+            SourceIds.kindOf(it.animeId) != SourceIds.SourceKind.HANIME
+          }
         when (mode) {
-          LibrarySortMode.TITLE -> list.sortedBy { it.animeTitle.lowercase() }
-          LibrarySortMode.RECENTLY_ADDED -> list.sortedByDescending { it.updatedAtEpochMs }
+          LibrarySortMode.TITLE -> normal.sortedBy { it.animeTitle.lowercase() }
+          LibrarySortMode.RECENTLY_ADDED -> normal.sortedByDescending { it.updatedAtEpochMs }
         }
       }
       .stateIn(
