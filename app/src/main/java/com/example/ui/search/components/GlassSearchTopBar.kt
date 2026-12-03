@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -22,9 +23,6 @@ import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -65,10 +63,22 @@ fun GlassSearchTopBar(
   onToggleViewMode: () -> Unit,
   modifier: Modifier = Modifier,
   activeFilterCount: Int = 0,
-  // 1.0.23: the Tune button opens the filter bottom sheet (sample A,
-  // picked by the user). The old inline-panel toggle
-  // (isFiltersExpanded / onToggleFilters) is gone with the panel.
-  onOpenFilterSheet: (() -> Unit)? = null,
+  // 1.0.35b: the 🎛️ فیلتر pill opens the filter popup (sample 3 as
+  // a popup, picked by the user) instead of the 1.0.23 bottom
+  // sheet. The popup is anchored to the pill's Box, the same
+  // DropdownMenu pattern as the 1.0.19 download menu. The old
+  // inline-panel toggle (isFiltersExpanded / onToggleFilters) is
+  // gone with the panel, and the Tune icon button is gone with the
+  // sheet. The caller (SearchScreen) passes the popup's groups as
+  // [filterPopupContent]; null means no popup (button hidden with
+  // [onOpenFilterPopup] == null).
+  onOpenFilterPopup: (() -> Unit)? = null,
+  isFilterPopupOpen: Boolean = false,
+  onFilterPopupDismiss: () -> Unit = {},
+  onFilterPopupReset: () -> Unit = {},
+  onFilterPopupApply: () -> Unit = {},
+  filterPopupTitle: String = "",
+  filterPopupContent: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
   val mehrColors = LocalMehrColors.current
   val keyboardController = LocalSoftwareKeyboardController.current
@@ -193,46 +203,25 @@ fun GlassSearchTopBar(
       }
     }
 
-    if (onOpenFilterSheet != null) {
-      Surface(
-        shape = CircleShape,
-        color =
-          if (activeFilterCount > 0) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
-          } else {
-            mehrColors.glassSurface
-          },
-        border =
-          BorderStroke(
-            width = 1.dp,
-            color =
-              if (activeFilterCount > 0) MaterialTheme.colorScheme.primary
-              else mehrColors.glassBorder.copy(alpha = 0.45f),
-          ),
-      ) {
-        IconButton(
-          onClick = onOpenFilterSheet,
-          modifier = Modifier.minimumInteractiveComponentSize().testTag("search_filters_toggle"),
-        ) {
-          BadgedBox(
-            badge = {
-              if (activeFilterCount > 0) {
-                Badge(
-                  containerColor = MaterialTheme.colorScheme.primary,
-                  contentColor = MaterialTheme.colorScheme.onPrimary,
-                ) {
-                  Text(text = com.example.ui.home.components.toPersianNumber(activeFilterCount))
-                }
-              }
-            }
+    if (onOpenFilterPopup != null) {
+      // 1.0.35b: the Box is the popup's anchor — the DropdownMenu
+      // positions itself against it, exactly like the 1.0.19
+      // download menu's anchor Box.
+      Box {
+        FilterButton(
+          count = activeFilterCount,
+          onClick = onOpenFilterPopup,
+          modifier = Modifier.testTag("search_filters_toggle"),
+        )
+        if (isFilterPopupOpen && filterPopupContent != null) {
+          FilterPopup(
+            title = filterPopupTitle,
+            onDismiss = onFilterPopupDismiss,
+            onReset = onFilterPopupReset,
+            onApply = onFilterPopupApply,
+            testTag = "search_filter_popup",
           ) {
-            Icon(
-              imageVector = Icons.Rounded.Tune,
-              contentDescription = stringResource(R.string.search_advanced_filters),
-              tint =
-                if (activeFilterCount > 0) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            filterPopupContent()
           }
         }
       }
