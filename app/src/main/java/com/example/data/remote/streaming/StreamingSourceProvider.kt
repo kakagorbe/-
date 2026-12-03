@@ -565,6 +565,7 @@ class StreamingFallbackResolver(
         StreamingSource.PORNHUB -> ADULT_PROBE_TIMEOUT_MS
         StreamingSource.REDTUBE -> ADULT_PROBE_TIMEOUT_MS
         StreamingSource.EPORNER -> ADULT_PROBE_TIMEOUT_MS
+        StreamingSource.HQPORNER -> ADULT_PROBE_TIMEOUT_MS
         StreamingSource.XVIDEOS -> ADULT_PROBE_TIMEOUT_MS
         StreamingSource.XNXX -> ADULT_PROBE_TIMEOUT_MS
         StreamingSource.XHAMSTER -> ADULT_PROBE_TIMEOUT_MS
