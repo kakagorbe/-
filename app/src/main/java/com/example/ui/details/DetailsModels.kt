@@ -141,19 +141,6 @@ sealed interface DetailsUiState {
     val selectedSeasonNumber: Int? = null,
     /** Distinct seasons present on [anime]'s episodes, sorted ascending. Empty when season-blind. */
     val availableSeasons: List<Int> = emptyList(),
-    /**
-     * 1.0.29: the episodes the UI shows for [selectedSeasonNumber] —
-     * that season's episodes, plus episodes with unknown season (their
-     * effective season IS the selected one, same rule the ViewModel's
-     * resolve path uses). Null selection = the whole list, unchanged.
-     */
-    val visibleEpisodes: List<Episode>
-      get() {
-        val selected = selectedSeasonNumber ?: return anime.episodes
-        return anime.episodes.filter { episode ->
-          (episode.seasonNumber ?: selected) == selected
-        }
-      },
     val episodeDownloads: Map<Int, DownloadItem> = emptyMap(),
     /** Per-episode progress, keyed by (effective season, episode number). */
     val episodeProgressByKey: Map<Pair<Int, Int>, EpisodeProgress> = emptyMap(),
@@ -163,5 +150,25 @@ sealed interface DetailsUiState {
     val downloadMenuChoice: DownloadQualityChoice? = null,
     /** (effective season, episode) pairs whose broken link was already reported. */
     val reportedBrokenLinks: Set<Pair<Int, Int>> = emptySet(),
-  ) : DetailsUiState
+  ) : DetailsUiState {
+    /**
+     * 1.0.29: the episodes the UI shows for [selectedSeasonNumber] —
+     * that season's episodes, plus episodes with unknown season (their
+     * effective season IS the selected one, same rule the ViewModel's
+     * resolve path uses). Null selection = the whole list, unchanged.
+     *
+     * A computed body property, NOT a constructor parameter: Kotlin
+     * forbids custom accessors on primary-constructor properties of a
+     * data class (1.0.29c build failure). It is derived from [anime]
+     * and [selectedSeasonNumber], so it must not be passed at
+     * construction or copy sites.
+     */
+    val visibleEpisodes: List<Episode>
+      get() {
+        val selected = selectedSeasonNumber ?: return anime.episodes
+        return anime.episodes.filter { episode ->
+          (episode.seasonNumber ?: selected) == selected
+        }
+      }
+  }
 }
