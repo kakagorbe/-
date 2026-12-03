@@ -47,11 +47,15 @@ data class BrowseUiState(
   // the single place that enforces them, on the fetched page.
   val excludedGenres: Set<AnimeGenreOption> = emptySet(),
   val selectedYear: Int? = null,
-  // 1.0.15: country filter — single-select, null = all countries. The
-  // list comes from the source taxonomy (BrowseViewModel.loadCountries);
-  // there is no static fallback list — until it lands the country row
-  // is hidden and browse works exactly as before.
-  val selectedCountry: AnimeCountryOption? = null,
+  // 1.0.15: country filter — the list comes from the source taxonomy
+  // (BrowseViewModel.loadCountries); there is no static fallback list
+  // — until it lands the country row is hidden and browse works
+  // exactly as before.
+  // 1.0.32: multi-select (empty = all countries) + "except" mode
+  // ([countryExclude]): the picked countries are excluded instead
+  // of included, in one server call (`?country_exclude=`).
+  val selectedCountries: Set<AnimeCountryOption> = emptySet(),
+  val countryExclude: Boolean = false,
   val availableCountries: List<AnimeCountryOption> = emptyList(),
   val isFiltersExpanded: Boolean = false,
   val viewMode: SearchViewMode = SearchViewMode.GRID,
