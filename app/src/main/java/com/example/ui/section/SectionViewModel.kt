@@ -36,6 +36,8 @@ import kotlinx.coroutines.launch
  * - ADULTS_TRENDING / ADULTS_NEWEST:
  *   [AnimeRepository.getAdultSectionFeeds] -> the full trending /
  *   newest list, client-side paging 20/page.
+ * - SEXVIDEO_TRENDING / SEXVIDEO_NEWEST (1.0.35): same call, the
+ *   sex-video trending / newest lists instead.
  *
  * Client-side pages never re-fetch: the full list is fetched once
  * (page 1) and sliced. A page-1 error shows the silent unreachable
@@ -58,7 +60,8 @@ class SectionViewModel(
 ) : ViewModel() {
 
   private val isAdultsKind =
-    kind == SectionKind.ADULTS_TRENDING || kind == SectionKind.ADULTS_NEWEST
+    kind == SectionKind.ADULTS_TRENDING || kind == SectionKind.ADULTS_NEWEST ||
+      kind == SectionKind.SEXVIDEO_TRENDING || kind == SectionKind.SEXVIDEO_NEWEST
 
   private val _uiState =
     MutableStateFlow(
@@ -222,6 +225,28 @@ class SectionViewModel(
           animeRepository.getAdultSectionFeeds().map { feeds ->
             fullClientList = feeds.newest
             slicePage(feeds.newest, page)
+          }
+        }
+      }
+      SectionKind.SEXVIDEO_TRENDING -> {
+        val cached = fullClientList
+        if (cached != null) {
+          NetworkResult.Success(slicePage(cached, page))
+        } else {
+          animeRepository.getAdultSectionFeeds().map { feeds ->
+            fullClientList = feeds.sexVideoTrending
+            slicePage(feeds.sexVideoTrending, page)
+          }
+        }
+      }
+      SectionKind.SEXVIDEO_NEWEST -> {
+        val cached = fullClientList
+        if (cached != null) {
+          NetworkResult.Success(slicePage(cached, page))
+        } else {
+          animeRepository.getAdultSectionFeeds().map { feeds ->
+            fullClientList = feeds.sexVideoNewest
+            slicePage(feeds.sexVideoNewest, page)
           }
         }
       }
