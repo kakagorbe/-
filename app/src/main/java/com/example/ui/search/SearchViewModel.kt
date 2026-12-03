@@ -10,11 +10,16 @@ import androidx.datastore.preferences.preferencesDataStore
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.data.remote.common.NetworkResult
+import com.example.data.remote.streaming.AnimexApiClient
+import com.example.data.remote.streaming.toDomainAnime
 import com.example.domain.model.Anime
 import com.example.domain.model.AnimeStatus
 import com.example.domain.repository.AnimeRepository
 import com.example.domain.repository.LibraryRepository
+import com.example.ui.home.AnimeCountryOption
+import com.example.ui.home.AnimeGenreOption
 import com.example.ui.navigation.SearchPreset
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -60,6 +65,12 @@ class SearchViewModel(
   // history still works for the session (in-memory store below), so this
   // ViewModel compiles and runs with the old Factory call unchanged.
   searchHistoryStore: SearchHistoryStore? = null,
+  // 1.0.23: the shared Animex client for the filter sheet (live genre
+  // list + WP country list + the WP country fetch branch). Optional on
+  // purpose — MainShell passes the shared client; without it the genre
+  // list stays static, the country group stays hidden, and the country
+  // branch falls back to the normal discover path.
+  private val animexApiClient: AnimexApiClient? = null,
 ) : ViewModel() {
 
   // 1.0.5 (group F): live suggestions (top 8 of the current results) and
@@ -88,6 +99,10 @@ class SearchViewModel(
     val chip: SearchFilterChip = SearchFilterChip.ALL,
     val status: SearchStatusFilter = SearchStatusFilter.ALL,
     val year: Int? = null,
+    // 1.0.23: countries are server-side criteria (the WP country branch
+    // in fetchPageForState), so they live here and refetch on change.
+    // Genres are client-side only and stay out of this flow.
+    val countries: Set<AnimeCountryOption> = emptySet(),
   )
 
   private val searchQueryFlow = MutableStateFlow("")
@@ -96,11 +111,15 @@ class SearchViewModel(
 
   private var rawFetchedItems: List<Anime> = emptyList()
   private var nextPageJob: Job? = null
+  private var genresJob: Job? = null
+  private var countriesJob: Job? = null
 
   init {
     observeDebouncedSearch()
     observeSearchHistory()
     observeSettledQueryForHistory()
+    loadGenres()
+    loadCountries()
   }
 
   // 1.0.5 (group F): history is whatever the store holds, most recent first.
@@ -199,7 +218,16 @@ class SearchViewModel(
               // Page 1 replaces the list; drop duplicate ids so Lazy lists
               // can never see the same Anime.id twice.
               rawFetchedItems = result.data.items.distinctBy { it.id }
-              val filtered = applyFilter(rawFetchedItems, criteria.chip)
+              // 1.0.23: genre/country apply here too (pass-through rule —
+              // query hits carry neither, so a query search is never
+              // wiped by them).
+              val filtered =
+                applyFilter(
+                  rawFetchedItems,
+                  criteria.chip,
+                  currentGenreFilterNames(),
+                  currentCountryFilterNames(),
+                )
               // 1.0.5 (group F): live suggestions are the top rows of this
               // same debounced search — no second network call per
               // keystroke; the search itself is already debounced at
@@ -251,40 +279,311 @@ class SearchViewModel(
   // 1.0.10: the format filter is gone (no source equivalent — see
   // SearchModels.kt), so there is no selectFormat any more. Status +
   // year are the only advanced filters, and both are honoured by the
-  // source calls below.
+  // source calls below. 1.0.23: status/year moved into the filter
+  // bottom sheet (sample A, picked by the user) — selectStatus,
+  // selectYear and toggleAdvancedFilters are gone; the sheet's draft
+  // API (openFilterSheet / setDraftStatus / setDraftYear /
+  // applyFilterSheet) replaces them.
 
-  fun selectStatus(status: SearchStatusFilter) {
-    if (_uiState.value.selectedStatus == status) return
+  /**
+   * 1.0.23: open the filter bottom sheet (sample A, picked by the
+   * user). Draft selections are seeded from the applied ones, so
+   * Cancel/dismiss discards unapplied changes and the sheet reopens
+   * on the applied state.
+   */
+  fun openFilterSheet() {
+    _uiState.update {
+      it.copy(
+        isFilterSheetOpen = true,
+        draftGenres = it.selectedGenres,
+        draftCountries = it.selectedCountries,
+        draftStatus = it.selectedStatus,
+        draftYear = it.selectedYear,
+      )
+    }
+  }
+
+  /** 1.0.23: close the sheet without applying (draft is discarded). */
+  fun closeFilterSheet() {
+    _uiState.update { it.copy(isFilterSheetOpen = false) }
+  }
+
+  /** 1.0.23: toggle one genre in the sheet draft (multi-select). */
+  fun toggleDraftGenre(genre: AnimeGenreOption) {
+    if (genre.genreName == null) return
+    _uiState.update {
+      it.copy(
+        draftGenres =
+          if (genre in it.draftGenres) it.draftGenres - genre
+          else it.draftGenres + genre,
+      )
+    }
+  }
+
+  /** 1.0.23: toggle one country in the sheet draft (multi-select). */
+  fun toggleDraftCountry(country: AnimeCountryOption) {
+    _uiState.update {
+      it.copy(
+        draftCountries =
+          if (country in it.draftCountries) it.draftCountries - country
+          else it.draftCountries + country,
+      )
+    }
+  }
+
+  /** 1.0.23: status inside the sheet draft (single-select). */
+  fun setDraftStatus(status: SearchStatusFilter) {
+    _uiState.update { it.copy(draftStatus = status) }
+  }
+
+  /** 1.0.23: year inside the sheet draft (single-select; null = all). */
+  fun setDraftYear(year: Int?) {
+    _uiState.update { it.copy(draftYear = year) }
+  }
+
+  /**
+   * 1.0.23: Apply — copy the draft to the applied sets and close the
+   * sheet. Status/year/country are server-side criteria, so a change
+   * refetches through criteriaFlow; genres are client-side only and
+   * recompute from the already-fetched page (no refetch when only
+   * genres changed — criteriaFlow emits nothing for an equal value).
+   */
+  fun applyFilterSheet() {
     nextPageJob?.cancel()
-    _uiState.update { it.copy(selectedStatus = status) }
-    criteriaFlow.update { it.copy(status = status) }
+    val draft = _uiState.value
+    _uiState.update {
+      it.copy(
+        isFilterSheetOpen = false,
+        selectedGenres = it.draftGenres,
+        selectedCountries = it.draftCountries,
+        selectedStatus = it.draftStatus,
+        selectedYear = it.draftYear,
+      )
+    }
+    criteriaFlow.update {
+      it.copy(
+        status = draft.draftStatus,
+        year = draft.draftYear,
+        countries = draft.draftCountries,
+      )
+    }
+    recomputeResultsFromRaw()
   }
 
-  fun selectYear(year: Int?) {
-    if (_uiState.value.selectedYear == year) return
-    nextPageJob?.cancel()
-    _uiState.update { it.copy(selectedYear = year) }
-    criteriaFlow.update { it.copy(year = year) }
+  /** 1.0.23: Reset — clear the sheet draft only (Apply still needed). */
+  fun resetFilterSheet() {
+    _uiState.update {
+      it.copy(
+        draftGenres = emptySet(),
+        draftCountries = emptySet(),
+        draftStatus = SearchStatusFilter.ALL,
+        draftYear = null,
+      )
+    }
   }
 
-  fun toggleAdvancedFilters() {
-    _uiState.update { it.copy(isAdvancedFiltersExpanded = !it.isAdvancedFiltersExpanded) }
+  /** 1.0.23: remove one applied genre chip (tapping its X). */
+  fun removeGenre(genre: AnimeGenreOption) {
+    if (genre !in _uiState.value.selectedGenres) return
+    _uiState.update { it.copy(selectedGenres = it.selectedGenres - genre) }
+    recomputeResultsFromRaw()
   }
 
-  fun resetAdvancedFilters() {
+  /**
+   * 1.0.23: remove one applied country chip (tapping its X). The
+   * country branch is server-side, so the criteria flow is updated
+   * too and the list refetches.
+   */
+  fun removeCountry(country: AnimeCountryOption) {
+    if (country !in _uiState.value.selectedCountries) return
+    val remaining = _uiState.value.selectedCountries - country
+    _uiState.update { it.copy(selectedCountries = remaining) }
+    criteriaFlow.update { it.copy(countries = remaining) }
+    recomputeResultsFromRaw()
+  }
+
+  /**
+   * 1.0.23: remove the applied status chip (tapping its X). Status
+   * is server-side, so the criteria flow is updated too and the
+   * list refetches.
+   */
+  fun removeStatus() {
+    if (_uiState.value.selectedStatus == SearchStatusFilter.ALL) return
+    _uiState.update { it.copy(selectedStatus = SearchStatusFilter.ALL) }
+    criteriaFlow.update { it.copy(status = SearchStatusFilter.ALL) }
+    recomputeResultsFromRaw()
+  }
+
+  /**
+   * 1.0.23: remove the applied year chip (tapping its X). Year is
+   * server-side, so the criteria flow is updated too and the list
+   * refetches.
+   */
+  fun removeYear() {
+    if (_uiState.value.selectedYear == null) return
+    _uiState.update { it.copy(selectedYear = null) }
+    criteriaFlow.update { it.copy(year = null) }
+    recomputeResultsFromRaw()
+  }
+
+  /**
+   * 1.0.23: clear ALL applied filters (genre + country + status +
+   * year). Replaces the old resetAdvancedFilters (the inline panel
+   * is gone). Used by the empty-state CTA.
+   */
+  fun resetAllFilters() {
     nextPageJob?.cancel()
     _uiState.update {
       it.copy(
         selectedStatus = SearchStatusFilter.ALL,
         selectedYear = null,
+        selectedGenres = emptySet(),
+        selectedCountries = emptySet(),
       )
     }
     criteriaFlow.update {
       it.copy(
         status = SearchStatusFilter.ALL,
         year = null,
+        countries = emptySet(),
       )
     }
+    recomputeResultsFromRaw()
+  }
+
+  /**
+   * 1.0.23: the genre filter names that currently apply, client-side:
+   * the selected sheet genres plus the preset genre (GENRE preset,
+   * e.g. tapped from Browse) — the preset genre must stay applied
+   * even on the WP country branch, where the server never sees it.
+   */
+  private fun currentGenreFilterNames(): Set<String> {
+    val selected =
+      _uiState.value.selectedGenres.mapNotNull { it.genreName }.toSet()
+    val presetGenre =
+      initialGenre.takeIf { initialPreset == SearchPreset.GENRE && it.isNotBlank() }
+    return if (presetGenre != null) selected + presetGenre else selected
+  }
+
+  /** 1.0.23: the country filter names that currently apply. */
+  private fun currentCountryFilterNames(): Set<String> =
+    _uiState.value.selectedCountries.map { it.name }.toSet()
+
+  /** 1.0.23: re-run the client-side filter on the fetched page. */
+  private fun recomputeResultsFromRaw() {
+    val state = _uiState.value
+    _uiState.update {
+      it.copy(
+        results =
+          applyFilter(
+            rawFetchedItems,
+            state.selectedFilter,
+            currentGenreFilterNames(),
+            currentCountryFilterNames(),
+          ),
+      )
+    }
+  }
+
+  /**
+   * 1.0.23: live genre list for the filter sheet — same source as
+   * Browse (Animex `/wp-json/app/v1/genres`), with the static list
+   * kept as the fallback when the fetch fails. The "All" option
+   * (genreName == null) is kept first for consistency with Browse;
+   * the sheet hides it (multi-select + Apply/Reset has no use for
+   * it). A fetch that prunes a selected genre recomputes the list.
+   */
+  private fun loadGenres() {
+    val client = animexApiClient ?: return
+    genresJob?.cancel()
+    genresJob =
+      viewModelScope.launch {
+        when (val result = client.fetchGenres()) {
+          is NetworkResult.Success -> {
+            val fetchedNames =
+              result.data.filter { it.isNotBlank() }.distinct().sorted()
+            if (fetchedNames.isEmpty()) return@launch
+            val options =
+              fetchedNames.map { name ->
+                AnimeGenreOption(genreName = name, customLabel = name)
+              }
+            val fetchedSet = fetchedNames.toSet()
+            var pruned = false
+            _uiState.update { state ->
+              val keptSelected =
+                state.selectedGenres
+                  .filter { it.genreName == null || it.genreName in fetchedSet }
+                  .toSet()
+              val keptDraft =
+                state.draftGenres
+                  .filter { it.genreName == null || it.genreName in fetchedSet }
+                  .toSet()
+              pruned =
+                keptSelected != state.selectedGenres ||
+                  keptDraft != state.draftGenres
+              state.copy(
+                availableGenres =
+                  AnimeGenreOption(
+                    genreName = null,
+                    labelRes = R.string.genre_all,
+                  ) + options,
+                selectedGenres = keptSelected,
+                draftGenres = keptDraft,
+              )
+            }
+            if (pruned) recomputeResultsFromRaw()
+          }
+          is NetworkResult.Error -> {
+            // Keep the static list (defaultGenres) — the sheet still works.
+          }
+        }
+      }
+  }
+
+  /**
+   * 1.0.23: country list for the filter sheet — the animex WP country
+   * taxonomy, same source as Browse. There is no static fallback, so
+   * when the fetch fails the list stays empty and the country group
+   * stays hidden in the sheet. A fetch that prunes a selected
+   * country updates the criteria flow so the list refetches.
+   */
+  private fun loadCountries() {
+    val client = animexApiClient ?: return
+    countriesJob?.cancel()
+    countriesJob =
+      viewModelScope.launch {
+        when (val result = client.fetchCountries()) {
+          is NetworkResult.Success -> {
+            val options =
+              result.data.map { AnimeCountryOption(id = it.id, name = it.name) }
+            if (options.isEmpty()) return@launch
+            val fetchedIds = options.map { it.id }.toSet()
+            var pruned = false
+            _uiState.update { state ->
+              val keptSelected =
+                state.selectedCountries.filter { it.id in fetchedIds }.toSet()
+              val keptDraft =
+                state.draftCountries.filter { it.id in fetchedIds }.toSet()
+              pruned =
+                keptSelected != state.selectedCountries ||
+                  keptDraft != state.draftCountries
+              state.copy(
+                availableCountries = options,
+                selectedCountries = keptSelected,
+                draftCountries = keptDraft,
+              )
+            }
+            if (pruned) {
+              criteriaFlow.update {
+                it.copy(countries = _uiState.value.selectedCountries)
+              }
+            }
+          }
+          is NetworkResult.Error -> {
+            // Keep the empty list — the country group stays hidden.
+          }
+        }
+      }
   }
 
   fun toggleViewMode() {
@@ -315,7 +614,11 @@ class SearchViewModel(
         chip = state.selectedFilter,
         status = state.selectedStatus,
         year = state.selectedYear,
+        countries = state.selectedCountries,
       )
+    // 1.0.23: genres are client-side only (not in FilterCriteria) —
+    // capture them separately for the same staleness check.
+    val capturedGenres = currentGenreFilterNames()
     nextPageJob?.cancel()
     nextPageJob =
       viewModelScope.launch {
@@ -333,7 +636,9 @@ class SearchViewModel(
           current.query == capturedQuery &&
             current.selectedFilter == capturedCriteria.chip &&
             current.selectedStatus == capturedCriteria.status &&
-            current.selectedYear == capturedCriteria.year
+            current.selectedYear == capturedCriteria.year &&
+            current.selectedCountries == capturedCriteria.countries &&
+            currentGenreFilterNames() == capturedGenres
         if (!stillCurrent) {
           _uiState.update { it.copy(isLoadingMore = false) }
           return@launch
@@ -342,7 +647,13 @@ class SearchViewModel(
         when (result) {
           is NetworkResult.Success -> {
             rawFetchedItems = (rawFetchedItems + result.data.items).distinctBy { it.id }
-            val filtered = applyFilter(rawFetchedItems, _uiState.value.selectedFilter)
+            val filtered =
+              applyFilter(
+                rawFetchedItems,
+                _uiState.value.selectedFilter,
+                currentGenreFilterNames(),
+                currentCountryFilterNames(),
+              )
             _uiState.update {
               it.copy(
                 isLoadingMore = false,
@@ -359,15 +670,46 @@ class SearchViewModel(
       }
   }
 
-  private fun applyFilter(items: List<Anime>, filter: SearchFilterChip): List<Anime> =
-    when (filter) {
-      SearchFilterChip.ALL -> items
+  /**
+   * 1.0.23: genre + country are client-side ANDs on top of the chip
+   * filter, with the seasonYear pass-through rule: an item that
+   * carries no data for a field passes that field through instead of
+   * being dropped for data it never had. Verified in the impl: query
+   * search hits carry NO genres and NO country, so a genre/country
+   * selection never wipes a query search; it bites on the discover
+   * lists (items carry genres) and on the WP country branch (items
+   * carry both). Genre is ALL-of (an item must carry every selected
+   * genre); country is ANY-of (one of the selected countries).
+   */
+  private fun applyFilter(
+    items: List<Anime>,
+    filter: SearchFilterChip,
+    genreNames: Set<String> = emptySet(),
+    countryNames: Set<String> = emptySet(),
+  ): List<Anime> {
+    val withGenres =
+      if (genreNames.isEmpty()) items
+      else {
+        items.filter { anime ->
+          anime.genres.isEmpty() || genreNames.all { it in anime.genres }
+        }
+      }
+    val withCountries =
+      if (countryNames.isEmpty()) withGenres
+      else {
+        withGenres.filter { anime ->
+          anime.countryOfOrigin == null || anime.countryOfOrigin in countryNames
+        }
+      }
+    return when (filter) {
+      SearchFilterChip.ALL -> withCountries
       SearchFilterChip.CURRENT_SEASON,
       SearchFilterChip.AIRING ->
-        items.filter { it.status == AnimeStatus.RELEASING }
+        withCountries.filter { it.status == AnimeStatus.RELEASING }
       SearchFilterChip.COMPLETED ->
-        items.filter { it.status == AnimeStatus.FINISHED }
+        withCountries.filter { it.status == AnimeStatus.FINISHED }
     }
+  }
 
   // 1.0.10: the source home feeds, cached across pages of one preset
   // load. The repo itself caches successful feeds for 5 minutes, so
@@ -441,6 +783,10 @@ class SearchViewModel(
       query.isNotBlank() ->
         // 1.0.10: source search (Filmjoo + Animex + Bolbol, merged by
         // the repo). Format is not passed: no source can filter on it.
+        // 1.0.23: genre/country are NOT passed here — query hits carry
+        // no genres and no country, so they are client-side only
+        // (applyFilter's pass-through rule). Status/year still go to
+        // the server, as before.
         animeRepository.searchAnime(
           query = query,
           genre = genreFilter,
@@ -448,6 +794,16 @@ class SearchViewModel(
           seasonYear = effectiveYear,
           page = page,
         )
+      criteria.countries.isNotEmpty() ->
+        // 1.0.23: country filter (empty query) — the animex WP
+        // country endpoint, first selected country only (the WP API
+        // takes one country per call; the remaining selected countries
+        // are enforced client-side by applyFilter's ANY-of rule).
+        // Browse's fetchAnimeByCountry branch (1.0.15) is the model.
+        // Genre (incl. the GENRE preset) is NOT passed to the server
+        // here — it applies client-side in applyFilter. Without a
+        // wired client, fall back to the normal discover path.
+        fetchCountryPage(criteria.countries, page)
       initialPreset == SearchPreset.GENRE && initialGenre.isNotBlank() ->
         // 1.0.10: a genre preset is a source browse filtered by that
         // (Persian) genre name, plus any status/year the user picked.
@@ -476,6 +832,34 @@ class SearchViewModel(
     }
   }
 
+  /**
+   * 1.0.23: one page from the animex WP country endpoint. The WP API
+   * takes a single country per call, so the first selected country
+   * (lowest WP id, stable order) drives the fetch; any further
+   * selected countries are enforced client-side by applyFilter's
+   * ANY-of rule. [toDomainAnime] fills genres + countryOfOrigin from
+   * the WP post, so the client-side filter can see them.
+   */
+  private suspend fun fetchCountryPage(
+    countries: Set<AnimeCountryOption>,
+    page: Int,
+  ): NetworkResult<com.example.domain.model.PagedAnimeResult> {
+    val client = animexApiClient ?: return fetchPresetPage(initialPreset, page)
+    val countryId = countries.sortedBy { it.id }.first().id
+    return when (val result = client.fetchAnimeByCountry(countryId = countryId, page = page)) {
+      is NetworkResult.Success ->
+        NetworkResult.Success(
+          com.example.domain.model.PagedAnimeResult(
+            items = result.data.items.map { it.toDomainAnime() },
+            currentPage = page,
+            lastPage = result.data.totalPages,
+            hasNextPage = result.data.hasNextPage,
+          ),
+        )
+      is NetworkResult.Error -> NetworkResult.Error(result.failure)
+    }
+  }
+
   class Factory(
     private val animeRepository: AnimeRepository,
     private val libraryRepository: LibraryRepository,
@@ -486,6 +870,10 @@ class SearchViewModel(
     // SearchHistoryDataStore(appContext); null keeps the old call working
     // with session-only history.
     private val searchHistoryStore: SearchHistoryStore? = null,
+    // 1.0.23: optional — MainShell passes the shared Animex client for
+    // the filter sheet; null keeps the old call working (static genre
+    // list, no country group, no WP country branch).
+    private val animexApiClient: AnimexApiClient? = null,
   ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -497,6 +885,7 @@ class SearchViewModel(
           initialGenre = initialGenre,
           initialGenreLabel = initialGenreLabel,
           searchHistoryStore = searchHistoryStore,
+          animexApiClient = animexApiClient,
         ) as T
       }
       throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
