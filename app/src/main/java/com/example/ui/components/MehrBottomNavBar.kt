@@ -43,7 +43,9 @@ import com.example.ui.navigation.MehrTopLevelDestination
 import com.example.ui.theme.CutCornerShape
 import com.example.ui.theme.LocalMehrColors
 import com.example.ui.theme.LocalMehrThemeStyle
+import com.example.ui.theme.isNeonTheme
 import com.example.ui.theme.NavStyle
+import com.example.ui.theme.glassBackdropBlur
 import com.example.ui.theme.themeTexture
 
 private val PillShape = RoundedCornerShape(100.dp)
@@ -76,7 +78,10 @@ fun MehrBottomNavBar(
     }
   val navBorderWidth =
     when (themeStyle.navStyle) {
-      NavStyle.THICK -> 2.dp
+      // 1.0.20 (Manga): the sample's navbar top border is 2.5px solid
+      // #f2f2f2 — the app's bar carries the thick white frame all
+      // round, so the whole frame is 2.5dp (was 2dp in 1.0.13).
+      NavStyle.THICK -> 2.5.dp
       else -> 1.dp
     }
   val navBorderColor =
@@ -85,6 +90,9 @@ fun MehrBottomNavBar(
       NavStyle.THICK -> Color.White
       NavStyle.CLIPPED ->
         (themeStyle.glowColor ?: MaterialTheme.colorScheme.primary).copy(alpha = 0.8f)
+      // 1.0.20 (Glass): the sample's pill border is the full white-20%
+      // line token (glassBorder), not the 45% alpha used elsewhere.
+      NavStyle.CAPSULE -> mehrColors.glassBorder
       else -> mehrColors.glassBorder.copy(alpha = 0.45f)
     }
 
@@ -114,7 +122,11 @@ fun MehrBottomNavBar(
               Modifier
             }
           )
-          .border(width = navBorderWidth, color = navBorderColor, shape = navShape),
+          .border(width = navBorderWidth, color = navBorderColor, shape = navShape)
+          // 1.0.20 (Glass): real 14dp backdrop blur over the content
+          // scrolling beneath the floating pill. No-op in other themes
+          // (only Glass uses CAPSULE, and the helper checks the theme).
+          .glassBackdropBlur(blurRadius = 14.dp, shape = navShape),
       shape = navShape,
       color = navColor,
       tonalElevation = 8.dp,
@@ -132,6 +144,26 @@ fun MehrBottomNavBar(
                       listOf(
                         Color.Transparent,
                         mehrColors.goldAccent.copy(alpha = 0.9f),
+                        Color.Transparent,
+                      )
+                  )
+                )
+          )
+        }
+        // 1.0.20 (Neon): the sample's navbar top border,
+        // rgba(255,46,126,.5) — Neon only, never Crimson (it is not
+        // a sample direction). Same slot as the gold line above.
+        if (isNeonTheme()) {
+          Box(
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(1.dp)
+                .background(
+                  androidx.compose.ui.graphics.Brush.horizontalGradient(
+                    colors =
+                      listOf(
+                        Color.Transparent,
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f),
                         Color.Transparent,
                       )
                   )
