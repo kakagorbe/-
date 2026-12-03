@@ -585,9 +585,17 @@
     <!-- 1.0.23: adults search -->
     <string name="adult_search_title">جستجوی بزرگسالان</string>
     <string name="adult_search_hint">جستجو با نام…</string>
-    <string name="adult_search_entry_subtitle">جستجو با نام و ژانر — با رمز باز می‌شود</string>
+    <string name="adult_search_entry_subtitle">جستجو با نام، ژانر و کشور — با رمز باز می‌شود</string>
     <string name="adult_search_locked_hint">برای جستجو در بخش بزرگسالان، اول رمز را وارد کن</string>
     <string name="adult_search_filter_title">فیلتر ژانر</string>
     <string name="adult_search_filter_search_hint">جستجوی ژانر…</string>
     <string name="adult_search_no_genres">ژانری پیدا نشد</string>
+    <!-- 1.0.35: sex-video (18+ movies) -->
+    <string name="sex_video_trending">فیلم‌های ۱۸+ پربازدید</string>
+    <string name="sex_video_newest">تازه‌ترین فیلم‌های ۱۸+</string>
+    <string name="adult_search_tab_hentai">هنتای</string>
+    <string name="adult_search_tab_sex_video">فیلم ۱۸+</string>
+    <string name="adult_search_filter_country">کشور</string>
+    <string name="adult_search_filter_country_search_hint">جستجوی کشور…</string>
+    <string name="adult_search_no_countries">کشوری پیدا نشد</string>
 </resources>
