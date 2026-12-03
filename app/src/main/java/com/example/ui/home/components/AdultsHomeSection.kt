@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+
 package com.example.ui.home.components
 
 import androidx.compose.animation.AnimatedVisibilityScope
@@ -38,17 +40,21 @@ import com.example.ui.theme.LocalMehrColors
  *
  * A [LazyListScope] extension (like [animePosterCarouselSection]) so it
  * can add its rows straight into the home LazyColumn. The password
- * dialog is rendered directly in the LazyColumn content scope — it is
- * a window, not a list row, so scrolling never dismisses it.
+ * dialog is rendered by HomeScreen's @Composable body instead — a
+ * dialog is a window, not a list row, so scrolling never dismisses it.
  */
-@Composable
+// 1.0.20b: NOT @Composable — a plain LazyListScope extension called
+// straight from the home LazyColumn, whose content lambda is not a
+// @Composable context (same pattern as animePosterCarouselSection).
+// The two titles arrive as plain Strings, resolved by the caller in
+// @Composable context; the password dialog moved to HomeScreen's
+// @Composable body for the same reason.
 fun LazyListScope.AdultsHomeSection(
   state: HomeUiState,
   onRefreshClick: () -> Unit,
-  onPasswordEntered: (String, String?) -> Unit,
-  onPasswordDismissed: () -> Unit,
-  onForgotPassword: () -> Unit,
   onOpenAnimeDetails: (Anime, String) -> Unit,
+  adultsTitle: String,
+  adultsNewestTitle: String,
   parallaxOffset: ParallaxOffset = ParallaxOffset(),
   sharedTransitionScope: SharedTransitionScope? = null,
   animatedVisibilityScope: AnimatedVisibilityScope? = null,
@@ -122,7 +128,7 @@ fun LazyListScope.AdultsHomeSection(
     AdultsStatus.UNLOCKED -> {
       animePosterCarouselSection(
         sectionKey = "adults_trending",
-        title = stringResource(R.string.section_adults),
+        title = adultsTitle,
         items = state.adultsTrending,
         maxItems = 14,
         showEpisodeBadge = false,
@@ -134,7 +140,7 @@ fun LazyListScope.AdultsHomeSection(
       )
       animePosterCarouselSection(
         sectionKey = "adults_newest",
-        title = stringResource(R.string.adults_newest),
+        title = adultsNewestTitle,
         items = state.adultsNewest,
         maxItems = 14,
         showEpisodeBadge = false,
@@ -145,16 +151,5 @@ fun LazyListScope.AdultsHomeSection(
         onAnimeClick = onOpenAnimeDetails,
       )
     }
-  }
-
-  val dialog = state.adultsPasswordDialog
-  if (dialog != null) {
-    AdultsPasswordDialog(
-      mode = dialog,
-      error = state.adultsPasswordError,
-      onConfirm = onPasswordEntered,
-      onDismiss = onPasswordDismissed,
-      onForgotPassword = onForgotPassword,
-    )
   }
 }
