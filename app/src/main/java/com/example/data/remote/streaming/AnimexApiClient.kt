@@ -13,6 +13,8 @@ import com.example.domain.model.AnimeStatus
 import com.example.domain.model.Episode
 import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -534,28 +536,104 @@ class AnimexApiClient(
   ): NetworkResult<AnimexItemsPage> =
     withContext(Dispatchers.IO) {
       safeNetworkCall {
-        val url =
-          "$ANIMEX_BASE/wp-json/wp/v2/anime" +
-            "?country=$countryId" +
-            "&per_page=${perPage.coerceIn(1, 100)}" +
-            "&page=${page.coerceAtLeast(1)}" +
-            "&orderby=date&order=desc&_embed"
-        val array = JSONArray(fetchText(url))
-        val items = buildList {
-          for (i in 0 until array.length()) {
-            parseWpAnimePost(array.optJSONObject(i) ?: continue)?.let(::add)
-          }
+        fetchWpAnimePage(wpAnimePageUrl("?country=$countryId", page, perPage), page, perPage)
+      }
+    }
+
+  /**
+   * 1.0.32: one page of the WP `anime` endpoint for SEVERAL countries
+   * at once. The WP API takes a single `country=` id per call (verified
+   * live 2026-12-03: `?country=68,64` returns Japan items only), so
+   * each country is fetched in parallel and the pages are unioned
+   * client-side (dedupe by post id, selection order preserved — the
+   * posts carry no date field to merge-sort on). `hasNextPage` is true
+   * when any country still has a next page. A country whose call fails
+   * contributes nothing instead of failing the whole page.
+   */
+  suspend fun fetchAnimeByCountries(
+    countryIds: List<Int>,
+    page: Int = 1,
+    perPage: Int = ITEMS_PER_PAGE,
+  ): NetworkResult<AnimexItemsPage> =
+    withContext(Dispatchers.IO) {
+      safeNetworkCall {
+        val ids = countryIds.distinct().sorted()
+        if (ids.isEmpty()) {
+          return@safeNetworkCall AnimexItemsPage(emptyList(), false, page)
         }
-        val hasNext = items.size >= perPage
+        val pages =
+          coroutineScope {
+            ids.map { id ->
+              async {
+                runCatching {
+                  fetchWpAnimePage(wpAnimePageUrl("?country=$id", page, perPage), page, perPage)
+                }.getOrNull()
+              }
+            }.awaitAll()
+          }.filterNotNull()
         AnimexItemsPage(
-          items = items,
-          hasNextPage = hasNext,
-          // No total-pages header is read (fetchText returns the body
-          // only) — a lower bound, like the no-meta fallback.
-          totalPages = if (hasNext) page + 1 else page,
+          items = pages.flatMap { it.items }.distinctBy { it.id },
+          hasNextPage = pages.any { it.hasNextPage },
+          totalPages = pages.maxOfOrNull { it.totalPages } ?: page,
         )
       }
     }
+
+  /**
+   * 1.0.32: "except these countries" — one server call. The WP API
+   * honours `country_exclude=` with comma-separated ids (verified
+   * live 2026-12-03: `?country_exclude=68,64,4743` returned 6 items,
+   * none from Japan, Korea or China — including items with no country
+   * at all, which pass through like the client-side pass-through rule).
+   */
+  suspend fun fetchAnimeExcludingCountries(
+    countryIds: List<Int>,
+    page: Int = 1,
+    perPage: Int = ITEMS_PER_PAGE,
+  ): NetworkResult<AnimexItemsPage> =
+    withContext(Dispatchers.IO) {
+      safeNetworkCall {
+        val ids = countryIds.distinct().sorted()
+        if (ids.isEmpty()) {
+          return@safeNetworkCall AnimexItemsPage(emptyList(), false, page)
+        }
+        fetchWpAnimePage(
+          wpAnimePageUrl("?country_exclude=${ids.joinToString(",")}", page, perPage),
+          page,
+          perPage,
+        )
+      }
+    }
+
+  /** 1.0.32: one WP `anime` page — shared by the three country calls above. */
+  private suspend fun fetchWpAnimePage(
+    url: String,
+    page: Int,
+    perPage: Int,
+  ): AnimexItemsPage {
+    val array = JSONArray(fetchText(url))
+    val items = buildList {
+      for (i in 0 until array.length()) {
+        parseWpAnimePost(array.optJSONObject(i) ?: continue)?.let(::add)
+      }
+    }
+    val hasNext = items.size >= perPage
+    return AnimexItemsPage(
+      items = items,
+      hasNextPage = hasNext,
+      // No total-pages header is read (fetchText returns the body
+      // only) — a lower bound, like the no-meta fallback.
+      totalPages = if (hasNext) page + 1 else page,
+    )
+  }
+
+  /** 1.0.32: WP `anime` page URL — the `query` is `?country=…` or `?country_exclude=…`. */
+  private fun wpAnimePageUrl(query: String, page: Int, perPage: Int): String =
+    "$ANIMEX_BASE/wp-json/wp/v2/anime" +
+      query +
+      "&per_page=${perPage.coerceIn(1, 100)}" +
+      "&page=${page.coerceAtLeast(1)}" +
+      "&orderby=date&order=desc&_embed"
 
   /**
    * 1.0.15: maps one WordPress `anime` post (with `_embed`) to an
