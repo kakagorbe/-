@@ -84,7 +84,9 @@ import com.example.ui.home.components.rememberPosterDominantColor
 import com.example.ui.home.components.rememberPosterPlaceholderPainter
 import com.example.ui.home.components.toPersianNumber
 import com.example.ui.navigation.SearchPreset
+import com.example.ui.theme.GlassBackground
 import com.example.ui.theme.LocalMehrColors
+import com.example.ui.theme.glassBackdropBlur
 
 @Composable
 fun HomeScreen(
@@ -170,7 +172,14 @@ fun HomeScreen(
     )
   val parallaxOffset = rememberGyroscopeParallaxOffset()
 
-  Column(modifier = modifier.fillMaxSize()) {
+  // 1.0.20 (Glass): live blurred hero poster behind the feed (banner
+  // when present, else cover). In other themes GlassBackground is a
+  // plain pass-through Box.
+  GlassBackground(
+    posterUrl = activeHero?.bannerImageUrl ?: activeHero?.coverImageUrl,
+    modifier = modifier,
+  ) {
+  Column(modifier = Modifier.fillMaxSize()) {
     AmbientHomeTopBar(
       ambientColorHex = activeHero?.accentColorHex,
       dominantColor = paletteDominantColor,
@@ -487,6 +496,7 @@ fun HomeScreen(
       }
     }
   }
+  }
 }
 
 /**
@@ -548,6 +558,11 @@ private fun NextUpCard(
         .clip(cardShape)
         .clickable(onClick = onClick)
         .testTag("next_up_card_${item.animeId}"),
+        // 1.0.20 (performance): NO backdrop blur here — this card
+        // scrolls in a LazyRow, and a Haze blur pass per visible card
+        // per scroll frame is real jank. The translucent glassSurface
+        // fill below is the light approximation: still glassy, no
+        // live blur.
     shape = cardShape,
     color = mehrColors.glassSurface,
     border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.45f)),
@@ -649,7 +664,11 @@ private fun HomeSectionRetryRow(
 ) {
   val mehrColors = LocalMehrColors.current
   Surface(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    modifier =
+      Modifier.fillMaxWidth()
+        .padding(horizontal = 16.dp)
+        // 1.0.20 (Glass): real 10dp backdrop blur. No-op in other themes.
+        .glassBackdropBlur(shape = RoundedCornerShape(20.dp)),
     shape = RoundedCornerShape(20.dp),
     color = mehrColors.glassSurface,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
@@ -689,7 +708,11 @@ private fun HomeErrorCard(
 ) {
   val mehrColors = LocalMehrColors.current
   Surface(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    modifier =
+      Modifier.fillMaxWidth()
+        .padding(horizontal = 16.dp)
+        // 1.0.20 (Glass): real 10dp backdrop blur. No-op in other themes.
+        .glassBackdropBlur(shape = RoundedCornerShape(24.dp)),
     shape = RoundedCornerShape(24.dp),
     color = mehrColors.glassSurface,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
