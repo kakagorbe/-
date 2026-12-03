@@ -66,6 +66,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.remote.streaming.JsoupStreamingScraper
+import com.example.data.remote.streaming.SourceIds
 import com.example.data.remote.streaming.StreamAudioType
 import com.example.data.remote.streaming.StreamingSource
 import com.example.domain.model.Anime
@@ -390,6 +391,10 @@ fun DetailsScreen(
             DetailsActionSection(
               isInWatchlist = state.isInWatchlist,
               continueProgress = state.continueProgress,
+              // 1.0.17: no watchlist button for adult titles — they never
+              // go to the Library (filtered out of Home/Library too).
+              showWatchlistButton =
+                SourceIds.kindOf(anime.id) != SourceIds.SourceKind.HANIME,
               onPlayClick = {
                 val targetEpNumber = state.continueProgress?.episodeNumber ?: 1
                 val targetEp =
