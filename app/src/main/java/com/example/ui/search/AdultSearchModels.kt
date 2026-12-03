@@ -2,6 +2,7 @@ package com.example.ui.search
 
 import com.example.data.remote.adult.AdultGenreCount
 import com.example.data.remote.adult.SexVideoGenres
+import com.example.data.remote.adult.SexVideoSource
 import com.example.domain.model.Anime
 
 /** 1.0.35: which side of the adults search is showing. */
@@ -25,7 +26,7 @@ enum class AdultSearchTab {
  * views, 20 titles at a time ([hasMoreResults] tells the screen
  * there is another page to append).
  *
- * 1.0.35: the [SEX_VIDEO] tab searches the six sex-video sources
+ * 1.0.35: the [SEX_VIDEO] tab searches the eight sex-video sources
  * instead. Its genre list is the fixed proven vocabulary
  * ([SexVideoGenres.GENRES] — no counts, so the sheet shows no
  * counts there), and its country list is the 18 proven nationality
@@ -59,14 +60,32 @@ data class AdultSearchUiState(
   val savedHentaiGenres: Set<String> = emptySet(),
   val savedSexVideoGenres: Set<String> = emptySet(),
   val savedSexVideoCountries: Set<String> = emptySet(),
+  // 1.0.40: sex-video source picker — the picked sources (empty =
+  // all eight, the default). Draft until Apply, like genres and
+  // countries; saved per tab like the other filters. The hentai tab
+  // has NO source picker: hentai search is the Hanime catalog only
+  // (WatchHentai/HentaiMama/HStream are playback fallbacks with no
+  // search index), so there is nothing to pick there.
+  val selectedSources: Set<SexVideoSource> = emptySet(),
+  val draftSources: Set<SexVideoSource> = emptySet(),
+  val savedSexVideoSources: Set<SexVideoSource> = emptySet(),
 ) {
   /** How many genres are active — the badge on the filter icon. */
   val activeGenreCount: Int
     get() = selectedGenres.size
 
+  /**
+   * 1.0.40: true when the sex-video source filter restricts the
+   * search — a non-empty subset of the eight sources. Empty means
+   * all sources (the default, no restriction); picking all eight
+   * explicitly is normalised back to empty on Apply.
+   */
+  val isSourceFilterActive: Boolean
+    get() = selectedSources.isNotEmpty() && selectedSources.size < SexVideoSource.entries.size
+
   /** 1.0.35: genres + countries active — the badge on the filter icon. */
   val activeFilterCount: Int
-    get() = selectedGenres.size + selectedCountries.size
+    get() = selectedGenres.size + selectedCountries.size + if (isSourceFilterActive) 1 else 0
 
   /** 1.0.35: the fixed proven sex-video genre keys for the sheet. */
   val sexVideoGenreKeys: List<String>
