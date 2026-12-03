@@ -89,8 +89,8 @@ import com.example.ui.settings.SettingsViewModel
 import com.example.ui.theme.LocalGlassHazeState
 import com.example.ui.theme.LocalMehrColors
 import com.example.ui.theme.ThemeScreenOverlays
+import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
@@ -243,9 +243,13 @@ fun MainShell(
   // source is the NavHost content (the screens); the effects are the
   // floating pill nav + the glass cards inside the screens. In any other
   // theme the state stays unprovided (null) and every glass modifier is
-  // a no-op. rememberHazeState() itself is cheap (no layers until used).
+  // a no-op. Creating the HazeState is cheap (no layers until used).
+  // 1.0.20b: Haze 1.5.4 ships no remember-creator for the state —
+  // HazeState is a plain @Stable class with a public constructor
+  // (verified against the 1.5.4 sources jar from Maven Central),
+  // so remember { } it directly.
   val isGlassTheme = settings.themeMode == AppThemeMode.GLASS_LIGHT
-  val glassHazeState = rememberHazeState()
+  val glassHazeState = remember { HazeState() }
 
   Box(modifier = modifier.fillMaxSize()) {
     CompositionLocalProvider(
