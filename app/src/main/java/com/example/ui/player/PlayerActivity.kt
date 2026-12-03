@@ -1490,15 +1490,26 @@ class PlayerActivity : ComponentActivity() {
 
   /**
    * The [StreamingSource] for an internal (never displayed) Persian
-   * source name — the reverse of [StreamingSource.persianName]. Only the
-   * three live sources map; anything else (including a blank name, which
-   * is what the details screen currently passes) yields null.
+   * source name — the reverse of [StreamingSource.persianName]. The three
+   * live sources map, plus the adults name (both adult sources share the
+   * persianName "بزرگسالان" — HANIME wins the tie, see below); anything
+   * else (including a blank name, which is what the details screen
+   * currently passes) yields null.
    */
   private fun sourceFromPersianName(name: String): StreamingSource? =
     when (name) {
       StreamingSource.FILMJOO.persianName -> StreamingSource.FILMJOO
       StreamingSource.BOLBOL_JAN.persianName -> StreamingSource.BOLBOL_JAN
       StreamingSource.ANIMEX.persianName -> StreamingSource.ANIMEX
+      // 1.0.22: both adult sources share the persianName "بزرگسالان"
+      // (see StreamingSource) and the details screen launches the
+      // player with it — until now this mapped to null, so every adult
+      // launch started with currentSource == null and a watchdog
+      // timeout during the slow resolve gave up with the error card
+      // instead of falling back. HANIME wins the tie: it is the
+      // primary source, and the fallback excludes it on failure, so a
+      // re-resolve then serves WatchHentai.
+      StreamingSource.HANIME.persianName -> StreamingSource.HANIME
       else -> null
     }
 
@@ -1509,7 +1520,9 @@ class PlayerActivity : ComponentActivity() {
    * extra — this only keeps the first episode's fallback working until
    * that is wired (see REPORT.md). Hosts are the ones the sources
    * stream from: Filmjoo serves from its own domain, Animex from its
-   * file hosts, Bolbol Jan from its upload/file hosts.
+   * file hosts, Bolbol Jan from its upload/file hosts, Hanime from
+   * hanime.tv / hanime-cdn.com / the Highwinds CDN host, WatchHentai
+   * from hstorage.xyz.
    */
   private fun sourceFromStreamUrl(url: String?): StreamingSource? {
     val host =
@@ -1519,6 +1532,14 @@ class PlayerActivity : ComponentActivity() {
       "filmjo" in host -> StreamingSource.FILMJOO
       "animex" in host || "hollowofthealley" in host -> StreamingSource.ANIMEX
       "uuploadi" in host || "tcenteri" in host -> StreamingSource.BOLBOL_JAN
+      // 1.0.22: adult stream hosts. Hanime m3u8s come from hanime.tv /
+      // hanime-cdn.com or the Highwinds CDN host the handshake returns
+      // (m3u8s.highwinds-cdn.com); WatchHentai MP4s come from
+      // hstorage.xyz. Without these, an adult launch whose intent
+      // carried no source name also started with currentSource == null.
+      "hanime" in host || "highwinds-cdn" in host || "m3u8s" in host ->
+        StreamingSource.HANIME
+      "watchhentai" in host || "hstorage" in host -> StreamingSource.WATCHHENTAI
       else -> null
     }
   }
