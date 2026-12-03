@@ -669,6 +669,10 @@ class AnimeRepositoryImpl(
         sexVideoNewest = sexVideoFeeds?.newest ?: emptyList(),
         sexVideoFullVideo = sexVideoFeeds?.fullVideo ?: emptyList(),
         sexVideoBrazzers = sexVideoFeeds?.brazzers ?: emptyList(),
+        // 1.0.43: surface the per-side failure — the UI shows a
+        // retry state for the failed side instead of hiding rows.
+        hanimeFailed = hanimeResult is NetworkResult.Error,
+        sexVideoFailed = sexVideoResult is NetworkResult.Error,
       ),
     )
   }
@@ -704,6 +708,9 @@ class AnimeRepositoryImpl(
         sexVideoNewest = sexVideoFeeds?.newest ?: emptyList(),
         sexVideoFullVideo = sexVideoFeeds?.fullVideo ?: emptyList(),
         sexVideoBrazzers = sexVideoFeeds?.brazzers ?: emptyList(),
+        // 1.0.43: same per-side failure flags as getAdultFeeds.
+        hanimeFailed = hanimeResult is NetworkResult.Error,
+        sexVideoFailed = sexVideoResult is NetworkResult.Error,
       ),
     )
   }
