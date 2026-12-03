@@ -62,6 +62,8 @@ fun LazyListScope.AdultsHomeSection(
   sexVideoNewestTitle: String,
   // 1.0.40: "full video 18+" row — FreePornVideos ONLY.
   sexVideoFullVideoTitle: String,
+  // 1.0.42: "Brazzers" studio row — FreePornVideos ONLY.
+  sexVideoBrazzersTitle: String,
   parallaxOffset: ParallaxOffset = ParallaxOffset(),
   sharedTransitionScope: SharedTransitionScope? = null,
   animatedVisibilityScope: AnimatedVisibilityScope? = null,
@@ -219,6 +221,26 @@ fun LazyListScope.AdultsHomeSection(
           onSeeAllClick =
             onOpenAdultsSection?.let { openSection ->
               { openSection(SectionKind.SEXVIDEO_FULL_VIDEO) }
+            },
+          onAnimeClick = onOpenAnimeDetails,
+        )
+      }
+      // 1.0.42: "Brazzers" studio row — FreePornVideos ONLY (its
+      // /networks/brazzers-com/ feed). Rendered only when the feed
+      // actually returned videos.
+      if (state.sexVideoBrazzers.isNotEmpty()) {
+        animePosterCarouselSection(
+          sectionKey = "sexvideo_brazzers",
+          title = sexVideoBrazzersTitle,
+          items = state.sexVideoBrazzers,
+          maxItems = 30,
+          showEpisodeBadge = false,
+          parallaxOffset = parallaxOffset,
+          sharedTransitionScope = sharedTransitionScope,
+          animatedVisibilityScope = animatedVisibilityScope,
+          onSeeAllClick =
+            onOpenAdultsSection?.let { openSection ->
+              { openSection(SectionKind.SEXVIDEO_BRAZZERS) }
             },
           onAnimeClick = onOpenAnimeDetails,
         )
