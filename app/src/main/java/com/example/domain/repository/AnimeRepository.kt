@@ -231,6 +231,20 @@ interface AnimeRepository {
   ): NetworkResult<Anime>
 
   /**
+   * 1.0.48: details-page-only poster borrow for sex videos. When a
+   * sex-video details page opened with no poster (coverImageUrl
+   * null), the details screen asks the other sources for the same
+   * title and shows the first valid thumb found. Returns the
+   * borrowed thumb URL, or null when nothing usable was found (or
+   * the id is not a sex video). Never delays details: the screen
+   * emits details first and calls this afterwards. Identity proof
+   * (same title, duplicate score >= 0.80) and the bounds (one
+   * lookup, first page only, other sources only) live in the
+   * sex-video resolver's borrowPoster.
+   */
+  suspend fun borrowSexVideoPoster(animeId: Int): String?
+
+  /**
    * 1.0.29: "مرتبط‌ها" — sequels, movies and spin-offs of one title,
    * from the same multi-source search that backs [searchAnime]
    * (Filmjoo + Animex + Bolbol Jan) over the CLEANED base title, on a
