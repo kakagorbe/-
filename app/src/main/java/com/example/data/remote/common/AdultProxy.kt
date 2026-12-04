@@ -242,6 +242,19 @@ object AdultProxyHosts {
 
   private val dynamicHosts = Collections.synchronizedSet(mutableSetOf<String>())
 
+  /**
+   * 1.0.53: registers the host of the subscription Worker's URL, so
+   * the key check ([SubscriptionKeyChecker]) goes through the same
+   * route as adult traffic: the proxy chain while the proxy is on,
+   * DIRECT while the VPN bypass is on. The Worker host is one fixed
+   * host — exact match only, never a suffix. No-op when unparseable.
+   */
+  fun rememberSubscriptionWorkerHost(url: String?) {
+    val host =
+      runCatching { URI(url.orEmpty()).host?.lowercase().orEmpty() }.getOrDefault("")
+    if (host.isNotBlank() && "." in host) dynamicHosts.add(host)
+  }
+
   /** Registers the host of one adult stream/download URL (no-op when unparseable). */
   fun rememberStreamHost(url: String?) {
     val host =
