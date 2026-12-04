@@ -117,6 +117,48 @@ class SectionViewModel(
     loadPage(1)
   }
 
+  /**
+   * 1.0.49 (Fix 1): the section-page half of the home re-map —
+   * a poster borrowed on the details page must reach this already-
+   * loaded page too, with no refetch. Called on resume from
+   * SectionScreen. Adults kinds only; other kinds never hold
+   * registry thumbs, so the map comes back empty for them.
+   */
+  fun refreshThumbs() {
+    if (!isAdultsKind) return
+    val missing =
+      _uiState.value.items
+        .filter { it.coverImageUrl.isNullOrBlank() }
+        .map { it.id }
+        .distinct()
+    if (missing.isEmpty()) return
+    viewModelScope.launch {
+      val thumbs = runCatching { animeRepository.getSexVideoThumbs(missing) }.getOrNull()
+        ?: return@launch
+      if (thumbs.isEmpty()) return@launch
+      _uiState.update { s -> s.copy(items = s.items.patchBorrowedThumbs(thumbs)) }
+    }
+  }
+
+  /**
+   * 1.0.49 (Fix 1): same patch as HomeViewModel — null covers get
+   * the borrowed thumb from the registry map; everything else is
+   * returned unchanged. (Duplicated rather than shared: the two
+   * ViewModels live in different packages and stay self-contained.)
+   */
+  private fun List<Anime>.patchBorrowedThumbs(thumbs: Map<Int, String>): List<Anime> =
+    map { anime ->
+      val thumb = thumbs[anime.id] ?: return@map anime
+      if (!anime.coverImageUrl.isNullOrBlank()) return@map anime
+      anime.copy(
+        coverImageUrl = thumb,
+        episodes =
+          anime.episodes.map { episode ->
+            if (episode.thumbnailUrl.isNullOrBlank()) episode.copy(thumbnailUrl = thumb) else episode
+          },
+      )
+    }
+
   /** Append the next page (guarded by hasNextPage + loading flags). */
   fun loadNextPage() {
     val state = _uiState.value
