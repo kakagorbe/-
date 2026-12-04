@@ -50,6 +50,12 @@ import com.example.data.local.db.dao.DownloadDao
 import com.example.data.remote.common.AdultProxyHosts
 import com.example.data.remote.common.NetworkModule
 import com.example.data.remote.common.isAdultSource
+import com.example.data.remote.adult.HanimeApiClient
+import com.example.data.remote.adult.HanimeWebSigner
+import com.example.data.remote.adult.HStreamApiClient
+import com.example.data.remote.adult.HentaiMamaApiClient
+import com.example.data.remote.adult.SexVideoApiClient
+import com.example.data.remote.adult.WatchHentaiApiClient
 import com.example.data.remote.aniskip.AniSkipApiClient
 import com.example.data.remote.aniskip.SkipInterval
 import com.example.data.remote.common.NetworkResult
@@ -127,6 +133,10 @@ class PlayerActivity : ComponentActivity() {
   // PERSIAN_SUB in extractArgs().
   private var audioType by mutableStateOf(StreamAudioType.PERSIAN_SUB)
   private var sourceName by mutableStateOf("")
+  // 1.0.55: the exact source the details screen resolved (see
+  // EXTRA_SOURCE_ID) — every adult source shares the persianName
+  // "بزرگسالان", so the name alone cannot say which source failed.
+  private var sourceId: String = ""
   private var qualityOptions by mutableStateOf<List<PlayerQualityOption>>(emptyList())
   private var preferredQualityLabel: String = "720p"
   // 1.0.11: audio language. [preferredAudioLanguageState] is the
@@ -254,6 +264,21 @@ class PlayerActivity : ComponentActivity() {
     val streamingOkHttpClient = NetworkModule.provideStreamingOkHttpClient()
     val streamingCacheDir = File(appContext.cacheDir, "streaming")
     val bolbolJanClient = BolbolJanClient(streamingOkHttpClient, streamingCacheDir)
+    // 1.0.55: the adult clients — mirroring MainShell. WITHOUT them
+    // the repository's adultResolver is null (it is built only when
+    // all three adult clients are wired), so EVERY adult re-resolve
+    // failed at once with SourceUnavailable: mid-play deaths and
+    // quality switches for Hanime AND sex-video alike could never
+    // recover, even though the fallback chain itself was fine. The
+    // initial playback worked only because the details screen had
+    // resolved the links beforehand (with MainShell's fully-wired
+    // repository) and passed them in the intent.
+    val hanimeApiClient = HanimeApiClient(streamingOkHttpClient, streamingCacheDir)
+    val watchHentaiApiClient = WatchHentaiApiClient(streamingOkHttpClient)
+    val hanimeSigner = HanimeWebSigner(appContext)
+    val hentaiMamaApiClient = HentaiMamaApiClient(streamingOkHttpClient)
+    val hStreamApiClient = HStreamApiClient(streamingOkHttpClient)
+    val sexVideoApiClient = SexVideoApiClient(streamingOkHttpClient)
     animeRepository =
       AnimeRepositoryImpl(
         titleMappingDao = db.titleMappingDao(),
@@ -279,6 +304,16 @@ class PlayerActivity : ComponentActivity() {
         filmjooApiClient = FilmjooApiClient(streamingOkHttpClient),
         animexApiClient = AnimexApiClient(streamingOkHttpClient),
         bolbolJanClient = bolbolJanClient,
+        // 1.0.55: adult clients (see above) — without them the
+        // player's adultResolver is null and no adult re-resolve
+        // can ever run.
+        hanimeApiClient = hanimeApiClient,
+        watchHentaiApiClient = watchHentaiApiClient,
+        hanimeSigner = hanimeSigner,
+        hentaiMamaApiClient = hentaiMamaApiClient,
+        hStreamApiClient = hStreamApiClient,
+        sexVideoApiClient = sexVideoApiClient,
+        streamingCacheDir = streamingCacheDir,
       )
     // 1.0.5: skip times run on the streaming client (no AniList
     // rate-limit interceptor) — the same client the resolve chain uses.
@@ -287,12 +322,32 @@ class PlayerActivity : ComponentActivity() {
 
     extractArgs(intent, savedInstanceState)
     // 1.0.10: the source of the episode the intent launched with, so a
-    // source-level fallback can exclude it (see sourceFromPersianName /
-    // sourceFromStreamUrl). The intent's sourceName is internal only and
-    // is never shown in the UI.
+    // source-level fallback can exclude it (see sourceFromId /
+    // sourceFromPersianName / sourceFromStreamUrl). The intent's
+    // sourceName is internal only and is never shown in the UI.
+    // 1.0.55: the exact source first — the persianName alone cannot
+    // identify an adult source (all twelve share "بزرگسالان"), so
+    // the old code always guessed HANIME here and the fallback
+    // excluded HANIME instead of the source that actually failed
+    // (e.g. a dead Pornhub re-resolve excluded nothing real and
+    // re-tried Pornhub first).
     currentSource =
-      sourceFromPersianName(sourceName)
+      sourceFromId(sourceId)
+        ?: sourceFromPersianName(sourceName)
         ?: qualityOptions.firstOrNull()?.url?.let(::sourceFromStreamUrl)
+    // 1.0.55: a local file has no streaming source — a downloaded
+    // adult file's stored persianName ("بزرگسالان") must not turn
+    // into HANIME here, or a broken local file would burn data on a
+    // network re-resolve instead of showing the error card (the
+    // loadEpisode path already sets null for local files; this
+    // covers the downloads launch, which never goes through it).
+    if (
+      qualityOptions.firstOrNull()?.url?.let {
+        it.startsWith("content://") || it.startsWith("file://")
+      } == true
+    ) {
+      currentSource = null
+    }
     applyFullscreenMode(enabled = true)
 
     // 1.0.10: the ExoPlayer media source runs on the streaming client
@@ -644,6 +699,7 @@ class PlayerActivity : ComponentActivity() {
       audioType = StreamAudioType.PERSIAN_SUB
     }
     sourceName = intent.getStringExtra(EXTRA_SOURCE_NAME).orEmpty()
+    sourceId = intent.getStringExtra(EXTRA_SOURCE_ID).orEmpty()
     preferredQualityLabel = intent.getStringExtra(EXTRA_PREFERRED_QUALITY).orEmpty().ifBlank { "720p" }
     autoPlayNextEpisode = intent.getBooleanExtra(EXTRA_AUTO_PLAY_NEXT, true)
     subtitlesEnabledState = intent.getBooleanExtra(EXTRA_ENABLE_SUBTITLES, true)
@@ -1556,6 +1612,18 @@ class PlayerActivity : ComponentActivity() {
     }
 
   /**
+   * 1.0.55: the exact [StreamingSource] the details screen resolved,
+   * carried in the intent as [EXTRA_SOURCE_ID] (the enum name). The
+   * persianName cannot do this job for adults — all twelve adult
+   * sources share "بزرگسالان" — so without this the player always
+   * guessed HANIME and the source-level fallback excluded the wrong
+   * source. Unknown or blank names yield null and the old
+   * persianName / host-guess paths run as before.
+   */
+  private fun sourceFromId(name: String): StreamingSource? =
+    runCatching { StreamingSource.valueOf(name) }.getOrNull()
+
+  /**
    * Best-effort source guess from a stream URL's host, used only when
    * the launch intent carried no source identity (DetailsScreen passes
    * an empty sourceName today). The authoritative path is the intent
@@ -2022,6 +2090,8 @@ class PlayerActivity : ComponentActivity() {
     private const val EXTRA_EPISODE_TITLE = "extra_episode_title"
     private const val EXTRA_AUDIO_TYPE = "extra_audio_type"
     private const val EXTRA_SOURCE_NAME = "extra_source_name"
+    // 1.0.55: the exact source enum name (see sourceFromId).
+    private const val EXTRA_SOURCE_ID = "extra_source_id"
     private const val EXTRA_INITIAL_POSITION_MS = "extra_initial_position_ms"
     private const val EXTRA_SELECTED_QUALITY_INDEX = "extra_selected_quality_index"
     private const val EXTRA_PREFERRED_QUALITY = "extra_preferred_quality"
@@ -2052,6 +2122,10 @@ class PlayerActivity : ComponentActivity() {
       seasonNumber: Int? = null,
       audioType: StreamAudioType,
       sourceName: String,
+      // 1.0.55: the exact source the caller resolved (StreamingSource
+      // enum name, "" when unknown) — the persianName alone cannot
+      // identify an adult source.
+      sourceId: String = "",
       initialPositionMs: Long,
       qualityOptions: List<PlayerQualityOption>,
       selectedQualityIndex: Int = -1,
@@ -2071,6 +2145,7 @@ class PlayerActivity : ComponentActivity() {
         putExtra(EXTRA_SEASON_NUMBER, seasonNumber ?: -1)
         putExtra(EXTRA_AUDIO_TYPE, audioType.name)
         putExtra(EXTRA_SOURCE_NAME, sourceName)
+        putExtra(EXTRA_SOURCE_ID, sourceId)
         putExtra(EXTRA_INITIAL_POSITION_MS, initialPositionMs)
         putExtra(EXTRA_SELECTED_QUALITY_INDEX, selectedQualityIndex)
         putExtra(EXTRA_PREFERRED_QUALITY, preferredQualityLabel)
