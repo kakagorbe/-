@@ -54,6 +54,7 @@ import com.example.data.remote.adult.HanimeApiClient
 import com.example.data.remote.adult.HanimeWebSigner
 import com.example.data.remote.adult.HStreamApiClient
 import com.example.data.remote.adult.HentaiMamaApiClient
+import com.example.data.remote.adult.OppaiStreamApiClient
 import com.example.data.remote.adult.SexVideoApiClient
 import com.example.data.remote.adult.WatchHentaiApiClient
 import com.example.data.remote.aniskip.AniSkipApiClient
@@ -278,6 +279,8 @@ class PlayerActivity : ComponentActivity() {
     val hanimeSigner = HanimeWebSigner(appContext)
     val hentaiMamaApiClient = HentaiMamaApiClient(streamingOkHttpClient)
     val hStreamApiClient = HStreamApiClient(streamingOkHttpClient)
+    // 1.0.56: Oppai.stream, last hentai fallback (same shared client).
+    val oppaiStreamApiClient = OppaiStreamApiClient(streamingOkHttpClient)
     val sexVideoApiClient = SexVideoApiClient(streamingOkHttpClient)
     animeRepository =
       AnimeRepositoryImpl(
@@ -312,6 +315,7 @@ class PlayerActivity : ComponentActivity() {
         hanimeSigner = hanimeSigner,
         hentaiMamaApiClient = hentaiMamaApiClient,
         hStreamApiClient = hStreamApiClient,
+        oppaiStreamApiClient = oppaiStreamApiClient,
         sexVideoApiClient = sexVideoApiClient,
         streamingCacheDir = streamingCacheDir,
       )
@@ -1295,7 +1299,9 @@ class PlayerActivity : ComponentActivity() {
             val subtitleNameRes =
               if (
                 currentSource == StreamingSource.ANIVAULT ||
-                  currentSource == StreamingSource.HSTREAM
+                  currentSource == StreamingSource.HSTREAM ||
+                  // 1.0.56: Oppai.stream serves English .vtt subtitles too.
+                  currentSource == StreamingSource.OPPAISTREAM
               ) {
                 R.string.badge_english_sub
               } else {
