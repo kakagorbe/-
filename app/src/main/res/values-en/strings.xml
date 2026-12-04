@@ -639,6 +639,8 @@
     <string name="adults_password_title_enter">Enter password</string>
     <string name="adults_password_hint">Password</string>
     <string name="adults_password_wrong">Wrong password</string>
+    <string name="adults_password_subscription_invalid">There\'s a problem with your subscription — it may have expired or not been created. Please contact the admin.</string>
+    <string name="adults_password_unreachable">No internet connection or the panel is unreachable</string>
     <string name="adults_password_dont_know">I don\'t know the password</string>
     <string name="adults_newest">Newest</string>
     <string name="adults_password_confirm">Confirm</string>
