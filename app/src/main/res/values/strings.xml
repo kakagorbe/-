@@ -297,6 +297,10 @@
     <string name="settings_backup_test_best">بهترین پروکسی انتخاب شد — %1$s، %2$dms</string>
     <string name="settings_backup_test_primary">پروکسی خودت سریع‌ترینه — %1$dms</string>
     <string name="settings_backup_test_none">هیچ پروکسی سالمی پیدا نشد — کشور را عوض کنید یا پروکسی خودتان را بررسی کنید</string>
+    <string name="settings_backup_top_title">سریع‌ترین پروکسی‌ها</string>
+    <string name="settings_backup_top_hint">روی یکی بزنید تا اعمال شود</string>
+    <string name="settings_backup_test_top">سریع‌ترین بکاپ از %1$s — %2$dms؛ از لیست زیر یکی را انتخاب کنید</string>
+    <string name="settings_backup_applied">اعمال شد — %1$s (%2$dms)</string>
     <string name="settings_crash_log_empty">هنوز گزارش کرشی ثبت نشده است</string>
     <string name="settings_crash_log_enabled_title">ثبت گزارش کرش</string>
     <string name="settings_crash_log_enabled_subtitle">فقط برای عیب‌یابی روشن کنید — بعد از کرش، گزارش تو دانلودها ساخته می‌شود</string>
