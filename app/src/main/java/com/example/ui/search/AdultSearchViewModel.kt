@@ -4,10 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.remote.adult.AdultPasswordStore
+import com.example.data.remote.adult.PasswordCheckOutcome
 import com.example.data.remote.adult.SexVideoSource
 import com.example.data.remote.common.NetworkResult
 import com.example.domain.model.Anime
 import com.example.domain.repository.AnimeRepository
+import com.example.ui.home.AdultsPasswordError
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -97,18 +99,27 @@ class AdultSearchViewModel(
   }
 
   /**
-   * Verify the fixed password. On success the session flag is set
-   * (inside [AdultPasswordStore.verify]) and the catalog loads.
-   * Returns true when the password is right — the dialog closes;
-   * a wrong password keeps the dialog open with its error.
+   * Verify the password. On success the session flag is set (inside
+   * [AdultPasswordStore.verifyPasswordOrSubscription]) and the
+   * catalog loads. Returns null when unlocked — the dialog closes;
+   * otherwise the error to show (a wrong password, an invalid/
+   * expired subscription key, or no answer from the Worker).
+   * Suspend: the subscription check is a network call.
+   *
+   * 1.0.53: fixed password first, then a subscription key against
+   * the Worker — same rule as the home Adults section.
    */
-  fun unlock(password: String): Boolean {
-    val ok = adultPasswordStore.verify(password)
-    if (ok) {
-      _isUnlocked.value = true
-      refresh()
+  suspend fun unlock(password: String): AdultsPasswordError? {
+    return when (adultPasswordStore.verifyPasswordOrSubscription(password)) {
+      PasswordCheckOutcome.OK -> {
+        _isUnlocked.value = true
+        refresh()
+        null
+      }
+      PasswordCheckOutcome.WRONG -> AdultsPasswordError.WRONG
+      PasswordCheckOutcome.SUBSCRIPTION_INVALID -> AdultsPasswordError.SUBSCRIPTION_INVALID
+      PasswordCheckOutcome.UNREACHABLE -> AdultsPasswordError.UNREACHABLE
     }
-    return ok
   }
 
   /** Name query (300 ms debounced, like the main search). */
