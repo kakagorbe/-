@@ -12,6 +12,7 @@ import java.net.SocketTimeoutException
 import java.net.URLEncoder
 import java.net.UnknownHostException
 import java.text.SimpleDateFormat
+import java.util.Base64
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -930,6 +931,90 @@ class SexVideoApiClient(
 
   private suspend fun redTubeVideoLinks(item: SexVideoItem): List<SexVideoLink> {
     val html = fetchText(item.pageUrl)
+    val out = ArrayList<SexVideoLink>()
+    // 1.0.49 (Fix 2b): RedTube no longer embeds the main video's
+    // direct MP4s on the page — the stale _fb.mp4 scrape below
+    // finds ZERO own-id links, even for old videos with real thumbs
+    // (verified live 2026-12-04 on 314218311 and on 198849051), so
+    // every no-thumb RedTube feed video failed playback with a link
+    // error. Streams now come from the tokenized media endpoints
+    // embedded in the page: /media/mp4?s=<token> returns a JSON
+    // array of signed MP4s (1080/720/480/240), /media/hls?s=<token>
+    // the HLS masters. The token is base64url JSON {"vkey":<id>,...}
+    // — only the token whose vkey matches this video is used, so a
+    // related video's token can never be served for it. The signed
+    // URLs are time-bound (~2 h) and resolved per play, like
+    // Pornhub's. MP4 first, HLS as fallback, legacy scrape last.
+    out += redTubeMediaLinks(html, item, "mp4", isDirectMp4 = true)
+    if (out.isEmpty()) {
+      out += redTubeMediaLinks(html, item, "hls", isDirectMp4 = false)
+    }
+    if (out.isEmpty()) {
+      out += redTubeLegacyFbLinks(html, item)
+    }
+    return out.sortedByDescending { it.height ?: 0 }
+  }
+
+  /**
+   * One tokenized media endpoint (/media/mp4 or /media/hls): find
+   * the token for THIS video's vkey, fetch its JSON, build links.
+   * The page embeds the token with escaped slashes
+   * (\/media\/mp4?s=...) — the regex tolerates both forms.
+   */
+  private suspend fun redTubeMediaLinks(
+    html: String,
+    item: SexVideoItem,
+    kind: String,
+    isDirectMp4: Boolean,
+  ): List<SexVideoLink> {
+    val tokenRegex = Regex("""\\?/media\\?/$kind\?s=([A-Za-z0-9+/=_-]+)""")
+    val out = ArrayList<SexVideoLink>()
+    for (match in tokenRegex.findAll(html)) {
+      val token = match.groupValues[1]
+      if (redTubeTokenVkey(token) != item.rawId) continue
+      val endpoint =
+        "https://www.redtube.com/media/$kind?s=" + URLEncoder.encode(token, "UTF-8")
+      val json =
+        runCatching { fetchTextWithReferer(endpoint, item.pageUrl) }.getOrNull() ?: continue
+      val entries = runCatching { JSONArray(json) }.getOrNull() ?: continue
+      for (i in 0 until entries.length()) {
+        val entry = entries.optJSONObject(i) ?: continue
+        if (entry.optString("format") != kind) continue
+        val height = entry.optString("quality").toIntOrNull() ?: continue
+        if (height > MAX_ADULT_HEIGHT) continue
+        val url = entry.optString("videoUrl").replace("&amp;", "&")
+        if (url.isBlank() || out.any { it.url == url }) continue
+        out.add(
+          SexVideoLink(
+            url = url,
+            qualityLabel = normalizeQualityLabel("${height}p"),
+            height = height,
+            isDirectMp4 = isDirectMp4,
+          ),
+        )
+      }
+      if (out.isNotEmpty()) return out
+    }
+    return out
+  }
+
+  /** The vkey inside a /media/ token (base64url JSON), or null. */
+  private fun redTubeTokenVkey(token: String): String? {
+    return try {
+      val padded = token + "=".repeat((4 - token.length % 4) % 4)
+      val decoded = Base64.getUrlDecoder().decode(padded).decodeToString()
+      Regex("""\"vkey\":(\d+)""").find(decoded)?.groupValues?.get(1)
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  /**
+   * The pre-1.0.49 scrape: direct _fb.mp4 links carrying the video
+   * id. Kept as a last resort — it returns nothing on RedTube's
+   * current pages, but if the site reverts, playback still works.
+   */
+  private fun redTubeLegacyFbLinks(html: String, item: SexVideoItem): List<SexVideoLink> {
     val out = ArrayList<SexVideoLink>()
     // Only the MAIN video's own MP4s: the URL carries the video id
     // (…/<id>/360P_360K_<id>_fb.mp4); the page also lists related
