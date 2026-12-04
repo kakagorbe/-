@@ -1,6 +1,7 @@
 package com.example.data.remote.adult
 
 import com.example.data.remote.common.AdultProxyHosts
+import com.example.data.remote.common.DiagLogger
 import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.streaming.ResolvedStreamsResult
@@ -17,6 +18,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 
 /**
  * Adults-section resolver (1.0.17).
@@ -87,6 +92,23 @@ import kotlinx.coroutines.coroutineScope
  * alone would not stop the download — pickDownloadable falls back
  * to link.url).
  *
+ * 1.0.59: hentai search goes multi-source. [searchCatalog] still
+ * returns the Hanime catalog rows first (unchanged, instant from
+ * the 30-min cache); [searchFallbackRows] then searches the six
+ * fallback sources in parallel (each capped at
+ * [ADULT_SEARCH_SOURCE_TIMEOUT_MS], a slow or failing source
+ * contributes nothing) and appends the episodes Hanime does not
+ * have, one row per episode. A fallback-only episode has no Hanime
+ * catalog id, so it mints a [SourceIds.hentaiFallbackDomainId] and
+ * is registered in the fallback registry (memory + disk, same shape
+ * as the sex-video registry) — [fetchDetails] and [resolveStreams]
+ * open it from the registry, and the playback chain re-proves title
+ * + episode number before playing, exactly like any fallback play.
+ * Genre filtering stays Hanime-only: fallback rows carry no genre
+ * data, so they are searched only when no genres are selected and
+ * only for a non-blank name query (a blank query is the whole
+ * Hanime catalog by views, as before).
+ *
  * 1.0.28: two compounding bugs fixed. (A) The Hanime primary path
  * was dead for every title — its WASM signer loaded a hardcoded
  * `vendor.js` that now 404s, burning a 15 s poll per failed play;
@@ -122,16 +144,39 @@ data class AdultGenreCount(
 
 /**
  * 1.0.23: adults-search outcome. [results] are real catalog titles
- * only (Hanime primary; no WatchHentai search — a WatchHentai-only
- * title has no Hanime catalog id, so details and stream resolve
- * could never open it, and showing it would be a dead result).
- * [genreCounts] covers the WHOLE catalog (not just the filtered
- * results), so the filter sheet always shows every genre with its
- * true count. Both lists are real catalog data — nothing is invented.
+ * only (Hanime primary). [genreCounts] covers the WHOLE catalog (not
+ * just the filtered results), so the filter sheet always shows every
+ * genre with its true count. Both lists are real catalog data —
+ * nothing is invented.
+ *
+ * 1.0.59: [results] may ALSO carry fallback-only episodes, appended
+ * after the Hanime rows by [searchFallbackRows] — one row per episode
+ * from the six fallback sources, each with a minted
+ * [SourceIds.hentaiFallbackDomainId] and a registry entry, so details
+ * and stream resolve can open it. [genreCounts] stays Hanime-only
+ * (the fallback sources carry no genre data).
  */
 data class AdultSearchOutcome(
   val results: List<Anime>,
   val genreCounts: List<AdultGenreCount>,
+)
+
+/**
+ * 1.0.59: one hentai fallback episode found by [AdultResolver.searchFallbackRows]
+ * and kept in the fallback registry so details + playback can find it
+ * again from its minted domain id alone (it has no Hanime catalog id).
+ * [pageUrl] is the episode's own page URL on its source — the stable
+ * identity (the domain id is a hash of `source|pageUrl`). [posterUrl]
+ * is null for the episode-level sources (they publish no poster);
+ * series sources (WatchHentai / HentaiMama) carry the series poster.
+ */
+data class HentaiFallbackEntry(
+  val domainId: Int,
+  val source: StreamingSource,
+  val displayTitle: String,
+  val episodeNumber: Int,
+  val pageUrl: String,
+  val posterUrl: String?,
 )
 
 class AdultResolver(
@@ -158,6 +203,10 @@ class AdultResolver(
   // XVideos -> XNXX -> xHamster). Nullable like the others: without
   // it the sex-video functions return SourceUnavailable/NotFound.
   private val sexVideo: SexVideoResolver? = null,
+  // 1.0.59: where the hentai fallback registry persists
+  // (hentai_fallback_registry.json). Null keeps the registry
+  // memory-only (callers without a cache dir).
+  private val registryDir: File? = null,
 ) {
   /** VPN-gate probe: true only when the Hanime guest dump answers. */
   suspend fun probeReachability(): Boolean {
@@ -168,6 +217,123 @@ class AdultResolver(
     } catch (_: Exception) {
       false
     }
+  }
+
+  // ------------------------------------------------------------------
+  // Hentai fallback registry (1.0.59): minted-id episodes from the
+  // multi-source search. Same shape as the sex-video registry
+  // (memory + disk JSON, insertion-ordered, capped) — a search row
+  // must still open after a restart, when only its id survives in
+  // navigation / history / continue-watching.
+  // ------------------------------------------------------------------
+
+  private val fallbackRegistry = LinkedHashMap<Int, HentaiFallbackEntry>()
+  private var fallbackRegistryLoadedFromDisk = false
+
+  private fun registerFallback(entry: HentaiFallbackEntry): HentaiFallbackEntry {
+    var domainId = entry.domainId
+    // Hash collision with a DIFFERENT episode: nudge down inside the
+    // range until the id is free (or already this episode). Bounded:
+    // the range holds ~6M ids and a search holds tens of rows.
+    var guard = 0
+    while (
+      fallbackRegistry[domainId]?.pageUrl != null &&
+        fallbackRegistry[domainId]?.pageUrl != entry.pageUrl &&
+        guard < 10_000
+    ) {
+      domainId--
+      guard++
+    }
+    val effective = entry.copy(domainId = domainId)
+    fallbackRegistry[domainId] = effective
+    while (fallbackRegistry.size > FALLBACK_REGISTRY_MAX_ITEMS) {
+      fallbackRegistry.remove(fallbackRegistry.keys.first())
+    }
+    return effective
+  }
+
+  private fun lookupFallback(domainId: Int): HentaiFallbackEntry? {
+    fallbackRegistry[domainId]?.let { return it }
+    loadFallbackRegistryFromDisk()
+    return fallbackRegistry[domainId]
+  }
+
+  private fun loadFallbackRegistryFromDisk() {
+    if (fallbackRegistryLoadedFromDisk) return
+    fallbackRegistryLoadedFromDisk = true
+    val dir = registryDir ?: return
+    try {
+      val file = File(dir, FALLBACK_REGISTRY_FILE)
+      if (!file.exists()) return
+      val arr = JSONArray(file.readText())
+      for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        val source =
+          runCatching { StreamingSource.valueOf(obj.optString("source")) }.getOrNull()
+            ?: continue
+        val pageUrl = obj.optString("pageUrl")
+        if (pageUrl.isBlank()) continue
+        val domainId = obj.optInt("domainId", 0)
+        val entry =
+          HentaiFallbackEntry(
+            domainId = domainId,
+            source = source,
+            displayTitle = obj.optString("displayTitle"),
+            episodeNumber = obj.optInt("episodeNumber", 1).coerceAtLeast(1),
+            pageUrl = pageUrl,
+            posterUrl = obj.optString("posterUrl").takeIf { it.isNotBlank() },
+          )
+        if (entry.displayTitle.isBlank() || domainId == 0) continue
+        if (fallbackRegistry[domainId] == null) {
+          fallbackRegistry[domainId] = entry
+        }
+      }
+    } catch (_: Exception) {
+      // A corrupt cache is simply ignored — fresh searches rebuild it.
+    }
+  }
+
+  private fun saveFallbackRegistryToDisk() {
+    val dir = registryDir ?: return
+    try {
+      dir.mkdirs()
+      val arr = JSONArray()
+      for ((_, entry) in fallbackRegistry) {
+        val obj = JSONObject()
+        obj.put("domainId", entry.domainId)
+        obj.put("source", entry.source.name)
+        obj.put("displayTitle", entry.displayTitle)
+        obj.put("episodeNumber", entry.episodeNumber)
+        obj.put("pageUrl", entry.pageUrl)
+        obj.put("posterUrl", entry.posterUrl ?: "")
+        arr.put(obj)
+      }
+      File(dir, FALLBACK_REGISTRY_FILE).writeText(arr.toString())
+    } catch (_: Exception) {
+      // Disk cache is best effort; memory still works.
+    }
+  }
+
+  private fun HentaiFallbackEntry.toAnime(): Anime {
+    return Anime(
+      id = domainId,
+      romajiTitle = displayTitle,
+      displayTitle = displayTitle,
+      synonyms = listOf(displayTitle),
+      description = null,
+      episodesCount = 1,
+      genres = emptyList(),
+      countryOfOrigin = null,
+      coverImageUrl = posterUrl,
+      episodes =
+        listOf(
+          Episode(
+            animeId = domainId,
+            episodeNumber = episodeNumber,
+            title = "",
+          ),
+        ),
+    )
   }
 
   suspend fun fetchFeeds(): NetworkResult<AdultFeeds> {
@@ -426,6 +592,16 @@ class AdultResolver(
 
   suspend fun fetchDetails(animeId: Int): NetworkResult<Anime> {
     return try {
+      // 1.0.59: a fallback-only title has no Hanime catalog id — the
+      // registry owns it (see searchFallbackRows). Unknown registry
+      // ids (evicted, or from before this round) are NotFound, never
+      // guessed.
+      if (SourceIds.isHentaiFallbackId(animeId)) {
+        val entry =
+          lookupFallback(animeId)
+            ?: return NetworkResult.Error(NetworkFailure.NotFound())
+        return NetworkResult.Success(entry.toAnime())
+      }
       val rawId =
         SourceIds.hanimeId(animeId)
           ?: return NetworkResult.Error(NetworkFailure.NotFound())
@@ -585,6 +761,11 @@ class AdultResolver(
    * desc, and the UI pages over it locally. Genre counts come
    * from the whole catalog, sorted by frequency — the sheet always
    * shows every real genre, never a hardcoded list.
+   *
+   * 1.0.59: this stays Hanime-only and instant (cached catalog). The
+   * fallback half of the search is [searchFallbackRows], called
+   * separately by the UI after these rows are shown — a slow fallback
+   * source can only delay the extra rows, never this list.
    */
   suspend fun searchCatalog(
     query: String,
@@ -670,6 +851,441 @@ class AdultResolver(
     }
   }
 
+  // ------------------------------------------------------------------
+  // Multi-source hentai search (1.0.59): the fallback half of the
+  // hentai search tab. [searchCatalog] (Hanime, cached, instant)
+  // shows first; this runs after it and appends the episodes Hanime
+  // does not have. Best-effort by design: it returns a plain list,
+  // never throws (except coroutine cancellation), and a failed or
+  // timed-out source simply contributes nothing.
+  // ------------------------------------------------------------------
+
+  /**
+   * Fallback-only episodes for [query], one row per episode, in chain
+   * order (WatchHentai -> HentaiMama -> HStream -> Hentaigasm ->
+   * HentaiPlay -> Oppai), best match first inside each source.
+   *
+   * Rules, all deliberate:
+   * - Blank query -> empty: the fallback sites have no "whole
+   *   catalog" listing, and a blank query already shows the whole
+   *   Hanime catalog by views.
+   * - One search per source, all six in parallel, each capped at
+   *   [ADULT_SEARCH_SOURCE_TIMEOUT_MS] (same 20 s as the sex-video
+   *   per-source cap): a slow source delays only its own rows.
+   * - Dedupe against [hanimeResults] (the Hanime rows already shown):
+   *   a fallback episode is dropped when a Hanime row carries the
+   *   SAME episode number AND the same series (equal URL slug stems
+   *   — see [urlSlugStem]). Stems, not [TitleNormalizer.isDuplicate]:
+   *   the contains leg (0.9) would collapse a sequel ("X 2") into
+   *   its original ("X"). A missed dedupe (different romanization)
+   *   only costs one extra row, never a lost title.
+   * - Dedupe across fallback sources the same way (same episode +
+   *   same stem): the earlier chain source wins — it is also the one
+   *   with a poster when one exists (WatchHentai / HentaiMama).
+   * - Series sources (WatchHentai / HentaiMama) return series, so
+   *   their episode lists are fetched (top [MAX_FALLBACK_SERIES] by
+   *   score) — one row per episode, poster from the series (else the
+   *   episode thumb). Episode sources return episodes directly.
+   * - Every kept row is registered (minted id + disk save) before it
+   *   is returned, so tapping it always finds its entry.
+   */
+  suspend fun searchFallbackRows(
+    query: String,
+    hanimeResults: List<Anime>,
+  ): List<Anime> {
+    return try {
+      val searchTitle = TitleNormalizer.stripTrailingNumber(query.trim())
+      if (searchTitle.isBlank()) return emptyList()
+      val rows =
+        coroutineScope {
+          val jobs =
+            listOf(
+              async { cappedFallbackSearch(StreamingSource.WATCHHENTAI) { searchWatchHentaiRows(searchTitle) } },
+              async { cappedFallbackSearch(StreamingSource.HENTAIMAMA) { searchHentaiMamaRows(searchTitle) } },
+              async { cappedFallbackSearch(StreamingSource.HSTREAM) { searchHStreamRows(searchTitle) } },
+              async { cappedFallbackSearch(StreamingSource.HENTAIGASM) { searchHentaigasmRows(searchTitle) } },
+              async { cappedFallbackSearch(StreamingSource.HENTAIPLAY) { searchHentaiPlayRows(searchTitle) } },
+              async { cappedFallbackSearch(StreamingSource.OPPAISTREAM) { searchOppaiRows(searchTitle) } },
+            )
+          jobs.awaitAll().flatten()
+        }
+      val kept = dedupeFallbackRows(rows, hanimeResults)
+      val out = ArrayList<Anime>(kept.size)
+      for (row in kept) {
+        val entry =
+          HentaiFallbackEntry(
+            domainId =
+              SourceIds.hentaiFallbackDomainId(row.source, row.pageUrl),
+            source = row.source,
+            displayTitle = row.displayTitle,
+            episodeNumber = row.episodeNumber,
+            pageUrl = row.pageUrl,
+            posterUrl = row.posterUrl,
+          )
+        out.add(registerFallback(entry).toAnime())
+      }
+      if (out.isNotEmpty()) saveFallbackRegistryToDisk()
+      out
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      emptyList()
+    }
+  }
+
+  /**
+   * One fallback source's search, capped at
+   * [ADULT_SEARCH_SOURCE_TIMEOUT_MS]: a timeout reads as an empty
+   * list for that source only (never an error, never a stall). The
+   * SEARCH log line names the source and the outcome — never the
+   * query or any title.
+   */
+  private suspend fun cappedFallbackSearch(
+    source: StreamingSource,
+    search: suspend () -> List<FallbackPendingRow>,
+  ): List<FallbackPendingRow> {
+    val startedMs = System.currentTimeMillis()
+    val rows = withTimeoutOrNull(ADULT_SEARCH_SOURCE_TIMEOUT_MS) { search() }
+    val ms = System.currentTimeMillis() - startedMs
+    if (rows == null) {
+      DiagLogger.log("SEARCH", "hentai source=${source.name} result=TIMEOUT ms=$ms")
+      return emptyList()
+    }
+    DiagLogger.log("SEARCH", "hentai source=${source.name} result=ok n=${rows.size} ms=$ms")
+    return rows
+  }
+
+  /** One not-yet-registered fallback episode row. */
+  private data class FallbackPendingRow(
+    val source: StreamingSource,
+    val displayTitle: String,
+    val episodeNumber: Int,
+    val pageUrl: String,
+    val posterUrl: String?,
+  )
+
+  private suspend fun searchWatchHentaiRows(
+    searchTitle: String,
+  ): List<FallbackPendingRow> {
+    return try {
+      val out = ArrayList<FallbackPendingRow>()
+      // Loose episode videos need no second fetch — they are rows
+      // as-is (no poster on the Videos tab).
+      when (val result = watchHentai.searchVideos(searchTitle)) {
+        is NetworkResult.Success -> {
+          for (video in result.data) {
+            out.add(
+              FallbackPendingRow(
+                source = StreamingSource.WATCHHENTAI,
+                displayTitle = video.title,
+                episodeNumber = video.episodeNumber,
+                pageUrl = video.url,
+                posterUrl = null,
+              ),
+            )
+          }
+        }
+        is NetworkResult.Error -> Unit
+      }
+      // Series: best first, top MAX_FALLBACK_SERIES, episode lists
+      // fetched in parallel (one page per series).
+      val series =
+        when (val result = watchHentai.searchSeries(searchTitle)) {
+          is NetworkResult.Error -> return out
+          is NetworkResult.Success -> result.data
+        }
+      val best =
+        series.sortedByDescending { TitleNormalizer.score(searchTitle, it.title) }
+          .take(MAX_FALLBACK_SERIES)
+      val expanded =
+        coroutineScope {
+          best.map { item ->
+            async {
+              when (val result = watchHentai.fetchSeriesEpisodes(item.url)) {
+                is NetworkResult.Error -> item to emptyList()
+                is NetworkResult.Success -> item to result.data
+              }
+            }
+          }.awaitAll()
+        }
+      for ((item, episodes) in expanded) {
+        for (episode in episodes) {
+          out.add(
+            FallbackPendingRow(
+              source = StreamingSource.WATCHHENTAI,
+              displayTitle = episodeDisplayTitle(item.title, episode.title, episode.number),
+              episodeNumber = episode.number,
+              pageUrl = episode.url,
+              posterUrl = item.posterUrl ?: episode.thumbUrl,
+            ),
+          )
+        }
+      }
+      out
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      emptyList()
+    }
+  }
+
+  private suspend fun searchHentaiMamaRows(
+    searchTitle: String,
+  ): List<FallbackPendingRow> {
+    return try {
+      val series =
+        when (val result = hentaiMama?.searchSeries(searchTitle)) {
+          null -> return emptyList()
+          is NetworkResult.Error -> return emptyList()
+          is NetworkResult.Success -> result.data
+        }
+      val best =
+        series.sortedByDescending { TitleNormalizer.score(searchTitle, it.title) }
+          .take(MAX_FALLBACK_SERIES)
+      val expanded =
+        coroutineScope {
+          best.map { item ->
+            async {
+              when (val result = hentaiMama?.fetchSeriesEpisodes(item.url)) {
+                null -> item to emptyList()
+                is NetworkResult.Error -> item to emptyList()
+                is NetworkResult.Success -> item to result.data
+              }
+            }
+          }.awaitAll()
+        }
+      val out = ArrayList<FallbackPendingRow>()
+      for ((item, episodes) in expanded) {
+        for (episode in episodes) {
+          out.add(
+            FallbackPendingRow(
+              source = StreamingSource.HENTAIMAMA,
+              displayTitle = episodeDisplayTitle(item.title, episode.title, episode.number),
+              episodeNumber = episode.number,
+              pageUrl = episode.url,
+              posterUrl = item.posterUrl ?: episode.thumbUrl,
+            ),
+          )
+        }
+      }
+      out
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      emptyList()
+    }
+  }
+
+  private suspend fun searchHStreamRows(
+    searchTitle: String,
+  ): List<FallbackPendingRow> {
+    return try {
+      val videos =
+        when (val result = hStream?.searchVideos(searchTitle)) {
+          null -> return emptyList()
+          is NetworkResult.Error -> return emptyList()
+          is NetworkResult.Success -> result.data
+        }
+      videos.map { video ->
+        FallbackPendingRow(
+          source = StreamingSource.HSTREAM,
+          displayTitle = video.title,
+          episodeNumber = video.episodeNumber,
+          pageUrl = video.url,
+          posterUrl = null,
+        )
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      emptyList()
+    }
+  }
+
+  private suspend fun searchHentaigasmRows(
+    searchTitle: String,
+  ): List<FallbackPendingRow> {
+    return try {
+      val episodes =
+        when (val result = hentaigasm?.searchEpisodes(searchTitle)) {
+          null -> return emptyList()
+          is NetworkResult.Error -> return emptyList()
+          is NetworkResult.Success -> result.data
+        }
+      episodes.map { episode ->
+        FallbackPendingRow(
+          source = StreamingSource.HENTAIGASM,
+          displayTitle = episode.title,
+          episodeNumber = episode.episodeNumber,
+          pageUrl = episode.url,
+          posterUrl = null,
+        )
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      emptyList()
+    }
+  }
+
+  private suspend fun searchHentaiPlayRows(
+    searchTitle: String,
+  ): List<FallbackPendingRow> {
+    return try {
+      val episodes =
+        when (val result = hentaiPlay?.searchEpisodes(searchTitle)) {
+          null -> return emptyList()
+          is NetworkResult.Error -> return emptyList()
+          is NetworkResult.Success -> result.data
+        }
+      episodes.map { episode ->
+        FallbackPendingRow(
+          source = StreamingSource.HENTAIPLAY,
+          displayTitle = episode.title,
+          episodeNumber = episode.episodeNumber,
+          pageUrl = episode.url,
+          posterUrl = null,
+        )
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      emptyList()
+    }
+  }
+
+  private suspend fun searchOppaiRows(
+    searchTitle: String,
+  ): List<FallbackPendingRow> {
+    return try {
+      val episodes =
+        when (val result = oppaiStream?.searchEpisodes(searchTitle)) {
+          null -> return emptyList()
+          is NetworkResult.Error -> return emptyList()
+          is NetworkResult.Success -> result.data
+        }
+      episodes.map { episode ->
+        FallbackPendingRow(
+          source = StreamingSource.OPPAISTREAM,
+          displayTitle = episode.title,
+          episodeNumber = episode.episodeNumber,
+          pageUrl = episode.url,
+          posterUrl = null,
+        )
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      emptyList()
+    }
+  }
+
+  /**
+   * Row title for one episode of a series-source series: the
+   * episode's own title when it actually names the series (it
+   * usually does — "X Episode 6"), else the honest composition
+   * "$seriesTitle Episode $N" (never a bare "Episode 6", which
+   * would leave rows indistinguishable in the list).
+   */
+  private fun episodeDisplayTitle(
+    seriesTitle: String,
+    episodeTitle: String,
+    episodeNumber: Int,
+  ): String {
+    val clean = episodeTitle.trim()
+    if (clean.isNotBlank()) {
+      val normalizedEpisode = TitleNormalizer.normalizeSearchText(clean)
+      val normalizedSeries = TitleNormalizer.normalizeSearchText(seriesTitle)
+      if (normalizedSeries.isNotBlank() && normalizedEpisode.contains(normalizedSeries)) {
+        return clean
+      }
+    }
+    return "$seriesTitle Episode $episodeNumber"
+  }
+
+  /**
+   * Dedupe for fallback rows: drop a row when a Hanime row already
+   * carries the SAME episode number AND the same series (equal URL
+   * slug stems), and drop a later-chain duplicate of a row already
+   * kept (same episode + same stem — the earlier source wins).
+   * Stem equality, not title similarity: see [searchFallbackRows].
+   */
+  private fun dedupeFallbackRows(
+    rows: List<FallbackPendingRow>,
+    hanimeResults: List<Anime>,
+  ): List<FallbackPendingRow> {
+    val kept = ArrayList<FallbackPendingRow>()
+    for (row in rows) {
+      val stem = urlSlugStem(row.pageUrl)
+      if (stem.isNotBlank()) {
+        val dupHanime =
+          hanimeResults.any { hanime ->
+            val hanimeEpisode = hanime.episodes.firstOrNull()?.episodeNumber ?: 1
+            hanimeEpisode == row.episodeNumber &&
+              hanime.synonyms.firstOrNull()?.let { urlSlugStem(it) } == stem
+          }
+        if (dupHanime) continue
+        val dupFallback =
+          kept.any { other ->
+            other.episodeNumber == row.episodeNumber &&
+              urlSlugStem(other.pageUrl) == stem
+          }
+        if (dupFallback) continue
+      }
+      kept.add(row)
+    }
+    return kept
+  }
+
+  /**
+   * Series slug stem of one episode page URL (or a bare Hanime slug):
+   * the last path segment with its episode marker removed
+   * ("bible-black-new-testament-episode-6-english" ->
+   * "bible-black-new-testament", "overflow-1" -> "overflow").
+   * String operations only (no regex) — the stem is what dedupe
+   * compares, and a wrong stem only costs an extra row.
+   *
+   * A trailing number is stripped only when no episode marker was
+   * consumed — "overflow-2-episode-1" stems to "overflow-2", so a
+   * sequel never collapses into its original at the same episode
+   * number (and "overflow-2-1" still stems to "overflow-2": the one
+   * stripped number is the episode).
+   */
+  private fun urlSlugStem(pageUrl: String): String {
+    var stem =
+      pageUrl.trim().trimEnd('/').substringAfterLast('/').substringBefore('?')
+        .trim().lowercase()
+    if (stem.isBlank()) return ""
+    for (suffix in listOf("-english", "-subbed", "-raw")) {
+      if (stem.endsWith(suffix)) stem = stem.dropLast(suffix.length)
+    }
+    val episodeMarker = "-episode-"
+    val episodeIdx = stem.lastIndexOf(episodeMarker)
+    var markerConsumed = false
+    if (episodeIdx >= 0) {
+      val after = stem.substring(episodeIdx + episodeMarker.length)
+      if (after.isNotEmpty() && after.all { it.isDigit() }) {
+        stem = stem.substring(0, episodeIdx)
+        markerConsumed = true
+      }
+    }
+    // No episode marker: a trailing number is the episode number
+    // itself ("overflow-1" -> "overflow"). With a marker, the number
+    // left behind belongs to the SERIES name ("overflow-2-episode-1"
+    // -> "overflow-2") — stripping it would collapse a sequel into
+    // its original at the same episode number.
+    if (!markerConsumed) {
+      val lastDash = stem.lastIndexOf('-')
+      if (lastDash > 0) {
+        val tail = stem.substring(lastDash + 1)
+        if (tail.isNotEmpty() && tail.all { it.isDigit() }) {
+          stem = stem.substring(0, lastDash)
+        }
+      }
+    }
+    return stem
+  }
+
   suspend fun resolveStreams(
     anime: Anime,
     episodeNumber: Int,
@@ -703,6 +1319,15 @@ class AdultResolver(
       ) {
         return NetworkResult.Error(NetworkFailure.SourceUnavailable())
       }
+      // 1.0.59: a fallback-only title has no Hanime catalog item —
+      // skip the Hanime lookup and run the fallback chain on its own
+      // title. The chain re-proves title + episode number, exactly
+      // like any fallback play; the registry entry is only the
+      // address, never the proof.
+      if (SourceIds.isHentaiFallbackId(anime.id)) {
+        return resolveViaFallbackChain(anime, episodeNumber, excludedSources)
+          ?: NetworkResult.Error(NetworkFailure.NotAvailableInAnySource())
+      }
       val rawId = SourceIds.hanimeId(anime.id)
       val baseItem = rawId?.let { findItem(it) }
         ?: return NetworkResult.Error(NetworkFailure.NotFound())
@@ -720,6 +1345,37 @@ class AdultResolver(
         if (StreamingSource.HANIME in excludedSources) null
         else tryHanime(anime, item)
       if (hanimeAttempt is NetworkResult.Success) return hanimeAttempt
+      val chainResult = resolveViaFallbackChain(anime, episodeNumber, excludedSources)
+      if (chainResult is NetworkResult.Success) return chainResult
+      // 1.0.28 (Fix 4): every source exhausted and Hanime produced
+      // no error of its own (signer null) — say so honestly instead
+      // of the generic "unexpected error".
+      hanimeAttempt
+        ?: NetworkResult.Error(NetworkFailure.NotAvailableInAnySource())
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      NetworkResult.Error(NetworkFailure.Unknown(e))
+    }
+  }
+
+  /**
+   * 1.0.59: the fallback chain, factored out of [resolveStreams] so
+   * the registry path (a title with no Hanime item) can run it too.
+   * Tries WatchHentai -> HentaiMama -> HStream -> Hentaigasm ->
+   * HentaiPlay -> Oppai in order; a null client (not provided) skips
+   * its source, exactly like an exclusion. Returns the first Success,
+   * else null — the caller picks the honest error (the Hanime
+   * attempt's error on the Hanime path, NotAvailableInAnySource on
+   * the registry path). The moved code is the old inline block,
+   * unchanged; the helper itself never throws except cancellation.
+   */
+  private suspend fun resolveViaFallbackChain(
+    anime: Anime,
+    episodeNumber: Int,
+    excludedSources: Set<StreamingSource>,
+  ): NetworkResult<ResolvedStreamsResult>? {
+    return try {
       val fallback =
         if (StreamingSource.WATCHHENTAI in excludedSources) null
         else tryWatchHentai(anime, episodeNumber, excludedSources)
@@ -753,15 +1409,11 @@ class AdultResolver(
         if (StreamingSource.OPPAISTREAM in excludedSources || oppaiStream == null) null
         else tryOppaiStream(anime, episodeNumber, excludedSources)
       if (oppaiFallback is NetworkResult.Success) return oppaiFallback
-      // 1.0.28 (Fix 4): every source exhausted and Hanime produced
-      // no error of its own (signer null) — say so honestly instead
-      // of the generic "unexpected error".
-      hanimeAttempt
-        ?: NetworkResult.Error(NetworkFailure.NotAvailableInAnySource())
+      null
     } catch (e: CancellationException) {
       throw e
-    } catch (e: Exception) {
-      NetworkResult.Error(NetworkFailure.Unknown(e))
+    } catch (_: Exception) {
+      null
     }
   }
 
@@ -1693,5 +2345,16 @@ class AdultResolver(
     // the UI pages over it locally. The match threshold is the same
     // 0.80 the streaming matchers use (see TitleNormalizer).
     const val ADULT_SEARCH_MATCH_THRESHOLD = 0.80
+    // 1.0.59: per-source cap for the fallback half of hentai search
+    // (same 20 s as the sex-video SOURCE_TIMEOUT_MS) — a slow source
+    // contributes nothing instead of stalling the search.
+    const val ADULT_SEARCH_SOURCE_TIMEOUT_MS = 20_000L
+    // 1.0.59: how many series per series-source get their episode
+    // lists fetched during a fallback search (best by score first).
+    const val MAX_FALLBACK_SERIES = 10
+    // 1.0.59: fallback registry persistence (same shape as the
+    // sex-video registry).
+    const val FALLBACK_REGISTRY_FILE = "hentai_fallback_registry.json"
+    const val FALLBACK_REGISTRY_MAX_ITEMS = 500
   }
 }
