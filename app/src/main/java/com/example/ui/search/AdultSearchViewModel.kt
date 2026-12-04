@@ -10,6 +10,7 @@ import com.example.data.remote.common.NetworkResult
 import com.example.domain.model.Anime
 import com.example.domain.repository.AnimeRepository
 import com.example.ui.home.AdultsPasswordError
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,6 +50,13 @@ import kotlinx.coroutines.launch
  * [loadMore] fetches the next server page (same query + filters)
  * when the cached list runs out, until no source has more pages.
  * The hentai tab still slices its cached catalog only.
+ *
+ * 1.0.59: the hentai tab is now two-phase — after the Hanime rows
+ * are shown, the six fallback sources search in parallel and their
+ * rows are appended ([AnimeRepository.searchHentaiFallbacks], in
+ * [fallbackJob]). A name query with no genres only; a blank query
+ * or a genre filter stays Hanime-only, and a fallback failure never
+ * touches the Hanime rows.
  */
 @OptIn(FlowPreview::class)
 class AdultSearchViewModel(
@@ -83,6 +91,12 @@ class AdultSearchViewModel(
   private var sexVideoLoadingMore = false
   private var sexVideoPageJob: Job? = null
   private val sexVideoSeenIds = HashSet<Int>()
+  // 1.0.59: the fallback half of hentai search (six sources, in
+  // parallel) runs in its own job AFTER the Hanime rows are shown,
+  // and appends its rows. A new search / tab switch cancels it — its
+  // rows belong to the old query. It never errors the UI: on failure
+  // the Hanime rows simply stay the whole result.
+  private var fallbackJob: Job? = null
 
   /** 1.0.36: forget the sex-video paging state (new search / tab switch). */
   private fun resetSexVideoPaging() {
@@ -175,6 +189,8 @@ class AdultSearchViewModel(
     }
     allResults = emptyList()
     resetSexVideoPaging()
+    fallbackJob?.cancel()
+    fallbackJob = null
     // Locked (password dialog still up): switch the tab visually,
     // but do not search — unlock() runs the search.
     if (_isUnlocked.value) refresh()
@@ -184,6 +200,8 @@ class AdultSearchViewModel(
   fun refresh() {
     searchJob?.cancel()
     sexVideoPageJob?.cancel()
+    fallbackJob?.cancel()
+    fallbackJob = null
     searchJob =
       viewModelScope.launch {
         runSearch()
@@ -453,6 +471,10 @@ class AdultSearchViewModel(
     // 1.0.36: a new search drops any in-flight sex-video page fetch;
     // the paging state is re-seeded from the page-1 result below.
     sexVideoPageJob?.cancel()
+    // 1.0.59: a new search drops any in-flight fallback search — its
+    // rows belong to the old query.
+    fallbackJob?.cancel()
+    fallbackJob = null
     _uiState.update { it.copy(isLoading = true, isUnreachable = false) }
     if (state.tab == AdultSearchTab.SEX_VIDEO) {
       when (
@@ -513,6 +535,42 @@ class AdultSearchViewModel(
             genreCounts = result.data.genreCounts,
             isUnreachable = false,
           )
+        }
+        // 1.0.59: two-phase search — the Hanime rows are already on
+        // screen; now the six fallback sources run in parallel and
+        // their rows are APPENDED (never replace the Hanime rows).
+        // Only for a name query with no genres: a blank query shows
+        // the whole Hanime catalog by views (the fallback sites have
+        // no whole-catalog listing), and fallback rows carry no genre
+        // data. Best-effort: a fallback failure simply keeps the
+        // Hanime rows. The generation guard stops a stale job from
+        // appending rows to a newer search.
+        if (state.query.isNotBlank() && state.selectedGenres.isEmpty()) {
+          val hanimeSnapshot = allResults
+          fallbackJob =
+            viewModelScope.launch {
+              val fresh =
+                try {
+                  animeRepository.searchHentaiFallbacks(
+                    query = state.query,
+                    hanimeResults = hanimeSnapshot,
+                  )
+                } catch (e: CancellationException) {
+                  throw e
+                } catch (_: Exception) {
+                  emptyList()
+                }
+              if (generation != searchGeneration) return@launch
+              if (fresh.isEmpty()) return@launch
+              allResults = allResults + fresh
+              val visible = _uiState.value.results.size
+              _uiState.update {
+                it.copy(
+                  results = allResults.take(maxOf(visible, ADULT_SEARCH_PAGE_SIZE)),
+                  hasMoreResults = allResults.size > maxOf(visible, ADULT_SEARCH_PAGE_SIZE),
+                )
+              }
+            }
         }
       }
       is NetworkResult.Error -> {
