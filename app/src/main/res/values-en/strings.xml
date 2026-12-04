@@ -297,6 +297,15 @@
     <string name="settings_crash_log_empty">No crash report recorded yet</string>
     <string name="settings_crash_log_enabled_title">Record crash reports</string>
     <string name="settings_crash_log_enabled_subtitle">Turn on only for troubleshooting — after a crash, the report is created in Downloads</string>
+    <!-- 1.0.46: diagnostics log (proxy / images / feeds) -->
+    <string name="settings_diag_log_enabled_title">Record diagnostics log</string>
+    <string name="settings_diag_log_enabled_subtitle">Turn on only for troubleshooting — proxy, photos and lists are recorded</string>
+    <string name="settings_diag_log_save_title">Save diagnostics log</string>
+    <string name="settings_diag_log_save_subtitle">Save the recorded log to Downloads</string>
+    <string name="settings_diag_log_title">Share diagnostics log</string>
+    <string name="settings_diag_log_subtitle">Send the latest diagnostics log file for review</string>
+    <string name="settings_diag_log_saved">Diagnostics log saved: %1$s</string>
+    <string name="settings_diag_log_empty">No diagnostics log recorded yet</string>
 
     <!-- Phase 9 Library Screen -->
     <string name="library_title">My Library</string>
