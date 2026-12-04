@@ -221,6 +221,12 @@ object AdultProxyHosts {
       // match covers every sN subdomain).
       "oppai.stream",
       "myspacecat.pictures",
+      // 1.0.57: Hentaigasm — site + mirrors (video file on hgasm2/
+      // hgasm3, preview thumbs on hgasm1).
+      "hentaigasm.com",
+      "hgasm1.com",
+      "hgasm2.com",
+      "hgasm3.com",
       "ane-h.xyz",
       "imoto-h.xyz",
       "musume-h.xyz",
@@ -287,6 +293,7 @@ val ADULT_STREAMING_SOURCES =
     StreamingSource.HENTAIMAMA,
     StreamingSource.HSTREAM,
     StreamingSource.OPPAISTREAM, // 1.0.56: 5th hentai source
+    StreamingSource.HENTAIGASM, // 1.0.57: 6th hentai source
     StreamingSource.PORNHUB,
     StreamingSource.REDTUBE,
     StreamingSource.EPORNER,
