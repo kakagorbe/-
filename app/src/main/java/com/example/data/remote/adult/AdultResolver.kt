@@ -360,6 +360,21 @@ class AdultResolver(
     }
   }
 
+  /**
+   * 1.0.52: the proven-dead ids among [domainIds], read straight from
+   * the 1.0.51 dead set — no network. The home/section re-filter on
+   * return reads these (same chain as [sexVideoThumbs]).
+   */
+  suspend fun deadSexVideoIds(domainIds: Collection<Int>): Set<Int> {
+    return try {
+      sexVideo?.deadIdsFor(domainIds) ?: emptySet()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      emptySet()
+    }
+  }
+
   /** 1.0.48: details-page-only poster borrow (see [SexVideoResolver.borrowPoster]). */
   suspend fun borrowSexVideoPoster(domainId: Int): String? {
     return try {
