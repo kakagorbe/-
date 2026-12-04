@@ -264,6 +264,18 @@
     <string name="settings_adult_proxy_address_hint">Example: 103.237.102.191:11111</string>
     <string name="settings_adult_proxy_address_invalid">Invalid address — use the \"host:port\" form</string>
 
+    <!-- 1.0.45: proxy save button, single-proxy test, live status. -->
+    <string name="settings_adult_proxy_save_button">Save</string>
+    <string name="settings_adult_proxy_saved">Saved</string>
+    <string name="settings_adult_proxy_address_saved">Proxy address saved</string>
+    <string name="settings_proxy_test_single_button">Test this proxy</string>
+    <string name="settings_proxy_test_single_ok">Proxy works — %1$s (%2$dms)</string>
+    <string name="settings_proxy_test_single_failed">Proxy failed — %1$s (%2$s)</string>
+    <string name="settings_proxy_status_off">Proxy is off</string>
+    <string name="settings_proxy_status_on">IP: %1$s — proxy is on</string>
+    <string name="settings_proxy_status_bypass">IP: %1$s — proxy is off (VPN on)</string>
+    <string name="settings_proxy_status_unknown">IP unknown — proxy is on</string>
+
     <!-- 1.0.43: automatic VPN detection. -->
     <string name="settings_auto_detect_vpn_title">Auto-detect VPN</string>
     <string name="settings_auto_detect_vpn_subtitle">When a VPN is on, the in-app proxy turns off and the Adults section connects directly</string>
