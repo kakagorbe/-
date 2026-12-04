@@ -298,6 +298,10 @@
     <string name="settings_backup_test_best">Best proxy selected — %1$s, %2$dms</string>
     <string name="settings_backup_test_primary">Your own proxy is still the fastest — %1$dms</string>
     <string name="settings_backup_test_none">No healthy proxy found — try another country or check your own proxy</string>
+    <string name="settings_backup_top_title">Fastest proxies</string>
+    <string name="settings_backup_top_hint">Tap one to apply it</string>
+    <string name="settings_backup_test_top">Fastest backup from %1$s — %2$dms; pick one from the list below</string>
+    <string name="settings_backup_applied">Applied — %1$s (%2$dms)</string>
     <string name="settings_crash_log_empty">No crash report recorded yet</string>
     <string name="settings_crash_log_enabled_title">Record crash reports</string>
     <string name="settings_crash_log_enabled_subtitle">Turn on only for troubleshooting — after a crash, the report is created in Downloads</string>
