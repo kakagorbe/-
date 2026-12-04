@@ -298,6 +298,10 @@ fun DetailsScreen(
           // the value only as an internal extra (the active source of
           // these links, so its source-level fallback can exclude it).
           sourceName = resolved.result.activeSource.persianName,
+          // 1.0.55: the exact source — every adult source shares the
+          // persianName "بزرگسالان", so the name alone cannot tell the
+          // player which source failed (it always guessed HANIME).
+          sourceId = resolved.result.activeSource.name,
           initialPositionMs = initialPositionMs,
           qualityOptions = qualityOptions,
           preferredQualityLabel = preferredQualityLabel,
