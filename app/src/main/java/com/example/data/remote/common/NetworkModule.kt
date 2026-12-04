@@ -52,6 +52,9 @@ object NetworkModule {
       // instead — OkHttp never asks this one for SOCKS).
       .proxySelector(AdultProxySelector())
       .proxyAuthenticator(AdultProxyAuthenticator())
+      // 1.0.46: diagnostics — adult-host failures + first success per
+      // host (route included). Normal anime hosts are never logged.
+      .addNetworkInterceptor(DiagAdultNetworkInterceptor())
       .build()
   }
 
@@ -70,6 +73,10 @@ object NetworkModule {
    * lets a row of same-host thumbs start together instead of
    * queueing; 120 s call timeout gives a slow leg room to finish
    * each image. Coil is the only user.
+   *
+   * 1.0.46: both clients carry a diagnostics network interceptor
+   * (DiagLogger.kt) — image attempts on this client, adult-host
+   * failures + first-ok on the shared one.
    */
   private val imageOkHttpClientInstance: OkHttpClient by lazy {
     streamingOkHttpClientInstance.newBuilder()
@@ -80,6 +87,11 @@ object NetworkModule {
         }
       )
       .callTimeout(120, TimeUnit.SECONDS)
+      // 1.0.46: diagnostics — every image attempt (route + ms +
+      // result). The streaming client's adult interceptor is
+      // inherited through newBuilder but skips image URLs, so one
+      // poster is exactly one IMG line per attempt.
+      .addNetworkInterceptor(DiagImageNetworkInterceptor())
       .build()
   }
 
