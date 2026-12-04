@@ -236,12 +236,26 @@ class SexVideoApiClient(
     source: SexVideoSource,
     query: String,
   ): List<SexVideoItem> {
+    return searchSourceOutcome(source, query).first
+  }
+
+  /**
+   * 1.0.51: like [searchSource] but reports whether the search itself
+   * failed (network/parse) vs simply found nothing — the dead-video
+   * proof in SexVideoResolver needs the distinction: a failed search
+   * is transient and blocks the dead marking, an empty one is a
+   * completed attempt with no match.
+   */
+  suspend fun searchSourceOutcome(
+    source: SexVideoSource,
+    query: String,
+  ): Pair<List<SexVideoItem>, Boolean> {
     return try {
-      searchOneSource(source, query.trim(), emptyList(), emptySet())
+      searchOneSource(source, query.trim(), emptyList(), emptySet()) to false
     } catch (e: CancellationException) {
       throw e
     } catch (_: Exception) {
-      emptyList()
+      emptyList<SexVideoItem>() to true
     }
   }
 
