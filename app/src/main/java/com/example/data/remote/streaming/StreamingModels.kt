@@ -74,6 +74,18 @@ enum class StreamingSource(
     baseUrl = "https://oppai.stream",
     priority = 17,
   ),
+  // 1.0.57: Hentaigasm — sixth hentai fallback, before Oppai in the
+  // chain (AdultResolver order). Resolve-only like HentaiMama/HStream —
+  // no own catalog ids, no new SourceIds range. Same neutral
+  // "بزرگسالان" label. One direct MP4 per episode (no quality ladder,
+  // ~118 MB — far lighter than Oppai's ~1.1 GB WebM) + subtitles
+  // burned in (no separate subtitle file). Priority 18:
+  // priorities are append-only, never renumbered (see HQPorner).
+  HENTAIGASM(
+    persianName = "بزرگسالان",
+    baseUrl = "https://hentaigasm.com",
+    priority = 18,
+  ),
   // 1.0.35: sex-video (18+ real movies, NOT hentai) sources, best
   // first (live-verified 2026-12-03: Pornhub Webmasters API,
   // RedTube API, Eporner API, XVideos/XNXX scraping, xHamster).
