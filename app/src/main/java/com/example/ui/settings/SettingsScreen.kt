@@ -47,7 +47,6 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.DataSaverOn
 import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -637,62 +636,6 @@ fun SettingsScreen(
               results = connectivityResults,
               isTesting = isTestingConnectivity,
               onRunTest = viewModel::runConnectivityTest,
-            )
-          }
-        }
-      }
-
-      // 3b. Playback sources (1.0.5): generic on/off per source, brand-free
-      // labels. 1.0.10: these toggles are wired into the playback
-      // resolver — turning one off removes that source from probing.
-      item(key = "section_playback_sources") {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          HomeSectionHeader(
-            title = stringResource(R.string.settings_section_playback_sources),
-            showSeeAll = false,
-          )
-          SettingsGroupCard {
-            SettingsToggleRow(
-              icon = Icons.Rounded.PlayArrow,
-              title = stringResource(R.string.settings_playback_source_1),
-              subtitle = stringResource(R.string.settings_playback_source_1_desc),
-              checked = settings.playbackSource1Enabled,
-              onCheckedChange = viewModel::setPlaybackSource1Enabled,
-              testTag = "settings_toggle_playback_source_1",
-            )
-
-            SettingsGroupDivider()
-
-            SettingsToggleRow(
-              icon = Icons.Rounded.PlayArrow,
-              title = stringResource(R.string.settings_playback_source_2),
-              subtitle = stringResource(R.string.settings_playback_source_2_desc),
-              checked = settings.playbackSource2Enabled,
-              onCheckedChange = viewModel::setPlaybackSource2Enabled,
-              testTag = "settings_toggle_playback_source_2",
-            )
-
-            SettingsGroupDivider()
-
-            SettingsToggleRow(
-              icon = Icons.Rounded.PlayArrow,
-              title = stringResource(R.string.settings_playback_source_3),
-              subtitle = stringResource(R.string.settings_playback_source_3_desc),
-              checked = settings.playbackSource3Enabled,
-              onCheckedChange = viewModel::setPlaybackSource3Enabled,
-              testTag = "settings_toggle_playback_source_3",
-            )
-
-            SettingsGroupDivider()
-
-            // 1.0.25: source 4 = AniVault (English-sub fallback).
-            SettingsToggleRow(
-              icon = Icons.Rounded.PlayArrow,
-              title = stringResource(R.string.settings_playback_source_4),
-              subtitle = stringResource(R.string.settings_playback_source_4_desc),
-              checked = settings.playbackSource4Enabled,
-              onCheckedChange = viewModel::setPlaybackSource4Enabled,
-              testTag = "settings_toggle_playback_source_4",
             )
           }
         }
