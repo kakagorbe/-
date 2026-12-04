@@ -95,10 +95,15 @@ class HomeViewModel(
    * 1.0.50: an adult anime id — either adult kind (HANIME hentai or
    * SEXVIDEO film 18+). Used by the home-row filters above so adult
    * titles never appear in the normal home rows.
+   *
+   * 1.0.59: the third adult kind — HENTAI_FALLBACK (multi-source
+   * search rows) — joins them.
    */
   private fun isAdultId(animeId: Int): Boolean {
     val kind = SourceIds.kindOf(animeId)
-    return kind == SourceIds.SourceKind.HANIME || kind == SourceIds.SourceKind.SEXVIDEO
+    return kind == SourceIds.SourceKind.HANIME ||
+      kind == SourceIds.SourceKind.HENTAI_FALLBACK ||
+      kind == SourceIds.SourceKind.SEXVIDEO
   }
 
   /**
