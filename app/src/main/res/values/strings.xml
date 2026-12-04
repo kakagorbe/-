@@ -263,6 +263,18 @@
     <string name="settings_adult_proxy_address_hint">مثال: 103.237.102.191:11111</string>
     <string name="settings_adult_proxy_address_invalid">آدرس درست نیست — باید به شکل «هاست:پورت» باشد</string>
 
+    <!-- 1.0.45: proxy save button, single-proxy test, live status. -->
+    <string name="settings_adult_proxy_save_button">ذخیره</string>
+    <string name="settings_adult_proxy_saved">ذخیره شده</string>
+    <string name="settings_adult_proxy_address_saved">آدرس پروکسی ذخیره شد</string>
+    <string name="settings_proxy_test_single_button">تست این پروکسی</string>
+    <string name="settings_proxy_test_single_ok">پروکسی کار می‌کند — %1$s (%2$dms)</string>
+    <string name="settings_proxy_test_single_failed">پروکسی کار نمی‌کند — %1$s (%2$s)</string>
+    <string name="settings_proxy_status_off">پروکسی خاموش است</string>
+    <string name="settings_proxy_status_on">آی‌پی: %1$s — پروکسی فعال است</string>
+    <string name="settings_proxy_status_bypass">آی‌پی: %1$s — پروکسی خاموش است (VPN روشن)</string>
+    <string name="settings_proxy_status_unknown">آی‌پی نامشخص — پروکسی فعال است</string>
+
     <!-- 1.0.43: automatic VPN detection. -->
     <string name="settings_auto_detect_vpn_title">تشخیص خودکار VPN</string>
     <string name="settings_auto_detect_vpn_subtitle">وقتی فیلترشکن روشن است، پروکسی داخلی خاموش می‌شود و بزرگسالان مستقیم وصل می‌شوند</string>
