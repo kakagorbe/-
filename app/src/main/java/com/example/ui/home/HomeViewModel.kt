@@ -203,12 +203,47 @@ class HomeViewModel(
    * feeds every time, even seconds after the last load).
    */
   fun refreshOnReturn() {
+    // 1.0.49 (Fix 1): a poster borrowed on the details page must
+    // reach the already-loaded home lists — re-map their covers from
+    // the registry (no network, no refetch). Runs even inside the
+    // 60 s window below: the lists are fresh, only the thumbs lag.
+    refreshBorrowedThumbs()
     if (_uiState.value.isInitialLoading) return
     // 1.0.3: no refetch within 60s of the last load — the lists on screen
     // are fresh enough, and every return used to fire a network request.
     // Pull-to-refresh and section retry still force a fresh load.
     if (System.currentTimeMillis() - lastFeedsLoadedAtMs < 60_000L) return
     loadHomeFeeds(forceRefresh = true)
+  }
+
+  /**
+   * 1.0.49 (Fix 1): re-map the visible sex-video items' covers from
+   * the registry, where the details-page borrow persisted them.
+   * Only items with NO cover are re-mapped, and only when the
+   * registry actually has a thumb — a missing borrow changes
+   * nothing. No network, no feed refetch, no restart.
+   */
+  private fun refreshBorrowedThumbs() {
+    val state = _uiState.value
+    val missing =
+      (state.sexVideoTrending + state.sexVideoNewest + state.sexVideoFullVideo + state.sexVideoBrazzers)
+        .filter { it.coverImageUrl.isNullOrBlank() }
+        .map { it.id }
+        .distinct()
+    if (missing.isEmpty()) return
+    viewModelScope.launch {
+      val thumbs = runCatching { animeRepository.getSexVideoThumbs(missing) }.getOrNull()
+        ?: return@launch
+      if (thumbs.isEmpty()) return@launch
+      _uiState.update { s ->
+        s.copy(
+          sexVideoTrending = s.sexVideoTrending.patchBorrowedThumbs(thumbs),
+          sexVideoNewest = s.sexVideoNewest.patchBorrowedThumbs(thumbs),
+          sexVideoFullVideo = s.sexVideoFullVideo.patchBorrowedThumbs(thumbs),
+          sexVideoBrazzers = s.sexVideoBrazzers.patchBorrowedThumbs(thumbs),
+        )
+      }
+    }
   }
 
   // 1.0.4: no playability probing on home any more. The home lists show
@@ -375,6 +410,25 @@ class HomeViewModel(
   fun toggleWatchlist(anime: Anime) {
     viewModelScope.launch { libraryRepository.toggleWatchlist(anime) }
   }
+
+  /**
+   * 1.0.49 (Fix 1): patch null covers with borrowed thumbs from the
+   * registry map. Items that already have a cover, and ids the map
+   * does not hold, are returned unchanged. The episode thumbnail
+   * is patched the same way — only when it is blank.
+   */
+  private fun List<Anime>.patchBorrowedThumbs(thumbs: Map<Int, String>): List<Anime> =
+    map { anime ->
+      val thumb = thumbs[anime.id] ?: return@map anime
+      if (!anime.coverImageUrl.isNullOrBlank()) return@map anime
+      anime.copy(
+        coverImageUrl = thumb,
+        episodes =
+          anime.episodes.map { episode ->
+            if (episode.thumbnailUrl.isNullOrBlank()) episode.copy(thumbnailUrl = thumb) else episode
+          },
+      )
+    }
 
   class Factory(
     private val animeRepository: AnimeRepository,
