@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AppAudioLanguage
@@ -51,6 +52,12 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
     val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
     val SUBTITLE_TEXT_COLOR = stringPreferencesKey("subtitle_text_color")
     val SUBTITLE_BACKGROUND = stringPreferencesKey("subtitle_background")
+    // 1.0.60: the subtitle fields that lived in the player-local store.
+    val SUBTITLE_FONT_FAMILY = stringPreferencesKey("subtitle_font_family")
+    val SUBTITLE_BOLD = booleanPreferencesKey("subtitle_bold")
+    val SUBTITLE_VERTICAL_POSITION = stringPreferencesKey("subtitle_vertical_position")
+    val SUBTITLE_OFFSET_MS = longPreferencesKey("subtitle_offset_ms")
+    val SUBTITLE_MAX_LINE_MS = longPreferencesKey("subtitle_max_line_ms")
     // 1.0.18: where finished downloads go ("private" by default).
     val DOWNLOAD_LOCATION = stringPreferencesKey("download_location")
     // 1.0.18: SAF tree URI of the user-picked download folder, if any.
@@ -93,6 +100,12 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
           playbackSpeed = (prefs[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.0f),
           subtitleTextColorName = prefs[Keys.SUBTITLE_TEXT_COLOR] ?: "WHITE",
           subtitleBackgroundName = prefs[Keys.SUBTITLE_BACKGROUND] ?: "TRANSLUCENT",
+          // 1.0.60: consolidated from the player-local store.
+          subtitleFontFamilyName = prefs[Keys.SUBTITLE_FONT_FAMILY] ?: "DEFAULT",
+          subtitleBold = prefs[Keys.SUBTITLE_BOLD] ?: false,
+          subtitleVerticalPositionName = prefs[Keys.SUBTITLE_VERTICAL_POSITION] ?: "DEFAULT",
+          subtitleOffsetMs = (prefs[Keys.SUBTITLE_OFFSET_MS] ?: 0L).coerceIn(-10_000L, 10_000L),
+          maxLineDurationMs = (prefs[Keys.SUBTITLE_MAX_LINE_MS] ?: 5_000L).coerceIn(2_000L, 8_000L),
           downloadLocation = DownloadLocation.fromStorageKey(prefs[Keys.DOWNLOAD_LOCATION]),
           customDownloadFolderUri = prefs[Keys.CUSTOM_DOWNLOAD_FOLDER_URI],
           // 1.0.41: adult proxy — default ON, default is Amin's proxy.
@@ -184,6 +197,31 @@ class SettingsDataStoreRepository(private val context: Context) : SettingsReposi
 
   override suspend fun updateSubtitleBackground(backgroundName: String) {
     context.settingsDataStore.edit { prefs -> prefs[Keys.SUBTITLE_BACKGROUND] = backgroundName }
+  }
+
+  // 1.0.60: the subtitle fields consolidated from the player-local store.
+  override suspend fun updateSubtitleFontFamily(fontFamilyName: String) {
+    context.settingsDataStore.edit { prefs -> prefs[Keys.SUBTITLE_FONT_FAMILY] = fontFamilyName }
+  }
+
+  override suspend fun updateSubtitleBold(bold: Boolean) {
+    context.settingsDataStore.edit { prefs -> prefs[Keys.SUBTITLE_BOLD] = bold }
+  }
+
+  override suspend fun updateSubtitleVerticalPosition(positionName: String) {
+    context.settingsDataStore.edit { prefs -> prefs[Keys.SUBTITLE_VERTICAL_POSITION] = positionName }
+  }
+
+  override suspend fun updateSubtitleOffsetMs(offsetMs: Long) {
+    context.settingsDataStore.edit { prefs ->
+      prefs[Keys.SUBTITLE_OFFSET_MS] = offsetMs.coerceIn(-10_000L, 10_000L)
+    }
+  }
+
+  override suspend fun updateSubtitleMaxLineMs(maxLineMs: Long) {
+    context.settingsDataStore.edit { prefs ->
+      prefs[Keys.SUBTITLE_MAX_LINE_MS] = maxLineMs.coerceIn(2_000L, 8_000L)
+    }
   }
 
   // 1.0.18: where finished downloads are placed.
