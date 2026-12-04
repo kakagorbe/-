@@ -107,7 +107,9 @@ fun buildNextUpItems(
 ): List<NextUpItem> =
   continueWatching
     // 1.0.17: adult ids never appear in the normal home rows.
+    // 1.0.59: same for hentai fallback rows (minted ids).
     .filter { SourceIds.kindOf(it.animeId) != SourceIds.SourceKind.HANIME }
+    .filter { SourceIds.kindOf(it.animeId) != SourceIds.SourceKind.HENTAI_FALLBACK }
     .filter { it.progressFraction * 100f >= EpisodeProgress.WATCHED_THRESHOLD_PERCENT }
     .mapNotNull { progress ->
       val nextEpisode = progress.episodeNumber + 1
