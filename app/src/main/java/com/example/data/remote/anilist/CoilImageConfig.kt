@@ -32,12 +32,12 @@ object CoilImageConfig {
     val imageLoader =
       ImageLoader.Builder(appContext)
         .crossfade(true)
-        // 1.0.41: posters through the shared streaming client, so the
-        // adult proxy selector routes adult poster hosts through the
-        // proxy (normal posters still go DIRECT — the selector only
-        // proxies adult hosts). Without this, Coil's own default
-        // client would fetch every adult poster direct (filtered).
-        .okHttpClient(NetworkModule.provideStreamingOkHttpClient())
+        // 1.0.45: posters through the DEDICATED image client (own
+        // Dispatcher + 120 s call timeout — see NetworkModule), not
+        // the shared streaming client: on a slow phone leg the
+        // shared Dispatcher's 5/host queue burned the 60 s call
+        // timeout while posters waited, and they died black.
+        .okHttpClient(NetworkModule.provideImageOkHttpClient())
         // m-D12: every image gets the same placeholder / error / fallback instead
         // of a blank hole while loading or on failure.
         .placeholder(R.drawable.ic_image_placeholder)
@@ -102,6 +102,18 @@ object CoilImageConfig {
               // the interceptor chain is linear, so re-proceeding
               // never re-enters this interceptor.
               if (finalResult is ErrorResult) {
+                finalResult = chain.proceed(lastAttempt)
+              }
+              // 1.0.45: the immediate retry often re-queues behind
+              // the same congestion and fails again, so a still-
+              // failing request gets ONE more attempt after a 1 s
+              // backoff. Thread.sleep is safe here: interceptors
+              // run on Coil's dispatcher threads, and the image
+              // client has its own dispatcher, so a sleeping
+              // thread cannot stall API calls. Total: at most 3
+              // attempts per image, then the error placeholder.
+              if (finalResult is ErrorResult) {
+                Thread.sleep(1000)
                 finalResult = chain.proceed(lastAttempt)
               }
               finalResult
