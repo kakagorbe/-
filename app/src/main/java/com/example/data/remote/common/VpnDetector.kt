@@ -67,6 +67,18 @@ object VpnDetector {
   @Volatile private var lastCheckAtMs: Long = 0L
   // Safe default: assume Iranian (proxy ON) until a check proves otherwise.
   @Volatile private var lastIranian: Boolean = true
+  /**
+   * 1.0.45: when the last check FAILED (no country code yet). A
+   * failed check used to advance lastCheckAtMs and back off for
+   * the full 10 min TTL, so one failed first check (e.g. at
+   * startup, before the VPN tunnel was up) left the bypass off —
+   * and the proxy on — for 10 minutes even with the VPN on. A
+   * failure now backs off only [FAILURE_BACKOFF_MS].
+   */
+  @Volatile private var lastFailureAtMs: Long = 0L
+
+  /** Backoff after a failed IP-country check: retry soon, not in 10 min. */
+  private const val FAILURE_BACKOFF_MS = 30_000L
 
   /** Last known 2-letter IP country code (e.g. "IR"), null until the first successful check. */
   @Volatile private var lastCountryCode: String? = null
@@ -91,12 +103,20 @@ object VpnDetector {
     if (!AdultProxyConfigHolder.autoDetectVpn) return
     val now = System.currentTimeMillis()
     if (!force && now - lastCheckAtMs < CACHE_TTL_MS) return
+    // 1.0.45: after a FAILED check with no answer yet, retry after
+    // the short failure backoff instead of the full TTL (see
+    // [lastFailureAtMs]).
+    if (!force && lastCountryCode == null && now - lastFailureAtMs < FAILURE_BACKOFF_MS) return
     val countryCode = detectCountryCode()
     // A failed check keeps the previous answer (proxy ON on the very
-    // first check) but still backs off for the TTL, so a dead
-    // endpoint does not add a 3 s delay to every Adults entry.
+    // first check) and backs off briefly, so a dead endpoint does
+    // not add a 3 s delay to every Adults entry — but the next
+    // entry retries instead of waiting out the 10 min TTL.
+    if (countryCode == null) {
+      lastFailureAtMs = now
+      return
+    }
     lastCheckAtMs = now
-    if (countryCode == null) return
     lastCountryCode = countryCode
     _countryCodeFlow.value = countryCode
     lastIranian = countryCode == "IR"
@@ -106,6 +126,9 @@ object VpnDetector {
   /** Drops the cached answer — the next Adults entry re-checks. */
   fun invalidate() {
     lastCheckAtMs = 0L
+    // 1.0.45: a network change is exactly when a retry is most
+    // likely to succeed, so it clears the failure backoff too.
+    lastFailureAtMs = 0L
   }
 
   /** The public IP country code ("IR", "DE", …), null on any failure. */
