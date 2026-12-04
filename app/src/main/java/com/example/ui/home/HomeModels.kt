@@ -196,7 +196,15 @@ enum class AdultsStatus {
  * Only WRONG remains — the password is one fixed password for everyone
  * (AdultPasswordStore), so there is no create/repeat flow and no
  * too-short/mismatch error any more.
+ *
+ * 1.0.53: subscription keys ([AdultPasswordStore.verifyPasswordOrSubscription])
+ * add two outcomes — SUBSCRIPTION_INVALID (the Worker says the key
+ * does not exist or is expired; the dialog shows the Worker's exact
+ * error text) and UNREACHABLE (no internet / the Worker did not
+ * answer; never an invalid key).
  */
 enum class AdultsPasswordError {
   WRONG,
+  SUBSCRIPTION_INVALID,
+  UNREACHABLE,
 }
