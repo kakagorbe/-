@@ -173,12 +173,12 @@ class OppaiStreamApiClient(
    * fails instead of guessing a URL.
    */
   private fun parseWebmUrl(pageHtml: String): String? {
-    Regex(""contentUrl"\\s*:\\s*"([^"]+\\.webm[^"]*)"")
+    Regex("""contentUrl"\s*:\s*"([^"]+\.webm[^"]*)""")
       .find(pageHtml)?.groupValues?.getOrNull(1)
-      ?.replace("\\\\/", "/")?.trim()?.takeIf { it.isNotBlank() }
+      ?.replace("\\/", "/")?.trim()?.takeIf { it.isNotBlank() }
       ?.let { return it }
-    return Regex("https?://[a-z0-9.-]*myspacecat\\.pictures/[^"'\\s\\\\]+\\.webm")
-      .find(pageHtml)?.value?.replace("\\\\/", "/")?.trim()
+    return Regex("""https?://[a-z0-9.-]*myspacecat\.pictures/[^"'\s]+\.webm""")
+      .find(pageHtml)?.value?.replace("\\/", "/")?.trim()
       ?.takeIf { it.isNotBlank() }
   }
 
