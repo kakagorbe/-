@@ -38,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -68,6 +69,7 @@ import com.example.ui.search.components.FilterPopup
 import com.example.ui.search.components.FilterSheetGroup
 import com.example.ui.search.components.FilterSheetItem
 import com.example.ui.theme.LocalMehrColors
+import kotlinx.coroutines.launch
 
 /**
  * 1.0.23: adults search — a separate, locked entry in the Search
@@ -117,15 +119,16 @@ fun AdultSearchScreen(
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val isUnlocked by viewModel.isUnlocked.collectAsStateWithLifecycle()
   var passwordError by remember { mutableStateOf<AdultsPasswordError?>(null) }
+  // 1.0.53: the unlock is suspend (the subscription check is a
+  // network call) — the dialog's confirm launches it here.
+  val scope = rememberCoroutineScope()
 
   if (!isUnlocked) {
     AdultsPasswordDialog(
       error = passwordError,
       onConfirm = { password ->
-        if (viewModel.unlock(password)) {
-          passwordError = null
-        } else {
-          passwordError = AdultsPasswordError.WRONG
+        scope.launch {
+          passwordError = viewModel.unlock(password)
         }
       },
       onDismiss = onBackClick,
