@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.DataSaverOn
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -113,6 +114,9 @@ import com.example.ui.components.MehrToastHost
 import com.example.ui.components.rememberMehrToastState
 import com.example.ui.home.components.HomeSectionHeader
 import com.example.ui.home.components.toPersianDigitsString
+import com.example.ui.player.PlayerSubtitleStyle
+import com.example.ui.player.SubtitleStyleEditor
+import com.example.ui.player.toPlayerSubtitleStyle
 import com.example.ui.theme.LocalMehrColors
 import com.example.ui.theme.themePreviewAccent
 import com.example.ui.theme.themePreviewSecondary
@@ -149,6 +153,11 @@ fun SettingsScreen(
   val toastState = rememberMehrToastState()
   var activeLegalDialog by remember { mutableStateOf<SettingsLegalDialog?>(null) }
   var showClearDownloadsDialog by remember { mutableStateOf(false) }
+  // 1.0.60: subtitle style dialog (draft edited in the dialog, saved
+  // only on confirm — same editor + same shared store as the player
+  // sheet).
+  var showSubtitleSettingsDialog by remember { mutableStateOf(false) }
+  var subtitleDraft by remember { mutableStateOf(PlayerSubtitleStyle()) }
   var showClearHistoryDialog by remember { mutableStateOf(false) }
   val unitMb = stringResource(R.string.unit_mb)
   val unitKb = stringResource(R.string.unit_kb)
@@ -477,6 +486,21 @@ fun SettingsScreen(
               checked = settings.enableSubtitlesByDefault,
               onCheckedChange = viewModel::setEnableSubtitlesByDefault,
               testTag = "settings_toggle_subtitles",
+            )
+
+            SettingsGroupDivider()
+
+            // 1.0.60: subtitle style popup (same editor as the player
+            // sheet) — opens a dialog, saves on confirm.
+            SettingsActionRow(
+              icon = Icons.Rounded.Settings,
+              title = stringResource(R.string.settings_subtitle_style),
+              subtitle = stringResource(R.string.settings_subtitle_style_desc),
+              onClick = {
+                subtitleDraft = settings.toPlayerSubtitleStyle()
+                showSubtitleSettingsDialog = true
+              },
+              testTag = "settings_action_subtitle_style",
             )
 
             SettingsGroupDivider()
@@ -1317,6 +1341,59 @@ fun SettingsScreen(
             modifier =
               Modifier.minimumInteractiveComponentSize()
                 .testTag("settings_clear_downloads_cancel"),
+          ) {
+            Text(text = stringResource(R.string.action_cancel))
+          }
+        },
+      )
+    }
+
+    // 1.0.60: subtitle style dialog — the draft is edited here and
+    // saved only on confirm (same editor + same shared store as the
+    // player sheet).
+    if (showSubtitleSettingsDialog) {
+      AlertDialog(
+        onDismissRequest = { showSubtitleSettingsDialog = false },
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        title = {
+          Text(
+            text = stringResource(R.string.settings_subtitle_style),
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+          )
+        },
+        text = {
+          Column(
+            modifier =
+              Modifier.fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .heightIn(max = 520.dp),
+          ) {
+            SubtitleStyleEditor(
+              style = subtitleDraft,
+              onStyleChanged = { subtitleDraft = it },
+            )
+          }
+        },
+        confirmButton = {
+          Button(
+            onClick = {
+              viewModel.setSubtitleStyle(subtitleDraft)
+              showSubtitleSettingsDialog = false
+            },
+            shape = RoundedCornerShape(100.dp),
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("settings_subtitle_style_save"),
+          ) {
+            Text(text = stringResource(R.string.action_save))
+          }
+        },
+        dismissButton = {
+          TextButton(
+            onClick = { showSubtitleSettingsDialog = false },
+            modifier =
+              Modifier.minimumInteractiveComponentSize()
+                .testTag("settings_subtitle_style_cancel"),
           ) {
             Text(text = stringResource(R.string.action_cancel))
           }
