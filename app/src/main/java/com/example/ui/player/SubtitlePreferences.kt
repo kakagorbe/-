@@ -15,8 +15,11 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.R
+import com.example.domain.model.UserSettings
+import com.example.domain.repository.SettingsRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 enum class SubtitleTextColorOption(
@@ -84,6 +87,12 @@ data class PlayerSubtitleStyle(
    * the decoder to do it — Media3 has no public subtitle-delay API.
    */
   val subtitleOffsetMs: Long = 0L,
+  /**
+   * 1.0.60: longest one cue stays on screen (the overlap fix — see
+   * PlayerActivity.refreshDisplayedCues). A cue ends when the next cue
+   * starts, or after this long when it is the last one. 2..8 s.
+   */
+  val maxLineDurationMs: Long = 5_000L,
 ) {
   fun resolveTypeface(): Typeface =
     Typeface.create(
@@ -117,18 +126,22 @@ data class PlayerUpNextState(
 )
 
 /**
- * The player-only subtitle extras (font family, bold, vertical position,
- * sync offset) live in their own DataStore file because the shared
- * [SettingsDataStoreRepository] (owned by the settings area) only persists
- * font size, text colour and background. [PlayerActivity] merges both
- * sources on load and writes both on change; see NOTES.md for the proposal
- * to consolidate these keys into the shared settings store.
+ * 1.0.60: the subtitle extras (font family, bold, vertical position,
+ * sync offset, max line duration) used to live in their own DataStore
+ * file because the shared store only persisted font size, text colour
+ * and background. They now live in the shared store too — one store
+ * for the player panel and the Settings popup, so the two UIs can
+ * never drift apart. This file's [PlayerSubtitleStyleStore] is legacy:
+ * it is only read once by [migrateSubtitleExtrasToSharedStore]
+ * (existing users' values are copied into the shared store the first
+ * time the app runs after the update) and never written again.
  */
 data class PlayerSubtitleExtras(
   val fontFamily: SubtitleFontFamilyOption = SubtitleFontFamilyOption.DEFAULT,
   val bold: Boolean = false,
   val verticalPosition: SubtitleVerticalPositionOption = SubtitleVerticalPositionOption.DEFAULT,
   val subtitleOffsetMs: Long = 0L,
+  val maxLineDurationMs: Long = 5_000L,
 )
 
 private val Context.playerSubtitleDataStore: DataStore<Preferences> by
@@ -141,6 +154,9 @@ class PlayerSubtitleStyleStore(private val context: Context) {
     val BOLD = booleanPreferencesKey("subtitle_bold")
     val VERTICAL_POSITION = stringPreferencesKey("subtitle_vertical_position")
     val SUBTITLE_OFFSET_MS = longPreferencesKey("subtitle_offset_ms")
+    // 1.0.60: longest one cue stays on screen (overlap fix). Read
+    // only by the migration — the live value lives in the shared store.
+    val SUBTITLE_MAX_LINE_MS = longPreferencesKey("subtitle_max_line_ms")
   }
 
   val extrasFlow: Flow<PlayerSubtitleExtras> =
@@ -162,23 +178,11 @@ class PlayerSubtitleStyleStore(private val context: Context) {
               }
               .getOrDefault(SubtitleVerticalPositionOption.DEFAULT),
           subtitleOffsetMs = (prefs[Keys.SUBTITLE_OFFSET_MS] ?: 0L).coerceIn(-10_000L, 10_000L),
+          maxLineDurationMs =
+            (prefs[Keys.SUBTITLE_MAX_LINE_MS] ?: 5_000L).coerceIn(2_000L, 8_000L),
         )
       }
 
-  suspend fun updateAll(style: PlayerSubtitleStyle) {
-    context.playerSubtitleDataStore.edit { prefs ->
-      prefs[Keys.FONT_FAMILY] = style.fontFamily.name
-      prefs[Keys.BOLD] = style.bold
-      prefs[Keys.VERTICAL_POSITION] = style.verticalPosition.name
-      prefs[Keys.SUBTITLE_OFFSET_MS] = style.subtitleOffsetMs.coerceIn(-10_000L, 10_000L)
-    }
-  }
-
-  suspend fun updateSubtitleOffset(offsetMs: Long) {
-    context.playerSubtitleDataStore.edit { prefs ->
-      prefs[Keys.SUBTITLE_OFFSET_MS] = offsetMs.coerceIn(-10_000L, 10_000L)
-    }
-  }
 }
 
 /**
@@ -235,3 +239,59 @@ fun normalizeAudioLanguageCode(language: String?): String? {
     else -> null
   }
 }
+
+/**
+ * 1.0.60: one-time migration of the player-local subtitle extras into
+ * the shared settings store. Runs at Settings open (SettingsViewModel)
+ * and at player load (PlayerActivity) — idempotent: it copies only when
+ * the shared store still holds the defaults for all five fields AND the
+ * old store holds something non-default; once copied (or once the user
+ * changes anything in the shared store) it never runs again. The old
+ * file is left on disk, unread after this.
+ */
+suspend fun migrateSubtitleExtrasToSharedStore(
+  settingsRepository: SettingsRepository,
+  subtitleStyleStore: PlayerSubtitleStyleStore,
+) {
+  val extras = subtitleStyleStore.extrasFlow.first()
+  if (extras == PlayerSubtitleExtras()) return
+  val shared = settingsRepository.settingsFlow.first()
+  val sharedIsDefault =
+    shared.subtitleFontFamilyName == "DEFAULT" &&
+      !shared.subtitleBold &&
+      shared.subtitleVerticalPositionName == "DEFAULT" &&
+      shared.subtitleOffsetMs == 0L &&
+      shared.maxLineDurationMs == 5_000L
+  if (!sharedIsDefault) return
+  settingsRepository.updateSubtitleFontFamily(extras.fontFamily.name)
+  settingsRepository.updateSubtitleBold(extras.bold)
+  settingsRepository.updateSubtitleVerticalPosition(extras.verticalPosition.name)
+  settingsRepository.updateSubtitleOffsetMs(extras.subtitleOffsetMs)
+}
+
+/**
+ * 1.0.60: the live subtitle style from the shared settings — the one
+ * conversion both the player and the Settings popup use, so the two UIs
+ * always show the same values. Unknown stored names fall back safely.
+ */
+fun UserSettings.toPlayerSubtitleStyle(): PlayerSubtitleStyle =
+  PlayerSubtitleStyle(
+    fontSizeSp = subtitleFontSizeSp,
+    textColor =
+      runCatching { SubtitleTextColorOption.valueOf(subtitleTextColorName) }
+        .getOrDefault(SubtitleTextColorOption.WHITE),
+    background =
+      runCatching { SubtitleBackgroundOption.valueOf(subtitleBackgroundName) }
+        .getOrDefault(SubtitleBackgroundOption.TRANSLUCENT),
+    fontFamily =
+      runCatching { SubtitleFontFamilyOption.valueOf(subtitleFontFamilyName) }
+        .getOrDefault(SubtitleFontFamilyOption.DEFAULT),
+    bold = subtitleBold,
+    verticalPosition =
+      runCatching {
+          SubtitleVerticalPositionOption.valueOf(subtitleVerticalPositionName)
+        }
+        .getOrDefault(SubtitleVerticalPositionOption.DEFAULT),
+    subtitleOffsetMs = subtitleOffsetMs,
+    maxLineDurationMs = maxLineDurationMs,
+  )
