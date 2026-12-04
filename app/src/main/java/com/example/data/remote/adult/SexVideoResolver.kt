@@ -12,6 +12,9 @@ import com.example.domain.model.Anime
 import com.example.domain.model.Episode
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -277,6 +280,55 @@ class SexVideoResolver(
       throw e
     } catch (e: Exception) {
       NetworkResult.Error(NetworkFailure.Unknown(e))
+    }
+  }
+
+  /**
+   * 1.0.48: details-page-only poster borrow. When a sex video's own
+   * source shipped no usable thumb (coverImageUrl null — 1.0.47's
+   * [SexVideoApiClient.validThumbUrl] already nulls broken thumbs at
+   * parse), look for the same video on the OTHER sources and borrow
+   * the first VALID thumb found. Identity proof is mandatory — the
+   * same rule as the playback fallback below
+   * ([TitleNormalizer.isDuplicate] >= 0.80, best score per source)
+   * — a different title's poster is never substituted. Bounded:
+   * one lookup, first page only, the other sources in parallel
+   * under their existing per-source timeouts
+   * ([SexVideoApiClient.searchSource] never throws); a borrowed
+   * thumb is validated with [SexVideoApiClient.validThumbUrl] and
+   * persisted in the registry (+ disk cache) so the next open shows
+   * it even if this screen is already gone. Returns the borrowed
+   * thumb URL, or null when nothing usable was found. Never throws
+   * except for coroutine cancellation. The details screen never
+   * waits on this — the ViewModel calls it after emitting details.
+   */
+  suspend fun borrowPoster(domainId: Int): String? {
+    return try {
+      val item = lookup(domainId) ?: return null
+      if (!item.thumbUrl.isNullOrBlank()) return null
+      val title = item.title.trim()
+      if (title.isBlank()) return null
+      val found =
+        coroutineScope {
+          SexVideoSource.entries
+            .filter { it != item.source }
+            .map { source -> async { source to apiClient.searchSource(source, title) } }
+            .awaitAll()
+        }
+      for ((_, candidates) in found) {
+        val best =
+          candidates.maxByOrNull { TitleNormalizer.score(title, it.title) } ?: continue
+        if (!TitleNormalizer.isDuplicate(title, best.title)) continue
+        val thumb = apiClient.validThumbUrl(best.thumbUrl) ?: continue
+        register(item.copy(thumbUrl = thumb))
+        saveRegistryToDisk()
+        return thumb
+      }
+      null
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      null
     }
   }
 
