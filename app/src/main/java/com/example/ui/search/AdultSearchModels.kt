@@ -19,12 +19,15 @@ enum class AdultSearchTab {
  * [genreCounts] covers the WHOLE Hanime catalog (not just the
  * filtered results), sorted by frequency — the filter popup always
  * shows every real genre with its true count. [results] are real
- * catalog titles only (Hanime primary; no WatchHentai search — a
- * WatchHentai-only title has no Hanime catalog id, so details and
- * stream resolve could never open it, and showing it would be a
- * dead result). Blank query + no genres shows the whole catalog by
- * views, 20 titles at a time ([hasMoreResults] tells the screen
- * there is another page to append).
+ * catalog titles only. Blank query + no genres shows the whole
+ * catalog by views, 20 titles at a time ([hasMoreResults] tells
+ * the screen there is another page to append).
+ *
+ * 1.0.59: the hentai tab is now multi-source — after the Hanime
+ * rows, the six fallback sources search in parallel and append
+ * their episode rows (one row per episode, minted fallback ids
+ * with a registry entry behind them, so details and playback
+ * open). A blank query or a genre filter stays Hanime-only.
  *
  * 1.0.35: the [SEX_VIDEO] tab searches the eight sex-video sources
  * instead. Its genre list is the fixed proven vocabulary
@@ -63,9 +66,8 @@ data class AdultSearchUiState(
   // 1.0.40: sex-video source picker — the picked sources (empty =
   // all eight, the default). Draft until Apply, like genres and
   // countries; saved per tab like the other filters. The hentai tab
-  // has NO source picker: hentai search is the Hanime catalog only
-  // (WatchHentai/HentaiMama/HStream are playback fallbacks with no
-  // search index), so there is nothing to pick there.
+  // has NO source picker: all seven hentai sources are always
+  // searched together (1.0.59), so there is nothing to pick there.
   val selectedSources: Set<SexVideoSource> = emptySet(),
   val draftSources: Set<SexVideoSource> = emptySet(),
   val savedSexVideoSources: Set<SexVideoSource> = emptySet(),
