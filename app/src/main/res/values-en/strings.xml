@@ -147,6 +147,8 @@
 
     <string name="player_speed_label">Playback speed</string>
     <string name="player_subtitle_style">Subtitle settings</string>
+    <string name="settings_subtitle_style">Subtitle style</string>
+    <string name="settings_subtitle_style_desc">Subtitle font, color, size and sync</string>
     <string name="player_quality_label">Playback quality</string>
     <string name="player_subtitle_size">Font size</string>
     <string name="player_subtitle_color">Text color</string>
@@ -533,6 +535,8 @@
     <string name="player_subtitle_position_top">Top</string>
     <string name="player_subtitle_sync">Subtitle sync</string>
     <string name="player_subtitle_sync_hint">Positive means subtitles show later; negative means earlier.</string>
+    <string name="player_subtitle_max_line">Maximum line duration</string>
+    <string name="player_subtitle_max_line_hint">The next line replaces the previous one; this caps how long a single line stays.</string>
     <string name="player_subtitle_sync_offset_seconds">%1$s seconds</string>
     <string name="player_seek_forward_feedback">10 seconds forward</string>
     <string name="player_seek_backward_feedback">10 seconds back</string>
