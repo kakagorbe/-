@@ -19,6 +19,18 @@ import java.security.MessageDigest
  * short password offline.
  *
  * Verification is constant-time ([MessageDigest.isEqual]).
+ *
+ * 1.0.53: subscription keys. Besides the fixed password, the adults
+ * section now also accepts TIME-LIMITED keys whose validity is
+ * checked against Amin's Cloudflare Worker
+ * ([SUBSCRIPTION_WORKER_URL] below). The fixed password is still
+ * checked FIRST, locally — a subscription key is only sent to the
+ * Worker when the fixed password does not match. The Worker URL is
+ * a public endpoint address, not a secret (the admin password stays
+ * in Cloudflare Variables and Secrets, never in code), so it may
+ * live in this public repo. While the URL is blank, subscription
+ * keys are off and only the fixed password works (today's behaviour).
+ * The entered key is never logged anywhere.
  */
 class AdultPasswordStore {
 
@@ -33,6 +45,40 @@ class AdultPasswordStore {
    */
   var isUnlockedThisSession: Boolean = false
     private set
+
+  /**
+   * 1.0.53: the subscription Worker. [SubscriptionKeyChecker] does
+   * the network call; this store owns the orchestration (fixed
+   * first, then Worker) and the session flag.
+   */
+  private val subscriptionChecker = SubscriptionKeyChecker()
+
+  /** True when a Worker URL is configured (subscription keys on). */
+  val isSubscriptionConfigured: Boolean
+    get() = SUBSCRIPTION_WORKER_URL.isNotBlank()
+
+  /**
+   * 1.0.53: fixed password first ([verify], local, instant); when
+   * it does not match AND a Worker URL is configured, the entered
+   * text is checked against the Worker as a subscription key.
+   * A VALID subscription unlocks exactly like the fixed password
+   * (same session flag, same everywhere). INVALID means the Worker
+   * said the key does not exist or is expired; UNREACHABLE means
+   * no answer at all (no internet / Worker down) — never an
+   * invalid key, never an unlock.
+   */
+  suspend fun verifyPasswordOrSubscription(password: String): PasswordCheckOutcome {
+    if (verify(password)) return PasswordCheckOutcome.OK
+    if (!isSubscriptionConfigured) return PasswordCheckOutcome.WRONG
+    return when (subscriptionChecker.check(SUBSCRIPTION_WORKER_URL, password)) {
+      SubscriptionCheckResult.VALID -> {
+        isUnlockedThisSession = true
+        PasswordCheckOutcome.OK
+      }
+      SubscriptionCheckResult.INVALID -> PasswordCheckOutcome.SUBSCRIPTION_INVALID
+      SubscriptionCheckResult.UNREACHABLE -> PasswordCheckOutcome.UNREACHABLE
+    }
+  }
 
   /** True when [password] is the fixed adults password. */
   fun verify(password: String): Boolean {
@@ -59,5 +105,34 @@ class AdultPasswordStore {
     /** SHA-256 hex of (SALT + fixed password), UTF-8, lowercase. */
     private const val EXPECTED_HASH_HEX =
       "0a9459633d23e93e943d05af4c4b7324d2ea303dd0c2e308bc1f9aa655c338bb"
+
+    /**
+     * 1.0.53: the subscription Worker's base URL (public endpoint,
+     * NOT a secret — the admin password lives in Cloudflare
+     * Variables and Secrets and never goes in code). Live-verified
+     * 2026-12-04: the panel login page answers 200 and POST
+     * /api/check with a made-up key answers exactly
+     * {"valid":false,"reason":"not_found","error":"مشکل در اشتراک
+     * دارید، شاید تمام شده یا ساخته نشده، به ادمین مراجعه کنید"}.
+     * Blank ("") means subscription keys are off — only the fixed
+     * password works. When the address ever changes, this ONE line
+     * is the only place to update (the app ships it to every user,
+     * so it must never be a per-user Settings field).
+     */
+    const val SUBSCRIPTION_WORKER_URL =
+      "https://mehrplusplusanimebigage.mehraban-core.workers.dev/"
   }
+}
+
+/**
+ * 1.0.53: outcome of [AdultPasswordStore.verifyPasswordOrSubscription].
+ * OK unlocks (fixed password OR valid subscription key, same session
+ * flag); WRONG / SUBSCRIPTION_INVALID / UNREACHABLE keep the dialog
+ * open with their own error text.
+ */
+enum class PasswordCheckOutcome {
+  OK,
+  WRONG,
+  SUBSCRIPTION_INVALID,
+  UNREACHABLE,
 }
