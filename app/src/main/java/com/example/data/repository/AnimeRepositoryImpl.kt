@@ -846,6 +846,11 @@ class AnimeRepositoryImpl(
     return adultResolver?.sexVideoThumbs(domainIds) ?: emptyMap()
   }
 
+  override suspend fun getDeadSexVideoIds(domainIds: Collection<Int>): Set<Int> {
+    if (domainIds.isEmpty()) return emptySet()
+    return adultResolver?.deadSexVideoIds(domainIds) ?: emptySet()
+  }
+
   override suspend fun getRelatedAnime(animeId: Int): NetworkResult<List<Anime>> {
     // 1.0.29: related titles are a same-franchise search, not a
     // relations endpoint — no source offers one (repo-wide check at
