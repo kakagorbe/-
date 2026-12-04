@@ -50,6 +50,7 @@ import com.example.data.local.db.dao.DownloadDao
 import com.example.data.remote.common.AdultProxyHosts
 import com.example.data.remote.common.NetworkModule
 import com.example.data.remote.common.isAdultSource
+import com.example.data.remote.adult.CHROME_USER_AGENT
 import com.example.data.remote.adult.HanimeApiClient
 import com.example.data.remote.adult.HanimeWebSigner
 import com.example.data.remote.adult.HStreamApiClient
@@ -206,14 +207,19 @@ class PlayerActivity : ComponentActivity() {
   // position at which they were delivered, and the cues currently on
   // screen after applying the offset. Media3 1.5.1's Cue carries no
   // timing fields (startTimeUs/endTimeUs only exist from 1.6.0), so the
-  // delivery position is the cue's start; each cue shows for 5s (the old
-  // fallback for an unknown end). PlayerView's own subtitle view stays
+  // delivery position is the cue's start; each cue shows until the next
+  // cue starts, capped at maxLineDurationMs (1.0.60 overlap fix — the old
+  // behaviour showed every cue for a flat 5s, so two lines less than 5s
+  // apart piled on top of each other). PlayerView's own subtitle view stays
   // off; our SubtitleView renders displayedCuesState (see PlayerScreen).
   // This is what makes the offset work for in-stream subtitles
   // (HLS-embedded / mkv-internal): Media3 has no public subtitle-delay
   // API, so the offset is applied here, on the decoded cues, instead of
   // in the decoder.
   private var subtitleOffsetMsState by mutableLongStateOf(0L)
+  // 1.0.60: longest one cue stays on screen (overlap fix) — read by
+  // refreshDisplayedCues alongside the offset, same pattern.
+  private var maxLineDurationMsState by mutableLongStateOf(5_000L)
   private val subtitleCueBuffer = mutableListOf<BufferedCue>()
   private var displayedCuesState by mutableStateOf<List<Cue>>(emptyList())
 
@@ -482,6 +488,10 @@ class PlayerActivity : ComponentActivity() {
     // (480p cap + 480p quality pick) applies from the first seconds, not after
     // playback has already started on the wrong quality.
     lifecycleScope.launch {
+      // 1.0.60: one-time subtitle migration (player-local store ->
+      // shared store) before anything reads the style, so the style
+      // below already includes migrated values.
+      migrateSubtitleExtrasToSharedStore(settingsRepository, subtitleStyleStore)
       val initialSettings = settingsRepository.settingsFlow.first()
       dataSaverEnabled = initialSettings.dataSaverEnabled
       autoPlayNextEpisode = initialSettings.autoPlayNextEpisode
@@ -497,26 +507,15 @@ class PlayerActivity : ComponentActivity() {
             dataSaver = dataSaverEnabled,
           )
       }
-      // M-P14: restore the full subtitle style (font size is already clamped to
-      // 14..28sp in SettingsDataStore); unknown stored names fall back safely.
-      // The extra fields (font family / bold / position / sync offset) come
-      // from the player-local subtitle store.
-      val subtitleExtras = subtitleStyleStore.extrasFlow.first()
-      subtitleStyleState =
-        PlayerSubtitleStyle(
-          fontSizeSp = initialSettings.subtitleFontSizeSp,
-          textColor =
-            runCatching { SubtitleTextColorOption.valueOf(initialSettings.subtitleTextColorName) }
-              .getOrDefault(SubtitleTextColorOption.WHITE),
-          background =
-            runCatching { SubtitleBackgroundOption.valueOf(initialSettings.subtitleBackgroundName) }
-              .getOrDefault(SubtitleBackgroundOption.TRANSLUCENT),
-          fontFamily = subtitleExtras.fontFamily,
-          bold = subtitleExtras.bold,
-          verticalPosition = subtitleExtras.verticalPosition,
-          subtitleOffsetMs = subtitleExtras.subtitleOffsetMs,
-        )
-      subtitleOffsetMsState = subtitleExtras.subtitleOffsetMs
+      // M-P14: restore the full subtitle style from the shared store
+      // only (1.0.60: the player-local store was migrated above and is
+      // never read again) — the same conversion the Settings popup
+      // uses, so both UIs show the same values. Font size is already
+      // clamped to 14..28sp in SettingsDataStore; unknown stored names
+      // fall back safely.
+      subtitleStyleState = initialSettings.toPlayerSubtitleStyle()
+      subtitleOffsetMsState = initialSettings.subtitleOffsetMs
+      maxLineDurationMsState = initialSettings.maxLineDurationMs
       // M-P5: restore the persisted playback speed.
       playbackSpeedState = initialSettings.playbackSpeed
       exoPlayer.setPlaybackSpeed(playbackSpeedState)
@@ -610,9 +609,14 @@ class PlayerActivity : ComponentActivity() {
             }
           },
           onPlayWithExternalPlayer = {
-            openWithExternalPlayer(
+            // 1.0.60: the selected quality may carry no separate
+            // subtitle while another one does (per-quality subtitle
+            // URLs) — fall back to the first one that has it.
+            val externalSubtitleUrl =
               qualityOptions.getOrNull(selectedQualityIndexState)?.subtitleUrl
-            )
+                ?.takeIf { it.isNotBlank() }
+                ?: qualityOptions.firstOrNull { !it.subtitleUrl.isNullOrBlank() }?.subtitleUrl
+            openWithExternalPlayer(externalSubtitleUrl)
           },
           onPlayNextNow = { playNextEpisode() },
           onCancelUpNext = { dismissUpNext() },
@@ -640,13 +644,19 @@ class PlayerActivity : ComponentActivity() {
           onSubtitleStyleChanged = { newStyle ->
             subtitleStyleState = newStyle
             subtitleOffsetMsState = newStyle.subtitleOffsetMs
-            // Persist: the three legacy fields in the shared settings
-            // store, the new fields in the player-local subtitle store.
+            maxLineDurationMsState = newStyle.maxLineDurationMs
+            // 1.0.60: persist all eight fields in the one shared store —
+            // the Settings popup writes the same values through the
+            // ViewModel, so the two UIs always agree.
             lifecycleScope.launch {
               settingsRepository.updateSubtitleFontSize(newStyle.fontSizeSp)
               settingsRepository.updateSubtitleTextColor(newStyle.textColor.name)
               settingsRepository.updateSubtitleBackground(newStyle.background.name)
-              subtitleStyleStore.updateAll(newStyle)
+              settingsRepository.updateSubtitleFontFamily(newStyle.fontFamily.name)
+              settingsRepository.updateSubtitleBold(newStyle.bold)
+              settingsRepository.updateSubtitleVerticalPosition(newStyle.verticalPosition.name)
+              settingsRepository.updateSubtitleOffsetMs(newStyle.subtitleOffsetMs)
+              settingsRepository.updateSubtitleMaxLineMs(newStyle.maxLineDurationMs)
             }
             refreshDisplayedCues(exoPlayer.currentPosition.coerceAtLeast(0L))
           },
@@ -1294,7 +1304,7 @@ class PlayerActivity : ComponentActivity() {
         // A separate subtitle file is downloaded to the app cache first
         // and handed over as a LOCAL FileProvider Uri (see the KDoc).
         if (!subtitleUrl.isNullOrBlank()) {
-          downloadSubtitleToCache(subtitleUrl)?.let { (uri, fileName) ->
+          downloadSubtitleToCache(subtitleUrl, option.referer)?.let { (uri, fileName) ->
             intent.putExtra("subs", arrayOf(uri))
             intent.putExtra("subs.enable", arrayOf(uri))
             // 1.0.25: the subtitle track's display name must match the
@@ -1354,7 +1364,10 @@ class PlayerActivity : ComponentActivity() {
    * sent. The cache file is private to the app (never shown to the
    * user as a sidecar .srt next to the video).
    */
-  private suspend fun downloadSubtitleToCache(subtitleUrl: String): Pair<Uri, String>? {
+  private suspend fun downloadSubtitleToCache(
+    subtitleUrl: String,
+    referer: String = "",
+  ): Pair<Uri, String>? {
     return runCatching {
       withContext(Dispatchers.IO) {
         val rawName = subtitleUrl.substringAfterLast('/').substringBefore('?')
@@ -1363,7 +1376,23 @@ class PlayerActivity : ComponentActivity() {
           .takeIf { it.contains('.') } ?: "subtitle.srt"
         val dir = File(cacheDir, "subtitles").apply { mkdirs() }
         val file = File(dir, fileName)
-        val request = Request.Builder().url(subtitleUrl).build()
+        // 1.0.60: some subtitle CDNs (HStream's rotating stream
+        // domains) reject bare requests — send the video page as
+        // Referer (or the subtitle host's own origin when the page
+        // is unknown) and a browser User-Agent, like the stream
+        // fetches do. The Oppai .vtt probe (2026-12-04) answers a
+        // bare request fine — these headers are belt and braces.
+        val pageReferer =
+          referer.takeIf { it.isNotBlank() }
+            ?: runCatching {
+              java.net.URI(subtitleUrl).let { "${it.scheme}://${it.host}/" }
+            }.getOrNull().orEmpty()
+        val request =
+          Request.Builder()
+            .url(subtitleUrl)
+            .header("User-Agent", CHROME_USER_AGENT)
+            .apply { if (pageReferer.isNotBlank()) header("Referer", pageReferer) }
+            .build()
         NetworkModule.provideStreamingOkHttpClient().newCall(request).execute().use { response ->
           if (!response.isSuccessful) return@withContext null
           val body = response.body ?: return@withContext null
@@ -1815,6 +1844,11 @@ class PlayerActivity : ComponentActivity() {
     // proxy. Gated on the current source: normal anime never lands here.
     if (currentSource?.isAdultSource == true) {
       AdultProxyHosts.rememberStreamHost(option.url)
+      // 1.0.60: the separate subtitle lives on its own host (HStream
+      // .ass / Oppai .vtt) — register it too, so the subtitle
+      // download in openWithExternalPlayer is routed through the
+      // adult proxy like the stream itself.
+      AdultProxyHosts.rememberStreamHost(option.subtitleUrl)
     }
     // 1.0.4: a new load is a new buffering episode — restart the watchdog
     // clock for it (placed after the null return: no media, no watchdog).
@@ -1932,11 +1966,15 @@ class PlayerActivity : ComponentActivity() {
 
   private fun cueStartMs(entry: BufferedCue): Long = entry.startMs.coerceAtLeast(0L)
 
-  // Media3 1.5.1 Cue has no end time either: a delivered cue shows for
-  // 5s (the old fallback for an unknown end).
-  private fun cueEndMs(entry: BufferedCue): Long = cueStartMs(entry) + 5_000L
-
   /**
+   * 1.0.60 (overlap fix): Media3 1.5.1 Cue has no end time, so a cue's
+   * end is derived — it ends when the NEXT cue starts, capped at
+   * [maxLineDurationMsState] for the last one. Two cues delivered at
+   * the same position keep the full window: they are one subtitle
+   * event (e.g. a two-line block), not two overlapping lines. The old
+   * rule showed every cue for a flat 5s, so any two lines less than
+   * 5s apart piled on top of each other on screen.
+   *
    * Which buffered cues are on screen at [positionMs] after the sync
    * offset is applied. Positive offsets are exact (the cue is buffered and
    * simply shown later); negative offsets can only show a cue once the
@@ -1945,13 +1983,20 @@ class PlayerActivity : ComponentActivity() {
    */
   private fun refreshDisplayedCues(positionMs: Long) {
     val offset = subtitleOffsetMsState
+    val maxLineMs = maxLineDurationMsState.coerceIn(2_000L, 8_000L)
+    val sorted = subtitleCueBuffer.sortedBy { cueStartMs(it) }
+    fun effectiveEndMs(entry: BufferedCue): Long {
+      val start = cueStartMs(entry)
+      val nextStart = sorted.firstOrNull { cueStartMs(it) > start }?.let { cueStartMs(it) }
+      return if (nextStart != null) minOf(start + maxLineMs, nextStart) else start + maxLineMs
+    }
     subtitleCueBuffer.removeAll { entry ->
-      positionMs > cueEndMs(entry) + offset + 2_000L
+      positionMs > effectiveEndMs(entry) + offset + 2_000L
     }
     val active =
-      subtitleCueBuffer.filter { entry ->
+      sorted.filter { entry ->
         val startMs = cueStartMs(entry)
-        val endMs = cueEndMs(entry)
+        val endMs = effectiveEndMs(entry)
         positionMs in (startMs + offset)..(endMs + offset)
       }.map { it.cue }
     if (active != displayedCuesState) displayedCuesState = active
