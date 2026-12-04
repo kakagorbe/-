@@ -590,6 +590,7 @@
     <string name="browse_sort_trending">ترند</string>
     <string name="browse_filter_season">فصل</string>
     <string name="browse_filter_excluded_genres">ژانرهای مستثنا</string>
+    <string name="browse_filter_excluded_genres_hint">روی ژانرهایی بزنید که نمی‌خواهید در نتایج باشند</string>
     <string name="library_status_watching">در حال تماشا</string>
     <string name="library_status_completed">تمام‌شده</string>
     <string name="library_status_paused">متوقف</string>
