@@ -107,6 +107,13 @@ class SexVideoResolver(
   private val lastSeenAnime = LinkedHashMap<Int, Anime>()
   private val lastSeenLock = Any()
 
+  // 1.0.51: proven-dead ids — sex videos a full resolve proved gone
+  // (see [markDead]). Text ids only, in private app storage
+  // ([DEAD_CACHE_FILE]) — the same pattern as the registry file.
+  // No posters, no public storage, ever.
+  private val deadIds = LinkedHashSet<Int>()
+  private var deadLoadedFromDisk = false
+
   private fun rememberAnime(animes: List<Anime>) {
     if (animes.isEmpty()) return
     synchronized(lastSeenLock) {
@@ -408,6 +415,20 @@ class SexVideoResolver(
    * playback), then the same title on the next sources in order.
    * Sex videos are single videos, so [episodeNumber] is always 1 and
    * is accepted for signature compatibility only.
+   *
+   * 1.0.51: proven-dead marking. A video is marked dead ONLY when a
+   * FULL resolve attempt fails with [NetworkFailure.NotAvailableInAnySource]
+   * AND the own source was attempted and answered "gone"
+   * ([LinkAttempt.NoLinks] with notFound — HTTP 404) AND no attempt
+   * anywhere in this call failed transiently (network/timeout/proxy/
+   * rate-limit/server/parse — see [LinkAttempt.Transient]). A page
+   * that answers 200 but yields no links is deliberately NOT proof:
+   * a stale link parser produces exactly that signal (RedTube 1.0.49),
+   * and all eight sources 404 a removed video (live probe 2026-12-04),
+   * so a 404 is the reliable death signal. This is NOT the rejected
+   * 1.0.28 Fix 5 (hide on ANY playback failure — transient failures
+   * would empty the lists): here only a proven death hides anything,
+   * and a later successful resolve un-marks the id (see below).
    */
   suspend fun resolveStreams(
     anime: Anime,
@@ -418,12 +439,37 @@ class SexVideoResolver(
       val item = lookup(anime.id) ?: rebuildFromAnime(anime)
         ?: return NetworkResult.Error(NetworkFailure.NotFound())
       val attempted = ArrayList<StreamingSource>()
+      var sawTransient = false
+      var ownProvenGone = false
+      var ownAttempted = false
       // Own source first.
       val ownSource = item.source.toStreamingSource()
       if (ownSource !in excludedSources) {
+        ownAttempted = true
         attempted.add(ownSource)
-        val own = trySource(item, ownSource, attempted)
-        if (own is NetworkResult.Success) return own
+        when (val own = trySource(item, ownSource, attempted)) {
+          is LinkAttempt.Ok -> {
+            unmarkDead(anime.id)
+            DiagLogger.log("RESOLVE", "domainId=${anime.id} source=$ownSource result=ok")
+            return own.result
+          }
+          is LinkAttempt.NoLinks -> {
+            // 404 = the video is gone from its own source; an empty
+            // page (no links) is NOT proof — see the KDoc above.
+            if (own.notFound) ownProvenGone = true
+            DiagLogger.log(
+              "RESOLVE",
+              "domainId=${anime.id} source=$ownSource result=${if (own.notFound) "not-found" else "no-links"}",
+            )
+          }
+          is LinkAttempt.Transient -> {
+            sawTransient = true
+            DiagLogger.log(
+              "RESOLVE",
+              "domainId=${anime.id} source=$ownSource result=error:${own.failure::class.simpleName}",
+            )
+          }
+        }
       }
       // Cross-source fallback: same title, identity-proven, in order.
       for (source in SexVideoSource.entries) {
@@ -431,15 +477,54 @@ class SexVideoResolver(
         val streamingSource = source.toStreamingSource()
         if (streamingSource in excludedSources) continue
         attempted.add(streamingSource)
-        val candidates = apiClient.searchSource(source, anime.displayTitle)
-        if (candidates.isEmpty()) continue
+        val (candidates, searchFailed) = apiClient.searchSourceOutcome(source, anime.displayTitle)
+        if (searchFailed) {
+          // A failed search is transient — it proves nothing about
+          // this video, and it blocks the dead marking below.
+          sawTransient = true
+          DiagLogger.log("RESOLVE", "domainId=${anime.id} source=$streamingSource search=error")
+          continue
+        }
+        if (candidates.isEmpty()) {
+          DiagLogger.log("RESOLVE", "domainId=${anime.id} source=$streamingSource search=empty")
+          continue
+        }
         val best =
           candidates.maxByOrNull { TitleNormalizer.score(anime.displayTitle, it.title) }
             ?: continue
-        if (!TitleNormalizer.isDuplicate(anime.displayTitle, best.title)) continue
-        val attempt = trySource(best, streamingSource, attempted)
-        if (attempt is NetworkResult.Success) return attempt
+        if (!TitleNormalizer.isDuplicate(anime.displayTitle, best.title)) {
+          DiagLogger.log("RESOLVE", "domainId=${anime.id} source=$streamingSource search=no-match")
+          continue
+        }
+        when (val attempt = trySource(best, streamingSource, attempted)) {
+          is LinkAttempt.Ok -> {
+            unmarkDead(anime.id)
+            DiagLogger.log("RESOLVE", "domainId=${anime.id} source=$streamingSource result=ok")
+            return attempt.result
+          }
+          is LinkAttempt.NoLinks -> {
+            DiagLogger.log(
+              "RESOLVE",
+              "domainId=${anime.id} source=$streamingSource result=${if (attempt.notFound) "not-found" else "no-links"}",
+            )
+          }
+          is LinkAttempt.Transient -> {
+            sawTransient = true
+            DiagLogger.log(
+              "RESOLVE",
+              "domainId=${anime.id} source=$streamingSource result=error:${attempt.failure::class.simpleName}",
+            )
+          }
+        }
       }
+      // Dead rule: a full attempt, own source proven gone, and not a
+      // single transient failure anywhere — the video is gone from
+      // its source and no other source has it. Anything else leaves
+      // the video in the lists (it may come back, or the failure was
+      // the network's, not the video's).
+      val dead = ownAttempted && ownProvenGone && !sawTransient
+      if (dead) markDead(anime.id)
+      DiagLogger.log("RESOLVE", "domainId=${anime.id} result=not-available dead=$dead")
       NetworkResult.Error(NetworkFailure.NotAvailableInAnySource())
     } catch (e: CancellationException) {
       throw e
@@ -448,14 +533,37 @@ class SexVideoResolver(
     }
   }
 
+  /**
+   * 1.0.51: one link attempt's outcome, so the dead-video proof can
+   * tell "this video is gone" apart from "the network failed".
+   * [NoLinks] is the page answering with no playable links — with
+   * [notFound] true when the page 404'd (the video is gone from its
+   * source; all eight sources 404 a removed video, live probe
+   * 2026-12-04) and false when the page answered 200 but yielded no
+   * links (ambiguous: a stale link parser produces exactly that —
+   * RedTube 1.0.49 — so it is NOT death proof on its own).
+   * [Transient] is everything else: timeout, no internet, rate
+   * limit, server errors, parse errors, unknown.
+   */
+  private sealed interface LinkAttempt {
+    data class Ok(val result: NetworkResult.Success<ResolvedStreamsResult>) : LinkAttempt
+    data class NoLinks(val notFound: Boolean) : LinkAttempt
+    data class Transient(val failure: NetworkFailure) : LinkAttempt
+  }
+
   private suspend fun trySource(
     item: SexVideoItem,
     source: StreamingSource,
     attempted: List<StreamingSource>,
-  ): NetworkResult<ResolvedStreamsResult>? {
+  ): LinkAttempt {
     return try {
       when (val result = apiClient.fetchVideoLinks(item)) {
-        is NetworkResult.Error -> null
+        is NetworkResult.Error ->
+          when (result.failure) {
+            is NetworkFailure.NotFound -> LinkAttempt.NoLinks(notFound = true)
+            is NetworkFailure.SourceUnavailable -> LinkAttempt.NoLinks(notFound = false)
+            else -> LinkAttempt.Transient(result.failure)
+          }
         is NetworkResult.Success -> {
           val links =
             result.data.map { link ->
@@ -477,20 +585,24 @@ class SexVideoResolver(
                 audioLanguage = null,
               )
             }
-          if (links.isEmpty()) return null
-          NetworkResult.Success(
-            ResolvedStreamsResult(
-              links = links,
-              activeSource = source,
-              attemptedSources = attempted.toList(),
-            ),
-          )
+          if (links.isEmpty()) LinkAttempt.NoLinks(notFound = false)
+          else {
+            LinkAttempt.Ok(
+              NetworkResult.Success(
+                ResolvedStreamsResult(
+                  links = links,
+                  activeSource = source,
+                  attemptedSources = attempted.toList(),
+                ),
+              ),
+            )
+          }
         }
       }
     } catch (e: CancellationException) {
       throw e
-    } catch (_: Exception) {
-      null
+    } catch (e: Exception) {
+      LinkAttempt.Transient(NetworkFailure.Unknown(e))
     }
   }
 
@@ -502,7 +614,16 @@ class SexVideoResolver(
   private fun registerAll(items: List<SexVideoItem>): List<RegisteredVideo> {
     val out = ArrayList<RegisteredVideo>(items.size)
     for (item in items) {
-      out.add(register(item))
+      val registered = register(item)
+      // 1.0.51: proven-dead videos never reach any list again — this
+      // is the ONE filter point for all six list paths above
+      // (feeds, search, search pages, feed pages). Filtered AFTER
+      // register() because only it knows the final domain id (hash
+      // collisions nudge it down). The item stays registered, so
+      // details + retry from history still work and a later
+      // successful resolve un-marks it.
+      if (isDead(registered.domainId)) continue
+      out.add(registered)
     }
     saveRegistryToDisk()
     return out
@@ -679,6 +800,72 @@ class SexVideoResolver(
   }
 
   // ------------------------------------------------------------------
+  // Proven-dead set: domain ids, memory + disk (1.0.51)
+  // ------------------------------------------------------------------
+
+  private fun loadDeadFromDisk() {
+    if (deadLoadedFromDisk) return
+    deadLoadedFromDisk = true
+    val dir = cacheDir ?: return
+    try {
+      val file = File(dir, DEAD_CACHE_FILE)
+      if (!file.exists()) return
+      val arr = JSONArray(file.readText())
+      for (i in 0 until arr.length()) {
+        val id = arr.optInt(i, 0)
+        if (id != 0) deadIds.add(id)
+      }
+    } catch (_: Exception) {
+      // A corrupt dead set is simply ignored — worst case a dead
+      // video shows once more and is re-marked on the next failed
+      // resolve.
+    }
+  }
+
+  private fun saveDeadToDisk() {
+    val dir = cacheDir ?: return
+    try {
+      dir.mkdirs()
+      val arr = JSONArray()
+      for (id in deadIds) arr.put(id)
+      File(dir, DEAD_CACHE_FILE).writeText(arr.toString())
+    } catch (_: Exception) {
+      // Best effort; memory still works for the session.
+    }
+  }
+
+  /** True when this domain id was proven dead (see [markDead]). */
+  private fun isDead(domainId: Int): Boolean {
+    loadDeadFromDisk()
+    return domainId in deadIds
+  }
+
+  /**
+   * 1.0.51: mark a video dead — ONLY called from [resolveStreams]
+   * when the dead rule proved it (full attempt, own source 404'd,
+   * no transient anywhere). The id stays out of every list until a
+   * later successful resolve un-marks it ([unmarkDead]).
+   */
+  private fun markDead(domainId: Int) {
+    loadDeadFromDisk()
+    if (deadIds.add(domainId)) {
+      while (deadIds.size > DEAD_MAX_ITEMS) {
+        deadIds.remove(deadIds.first())
+      }
+      saveDeadToDisk()
+    }
+  }
+
+  /** A dead-marked video resolved fine after all — it came back. */
+  private fun unmarkDead(domainId: Int) {
+    loadDeadFromDisk()
+    if (deadIds.remove(domainId)) {
+      saveDeadToDisk()
+      DiagLogger.log("RESOLVE", "domainId=$domainId result=unmarked")
+    }
+  }
+
+  // ------------------------------------------------------------------
   // Mapping to the shared Anime model
   // ------------------------------------------------------------------
 
@@ -724,6 +911,11 @@ class SexVideoResolver(
 
   private companion object {
     const val REGISTRY_CACHE_FILE = "sexvideo_registry.json"
+    const val DEAD_CACHE_FILE = "sexvideo_dead.json"
+    // 1.0.51: dead ids are bare ints (~10 bytes each in JSON), so
+    // 5,000 entries is ~50 KB — far more than any real dead count.
+    // Evicting the eldest only ever re-shows a dead video once; the
+    // next failed resolve re-marks it.
     // 1.0.49 (Fix 2c): 500 -> 2,000. Each registry entry is a title
     // + a few URLs, roughly 1 KB, so 2,000 entries is ~2 MB — a
     // small price for far fewer evictions in a long endless-scroll
@@ -733,6 +925,7 @@ class SexVideoResolver(
     // 1.0.49 (Fix 2a): same memory argument as the registry cap —
     // each entry is roughly 1 KB, so 2,000 entries is ~2 MB.
     const val LAST_SEEN_MAX_ITEMS = 2000
+    const val DEAD_MAX_ITEMS = 5000
   }
 }
 
