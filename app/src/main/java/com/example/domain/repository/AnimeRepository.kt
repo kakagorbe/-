@@ -72,11 +72,34 @@ interface AnimeRepository {
    * results are real catalog titles only, genre counts cover the
    * whole catalog, and nothing is invented. Manual-only: called only
    * after the password gate unlocks the section.
+   *
+   * 1.0.59: this stays Hanime-only. The fallback half of the search
+   * is [searchHentaiFallbacks], called separately after these rows
+   * are shown.
    */
   suspend fun searchAdultCatalog(
     query: String,
     genres: Set<String>,
   ): NetworkResult<com.example.data.remote.adult.AdultSearchOutcome>
+
+  /**
+   * 1.0.59: the fallback half of hentai search — episodes from the
+   * six fallback sources (WatchHentai -> HentaiMama -> HStream ->
+   * Hentaigasm -> HentaiPlay -> Oppai) that [searchAdultCatalog] did
+   * not already return in [hanimeResults]. One row per episode, in
+   * chain order, each with a minted fallback id and a registry entry
+   * (see [com.example.data.remote.adult.AdultResolver.searchFallbackRows]).
+   * Best-effort: a failed or timed-out source contributes nothing,
+   * and a total failure is an empty list (never an error) — the
+   * Hanime rows are already on screen. Call only with a non-blank
+   * query and no genres (the caller enforces it; blank queries and
+   * genre filters stay Hanime-only). Manual-only: called only after
+   * the password gate unlocks the section.
+   */
+  suspend fun searchHentaiFallbacks(
+    query: String,
+    hanimeResults: List<com.example.domain.model.Anime>,
+  ): List<com.example.domain.model.Anime>
 
   /**
    * 1.0.35: sex-video search — name query + genre filter + country
