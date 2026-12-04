@@ -629,4 +629,9 @@ private fun sexVideoSourceDisplayName(source: SexVideoSource): String =
     SexVideoSource.XVIDEOS -> "XVideos"
     SexVideoSource.XNXX -> "XNXX"
     SexVideoSource.XHAMSTER -> "xHamster"
+    SexVideoSource.PORNTREX -> "PornTrex"
+    SexVideoSource.YOUJIZZ -> "YouJizz"
+    SexVideoSource.TUBE8 -> "Tube8"
+    SexVideoSource.THUMBZILLA -> "Thumbzilla"
+    SexVideoSource.TNAFLIX -> "TNAFlix"
   }
