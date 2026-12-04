@@ -91,6 +91,7 @@ class EpisodeDownloadWorker(
       // land here.
       val downloadKind = SourceIds.kindOf(entity.animeId)
       if (downloadKind == SourceIds.SourceKind.HANIME ||
+          downloadKind == SourceIds.SourceKind.HENTAI_FALLBACK ||
           downloadKind == SourceIds.SourceKind.SEXVIDEO
       ) {
         AdultProxyHosts.rememberStreamHost(entity.streamUrl)
