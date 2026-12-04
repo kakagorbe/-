@@ -393,8 +393,11 @@ fun DetailsHeroHeader(
               contentColor = MaterialTheme.colorScheme.onSurface,
             )
           }
+          // 1.0.65: the tag under the title is kind-based for adult
+          // items (see detailsKindTagText below); normal anime keep
+          // the format pill exactly as before.
           MetaPill(
-            text = stringResource(anime.format.labelRes),
+            text = detailsKindTagText(anime),
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
           )
@@ -428,6 +431,24 @@ private fun isTrailerLike(anime: Anime): Boolean {
   if (anime.genres.any { it.contains("trailer", ignoreCase = true) }) return true
   return false
 }
+
+/**
+ * 1.0.65: the small tag under the details title, by content kind.
+ * A sex video or a hentai title never sets a format, so the format
+ * pill defaulted to UNKNOWN ("انیمه") for them. Normal anime keep
+ * the format pill exactly as before (UNKNOWN still reads "انیمه").
+ * Detection reuses [SourceIds.kindOf] — the same mechanism the
+ * trailer badge above already uses. Only this tag changes; the
+ * format pill on list cards, search and home is untouched.
+ */
+@Composable
+private fun detailsKindTagText(anime: Anime): String =
+  when (SourceIds.kindOf(anime.id)) {
+    SourceIds.SourceKind.SEXVIDEO -> stringResource(R.string.details_kind_sex_video)
+    SourceIds.SourceKind.HANIME, SourceIds.SourceKind.HENTAI_FALLBACK ->
+      stringResource(R.string.adult_search_tab_hentai)
+    else -> stringResource(anime.format.labelRes)
+  }
 
 @Composable
 private fun MetaPill(
