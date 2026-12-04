@@ -65,6 +65,13 @@ object ProxyTester {
     }
 
   /**
+   * 1.0.45: tests ONE endpoint (the configured primary proxy) with
+   * the same real generate_204 request as [testProxies]. Never
+   * throws — a failure is an outcome with `latencyMs == null`.
+   */
+  suspend fun testSingle(endpoint: ProxyEndpoint): ProxyTestOutcome = testOne(endpoint)
+
+  /**
    * Picks the winner: the fastest working proxy. The primary wins
    * ties (same latency → his own proxy stays). Null when nothing
    * worked — the caller keeps the previous active proxy and says so.
