@@ -1,28 +1,33 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import com.example.R
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.LocalMehrColors
+import com.example.ui.theme.LocalMehrThemeStyle
 
 enum class MehrAnimeLogoSize(
-  val iconContainerSize: Dp,
-  val cornerRadius: Dp,
+  val wordmarkFontSize: TextUnit,
 ) {
-  SMALL(34.dp, 10.dp),
-  MEDIUM(60.dp, 18.dp),
-  LARGE(86.dp, 24.dp),
+  SMALL(22.sp),
+  MEDIUM(28.sp),
+  LARGE(40.sp),
 }
 
 @Composable
@@ -31,59 +36,62 @@ fun MehrAnimeLogo(
   showWordmark: Boolean = true,
   modifier: Modifier = Modifier,
 ) {
-  // The chosen "glass 3D" logo is a single baked image (the wordmark is part
-  // of the image, with the correct right-to-left order: green "Mehr" on the
-  // right, red "Anime" on the left). The image files are stored as base64
-  // text (logo_header.webp.b64 / logo_splash.webp.b64) and decoded into
-  // res/drawable by app/build.gradle.kts at configuration time.
-  // showWordmark is kept for API compatibility: the image always contains
-  // the wordmark, so the flag no longer changes the output.
-  val headerPainter = painterResource(R.drawable.logo_header)
-  val headerAspect =
-    headerPainter.intrinsicSize.width / headerPainter.intrinsicSize.height
-  val splashPainter = painterResource(R.drawable.logo_splash)
-  val splashAspect =
-    splashPainter.intrinsicSize.width / splashPainter.intrinsicSize.height
-  val description = stringResource(R.string.app_name)
+  // 1.0.54: the logo is a TEXT wordmark now, not a baked image, so it
+  // follows the active theme: the two words take the theme's primary
+  // and secondary colours, and the theme's display face (Lalezar for
+  // Royal / Emerald Cinema / Manga, ExtraBold for Crimson / Neon /
+  // Glass, the user's picked font otherwise) — all read from the
+  // MaterialTheme typography + colour scheme, so switching the theme
+  // in Settings repaints the logo with no restart, like every other
+  // themed component. In Blend (the user's favourite theme) the
+  // colours are exactly the old ones — primary is EmeraldGreen and
+  // secondary is CrimsonRed — so the Blend logo looks the same as
+  // before. Gold-line themes (Blend / Gold / Emerald Cinema / Royal)
+  // get the same gold rule the section headers use
+  // (LocalMehrColors.goldAccent). The baked logo_header/logo_splash
+  // images are no longer used; their base64 decode in
+  // app/build.gradle.kts is left untouched.
+  // showWordmark is kept for API compatibility: the wordmark IS the
+  // logo now, so the flag no longer changes the output.
+  val themeStyle = LocalMehrThemeStyle.current
+  val mehrColors = LocalMehrColors.current
+  val colorScheme = MaterialTheme.colorScheme
+  val wordStyle =
+    MaterialTheme.typography.displayMedium.copy(
+      fontSize = size.wordmarkFontSize,
+      lineHeight = (size.wordmarkFontSize.value * 1.15f).sp,
+    )
 
-  when (size) {
-    MehrAnimeLogoSize.SMALL -> {
-      Image(
-        painter = headerPainter,
-        contentDescription = description,
-        contentScale = ContentScale.Fit,
-        modifier =
-          modifier
-            .height(40.dp)
-            .aspectRatio(headerAspect)
-            .clip(RoundedCornerShape(size.cornerRadius))
-            .testTag("mehr_anime_logo_small"),
+  Column(
+    modifier = modifier.testTag("mehr_anime_logo_${size.name.lowercase()}"),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      // RTL: the first child sits on the right — green "Mehr" on the
+      // right, red "Anime" on the left, exactly like the old image.
+      Text(
+        text = "مهر",
+        style = wordStyle,
+        color = colorScheme.primary,
+      )
+      Text(
+        text = "انیمه",
+        style = wordStyle,
+        color = colorScheme.secondary,
       )
     }
-    MehrAnimeLogoSize.MEDIUM -> {
-      Image(
-        painter = headerPainter,
-        contentDescription = description,
-        contentScale = ContentScale.Fit,
+    if (themeStyle.goldLine) {
+      Box(
         modifier =
-          modifier
-            .height(56.dp)
-            .aspectRatio(headerAspect)
-            .clip(RoundedCornerShape(size.cornerRadius))
-            .testTag("mehr_anime_logo_medium"),
-      )
-    }
-    MehrAnimeLogoSize.LARGE -> {
-      Image(
-        painter = splashPainter,
-        contentDescription = description,
-        contentScale = ContentScale.Fit,
-        modifier =
-          modifier
-            .width(280.dp)
-            .aspectRatio(splashAspect)
-            .clip(RoundedCornerShape(size.cornerRadius))
-            .testTag("mehr_anime_logo_large"),
+          Modifier
+            .fillMaxWidth()
+            .padding(top = 3.dp)
+            .height(2.dp)
+            .clip(RoundedCornerShape(100.dp))
+            .background(mehrColors.goldAccent),
       )
     }
   }
