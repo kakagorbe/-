@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.remote.adult.AdultPasswordStore
+import com.example.data.remote.adult.PasswordCheckOutcome
 import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.common.VpnDetector
@@ -356,18 +357,35 @@ class HomeViewModel(
    * ([AdultPasswordStore.verify]). A correct password closes the
    * dialog and loads the lists; a wrong one keeps the dialog open
    * with the error shown. Ignored when no dialog is showing.
+   *
+   * 1.0.53: a subscription key is accepted too
+   * ([AdultPasswordStore.verifyPasswordOrSubscription]) — fixed
+   * first, then the Worker. A valid subscription unlocks exactly
+   * like the fixed password; an invalid/expired key shows the
+   * Worker's exact error text; no answer from the Worker shows the
+   * unreachable error and never unlocks.
    */
   fun onAdultsPasswordEntered(password: String) {
     if (!_uiState.value.showAdultsPasswordDialog) return
     viewModelScope.launch {
-      val ok = runCatching { adultPasswordStore?.verify(password) }.getOrNull() == true
-      if (ok) {
-        _uiState.update {
-          it.copy(showAdultsPasswordDialog = false, adultsPasswordError = null)
+      when (adultPasswordStore?.verifyPasswordOrSubscription(password)) {
+        PasswordCheckOutcome.OK -> {
+          _uiState.update {
+            it.copy(showAdultsPasswordDialog = false, adultsPasswordError = null)
+          }
+          loadAdultsFeeds()
         }
-        loadAdultsFeeds()
-      } else {
-        _uiState.update { it.copy(adultsPasswordError = AdultsPasswordError.WRONG) }
+        PasswordCheckOutcome.WRONG, null -> {
+          _uiState.update { it.copy(adultsPasswordError = AdultsPasswordError.WRONG) }
+        }
+        PasswordCheckOutcome.SUBSCRIPTION_INVALID -> {
+          _uiState.update {
+            it.copy(adultsPasswordError = AdultsPasswordError.SUBSCRIPTION_INVALID)
+          }
+        }
+        PasswordCheckOutcome.UNREACHABLE -> {
+          _uiState.update { it.copy(adultsPasswordError = AdultsPasswordError.UNREACHABLE) }
+        }
       }
     }
   }
