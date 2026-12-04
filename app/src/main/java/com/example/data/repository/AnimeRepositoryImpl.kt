@@ -135,6 +135,9 @@ class AnimeRepositoryImpl(
         hentaigasm = hentaigasmApiClient,
         hentaiPlay = hentaiPlayApiClient,
         sexVideo = sexVideoResolver,
+        // 1.0.59: the hentai fallback registry persists here (same
+        // cache dir as the sex-video registry).
+        registryDir = streamingCacheDir,
       )
     }
   }
@@ -832,6 +835,14 @@ class AnimeRepositoryImpl(
     return resolver.searchCatalog(query = query, genres = genres)
   }
 
+  override suspend fun searchHentaiFallbacks(
+    query: String,
+    hanimeResults: List<Anime>,
+  ): List<Anime> {
+    val resolver = adultResolver ?: return emptyList()
+    return resolver.searchFallbackRows(query = query, hanimeResults = hanimeResults)
+  }
+
   override suspend fun getAnimeDetails(
     animeId: Int,
     forceRefresh: Boolean,
@@ -848,6 +859,11 @@ class AnimeRepositoryImpl(
         )
       SourceIds.SourceKind.BOLBOL_JAN -> bolbolDetails(animeId)
       SourceIds.SourceKind.HANIME ->
+        adultResolver?.fetchDetails(animeId)
+          ?: NetworkResult.Error(NetworkFailure.NotFound())
+      // 1.0.59: a hentai fallback id (minted by the multi-source
+      // search) opens from the fallback registry, same resolver.
+      SourceIds.SourceKind.HENTAI_FALLBACK ->
         adultResolver?.fetchDetails(animeId)
           ?: NetworkResult.Error(NetworkFailure.NotFound())
       SourceIds.SourceKind.SEXVIDEO ->
@@ -884,6 +900,7 @@ class AnimeRepositoryImpl(
     // titles must never be searched as normal anime.
     if (
       SourceIds.kindOf(animeId) == SourceIds.SourceKind.HANIME ||
+        SourceIds.kindOf(animeId) == SourceIds.SourceKind.HENTAI_FALLBACK ||
         SourceIds.kindOf(animeId) == SourceIds.SourceKind.SEXVIDEO
     ) {
       return NetworkResult.Success(emptyList())
@@ -975,6 +992,7 @@ class AnimeRepositoryImpl(
   override suspend fun getSimilarAnime(animeId: Int): NetworkResult<List<Anime>> {
     if (
       SourceIds.kindOf(animeId) == SourceIds.SourceKind.HANIME ||
+        SourceIds.kindOf(animeId) == SourceIds.SourceKind.HENTAI_FALLBACK ||
         SourceIds.kindOf(animeId) == SourceIds.SourceKind.SEXVIDEO
     ) {
       return NetworkResult.Success(emptyList())
@@ -1736,6 +1754,7 @@ class AnimeRepositoryImpl(
     val result: NetworkResult<ResolvedStreamsResult> =
       if (
         SourceIds.kindOf(anime.id) == SourceIds.SourceKind.HANIME ||
+          SourceIds.kindOf(anime.id) == SourceIds.SourceKind.HENTAI_FALLBACK ||
           SourceIds.kindOf(anime.id) == SourceIds.SourceKind.SEXVIDEO
       ) {
         // 1.0.22: forward the player's exclusion — the adult branch used
