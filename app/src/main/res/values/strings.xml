@@ -296,6 +296,15 @@
     <string name="settings_crash_log_empty">هنوز گزارش کرشی ثبت نشده است</string>
     <string name="settings_crash_log_enabled_title">ثبت گزارش کرش</string>
     <string name="settings_crash_log_enabled_subtitle">فقط برای عیب‌یابی روشن کنید — بعد از کرش، گزارش تو دانلودها ساخته می‌شود</string>
+    <!-- 1.0.46: diagnostics log (proxy / images / feeds) -->
+    <string name="settings_diag_log_enabled_title">ثبت لاگ تشخیص</string>
+    <string name="settings_diag_log_enabled_subtitle">فقط برای عیب‌یابی روشن کنید — پروکسی، عکس‌ها و فهرست‌ها ثبت می‌شوند</string>
+    <string name="settings_diag_log_save_title">ذخیره لاگ تشخیص</string>
+    <string name="settings_diag_log_save_subtitle">ذخیره لاگ ثبت‌شده در دانلودها</string>
+    <string name="settings_diag_log_title">ارسال لاگ تشخیص</string>
+    <string name="settings_diag_log_subtitle">ارسال فایل آخرین لاگ تشخیص برای بررسی علت</string>
+    <string name="settings_diag_log_saved">لاگ تشخیص ذخیره شد: %1$s</string>
+    <string name="settings_diag_log_empty">هنوز لاگی ثبت نشده است</string>
 
     <!-- Phase 9 Library Screen -->
     <string name="library_title">کتابخانه من</string>
