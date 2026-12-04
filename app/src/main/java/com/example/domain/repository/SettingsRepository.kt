@@ -53,6 +53,20 @@ interface SettingsRepository {
 
   suspend fun updateSubtitleBackground(backgroundName: String)
 
+  // 1.0.60: the subtitle style fields that lived in the player-local
+  // store — now in the shared store, one store for the player panel
+  // and the Settings popup.
+  suspend fun updateSubtitleFontFamily(fontFamilyName: String)
+
+  suspend fun updateSubtitleBold(bold: Boolean)
+
+  suspend fun updateSubtitleVerticalPosition(positionName: String)
+
+  suspend fun updateSubtitleOffsetMs(offsetMs: Long)
+
+  // 1.0.60: longest one cue stays on screen (overlap fix), 2..8 s.
+  suspend fun updateSubtitleMaxLineMs(maxLineMs: Long)
+
   // 1.0.18: where finished downloads are placed (private by default).
   suspend fun updateDownloadLocation(location: DownloadLocation)
 
