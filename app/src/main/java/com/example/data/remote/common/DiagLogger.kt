@@ -277,7 +277,7 @@ object DiagLogger {
  */
 class DiagImageNetworkInterceptor : Interceptor {
   override fun intercept(chain: Interceptor.Chain): Response {
-    val request = chain.request
+    val request = chain.request()
     val (host, path) = DiagLogger.hostPath(request.url.toString())
     val startMs = System.currentTimeMillis()
     return try {
@@ -318,7 +318,7 @@ class DiagAdultNetworkInterceptor : Interceptor {
     setOf(".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".svg", ".ico")
 
   override fun intercept(chain: Interceptor.Chain): Response {
-    val request = chain.request
+    val request = chain.request()
     val host = request.url.host
     if (!AdultProxyHosts.isAdultHost(host)) return chain.proceed(request)
     if (imageExtensions.any { request.url.encodedPath.lowercase().endsWith(it) }) {
