@@ -60,6 +60,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -91,10 +92,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.CrashLogger
 import com.example.R
+import com.example.data.remote.common.AdultProxyConfigHolder
 import com.example.data.remote.common.ConnectivityProbe
 import com.example.data.remote.common.ConnectivityProbeResult
 import com.example.data.remote.common.ProbeErrorKind
 import com.example.data.remote.common.ProxyEndpoint
+import com.example.data.remote.common.VpnDetector
 import com.example.data.remote.common.ZeusProxyList
 import com.example.domain.model.AppAudioLanguage
 import com.example.domain.model.AppFontStyle
@@ -137,6 +140,10 @@ fun SettingsScreen(
   val isLoadingBackupList by viewModel.isLoadingBackupList.collectAsStateWithLifecycle()
   val backupListError by viewModel.backupListError.collectAsStateWithLifecycle()
   val proxyTestState by viewModel.proxyTestState.collectAsStateWithLifecycle()
+  // 1.0.45: single-proxy test + live proxy status (IP country + bypass).
+  val singleProxyTestState by viewModel.singleProxyTestState.collectAsStateWithLifecycle()
+  val proxyBypassActive by AdultProxyConfigHolder.bypassActiveFlow.collectAsStateWithLifecycle()
+  val ipCountryCode by VpnDetector.countryCodeFlow.collectAsStateWithLifecycle()
   var countryMenuExpanded by remember { mutableStateOf(false) }
   val toastState = rememberMehrToastState()
   var activeLegalDialog by remember { mutableStateOf<SettingsLegalDialog?>(null) }
@@ -147,6 +154,7 @@ fun SettingsScreen(
   val context = LocalContext.current
   val folderSavedMsg = stringResource(R.string.settings_download_location_folder_saved)
   val folderFailedMsg = stringResource(R.string.settings_download_location_folder_failed)
+  val proxyAddressSavedMsg = stringResource(R.string.settings_adult_proxy_address_saved)
   val crashLogEmptyMsg = stringResource(R.string.settings_crash_log_empty)
   // 1.0.31: crash-logger toggle (default OFF) — read synchronously;
   // the flag lives in CrashLogger's SharedPreferences.
@@ -168,6 +176,9 @@ fun SettingsScreen(
     }
     proxyAddressInvalid = false
     viewModel.setAdultProxyAddress(proxyAddressText.trim())
+    // 1.0.45: confirm the save — the old silent save (keyboard Done
+    // only) left the user guessing whether the address stuck.
+    toastState.show(proxyAddressSavedMsg)
   }
 
   // 1.0.18: system folder picker for a custom download location. The
@@ -608,8 +619,9 @@ fun SettingsScreen(
 
       // 3c. Adult proxy (1.0.41): in-app proxy for the Adults section
       // ONLY — normal anime stays direct. Toggle + editable address
-      // (host:port); Done saves only a parsable address, an invalid one
-      // shows an inline error and is never saved.
+      // (host:port); the Save button (or keyboard Done) saves only a
+      // parsable address, an invalid one shows an inline error and
+      // is never saved.
       item(key = "section_adult_proxy") {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           HomeSectionHeader(
@@ -646,6 +658,32 @@ fun SettingsScreen(
 
               SettingsGroupDivider()
 
+              // 1.0.45: live proxy status — which IP country the
+              // detector sees and whether the in-app proxy is
+              // actually in use right now, so a "VPN on but proxy
+              // still active" state is visible at a glance instead
+              // of guessable only from black posters.
+              val ipCode = ipCountryCode
+              Text(
+                text =
+                  when {
+                    !settings.adultProxyEnabled ->
+                      stringResource(R.string.settings_proxy_status_off)
+                    proxyBypassActive ->
+                      stringResource(
+                        R.string.settings_proxy_status_bypass,
+                        ipCode ?: "?",
+                      )
+                    ipCode != null ->
+                      stringResource(R.string.settings_proxy_status_on, ipCode)
+                    else -> stringResource(R.string.settings_proxy_status_unknown)
+                  },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+
+              SettingsGroupDivider()
+
               OutlinedTextField(
                 value = proxyAddressText,
                 onValueChange = {
@@ -677,6 +715,71 @@ fun SettingsScreen(
                     onDone = { saveProxyAddress() },
                   ),
               )
+
+              // 1.0.45: explicit Save button — the address used to
+              // save ONLY on keyboard Done, so typing it and leaving
+              // the page lost the draft (the field reset to the old
+              // saved value). The button saves the draft as typed,
+              // and the "saved" note shows when the field matches
+              // the saved address.
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Button(
+                  onClick = { saveProxyAddress() },
+                  modifier = Modifier.testTag("settings_save_adult_proxy"),
+                ) {
+                  Text(text = stringResource(R.string.settings_adult_proxy_save_button))
+                }
+                if (proxyAddressText.trim() == settings.adultProxyAddress) {
+                  Text(
+                    text = stringResource(R.string.settings_adult_proxy_saved),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                  )
+                }
+              }
+
+              // 1.0.45: test THIS proxy — the address as typed (even
+              // unsaved), with a real request through it. Reports
+              // working + ms, or failed. Separate result state from
+              // the best-proxy test below, so the two never overwrite
+              // each other's line.
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                OutlinedButton(
+                  onClick = { viewModel.runSingleProxyTest(proxyAddressText) },
+                  enabled =
+                    singleProxyTestState !is SettingsViewModel.ProxyTestUiState.Testing,
+                  modifier = Modifier.testTag("settings_test_single_proxy"),
+                ) {
+                  Text(text = stringResource(R.string.settings_proxy_test_single_button))
+                }
+                if (singleProxyTestState is SettingsViewModel.ProxyTestUiState.Testing) {
+                  CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                  Text(
+                    text = stringResource(R.string.settings_backup_testing),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+              val singleTestDone =
+                singleProxyTestState as? SettingsViewModel.ProxyTestUiState.Done
+              if (singleTestDone != null) {
+                Text(
+                  text = singleTestDone.message,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color =
+                    if (singleTestDone.success) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.error,
+                )
+              }
 
               SettingsGroupDivider()
 
