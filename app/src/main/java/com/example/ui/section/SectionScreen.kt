@@ -93,10 +93,16 @@ fun SectionScreen(
   // details page — the same resume hook HomeScreen uses for
   // refreshOnReturn. refreshThumbs is a no-op for non-adults kinds
   // and when nothing is missing, and it never refetches.
+  // 1.0.52: same hook, drop videos proven dead on a details page —
+  // refreshDeadVideos filters the already-loaded page against the
+  // dead set (local only, no refetch, no scroll reset).
   val lifecycleOwner = LocalLifecycleOwner.current
   DisposableEffect(lifecycleOwner) {
     val observer = LifecycleEventObserver { _, event ->
-      if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshThumbs()
+      if (event == Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshThumbs()
+        viewModel.refreshDeadVideos()
+      }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
