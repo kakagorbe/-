@@ -640,6 +640,8 @@
     <string name="adults_password_title_enter">رمز وارد کنید</string>
     <string name="adults_password_hint">رمز عبور</string>
     <string name="adults_password_wrong">رمز اشتباه است</string>
+    <string name="adults_password_subscription_invalid">مشکل در اشتراک دارید، شاید تمام شده یا ساخته نشده، به ادمین مراجعه کنید</string>
+    <string name="adults_password_unreachable">اینترنت نیست یا پنل در دسترس نیست</string>
     <string name="adults_password_dont_know">رمز رو بلد نیستم</string>
     <string name="adults_newest">تازه‌ترین‌ها</string>
     <string name="adults_password_confirm">تأیید</string>
