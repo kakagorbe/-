@@ -68,6 +68,12 @@ import kotlinx.coroutines.coroutineScope
  * first). Last because the single file is ~1.1 GB: a title present
  * on an earlier source should prefer the lighter stream.
  *
+ * 1.0.57: one more fallback appends before Oppai: Hentaigasm (one
+ * direct MP4 per episode, no quality ladder, ~118 MB — far lighter
+ * than Oppai's ~1.1 GB WebM, so it sits before it; subtitles are
+ * burned in, downloads work). The chain is now Hanime ->
+ * WatchHentai -> HentaiMama -> HStream -> Hentaigasm -> Oppai.
+ *
  * 1.0.28: two compounding bugs fixed. (A) The Hanime primary path
  * was dead for every title — its WASM signer loaded a hardcoded
  * `vendor.js` that now 404s, burning a 15 s poll per failed play;
@@ -127,6 +133,10 @@ class AdultResolver(
   // above). Same nullable-optional pattern: without it the chain
   // simply skips that source.
   private val oppaiStream: OppaiStreamApiClient? = null,
+  // 1.0.57: Hentaigasm, before Oppai in the chain (see the chain
+  // note above). Same nullable-optional pattern: without it the
+  // chain simply skips that source.
+  private val hentaigasm: HentaigasmApiClient? = null,
   // 1.0.35: sex-video resolver (Pornhub -> RedTube -> Eporner ->
   // XVideos -> XNXX -> xHamster). Nullable like the others: without
   // it the sex-video functions return SourceUnavailable/NotFound.
@@ -670,7 +680,8 @@ class AdultResolver(
         StreamingSource.WATCHHENTAI in excludedSources &&
         StreamingSource.HENTAIMAMA in excludedSources &&
         StreamingSource.HSTREAM in excludedSources &&
-        StreamingSource.OPPAISTREAM in excludedSources
+        StreamingSource.OPPAISTREAM in excludedSources &&
+        StreamingSource.HENTAIGASM in excludedSources
       ) {
         return NetworkResult.Error(NetworkFailure.SourceUnavailable())
       }
@@ -705,6 +716,12 @@ class AdultResolver(
         if (StreamingSource.HSTREAM in excludedSources || hStream == null) null
         else tryHStream(anime, episodeNumber, excludedSources)
       if (hstreamFallback is NetworkResult.Success) return hstreamFallback
+      // 1.0.57: Hentaigasm, before Oppai. A null client (not
+      // provided) skips its source, exactly like an exclusion.
+      val hentaigasmFallback =
+        if (StreamingSource.HENTAIGASM in excludedSources || hentaigasm == null) null
+        else tryHentaigasm(anime, episodeNumber, excludedSources)
+      if (hentaigasmFallback is NetworkResult.Success) return hentaigasmFallback
       // 1.0.56: Oppai.stream, LAST in the chain. A null client (not
       // provided) skips its source, exactly like an exclusion.
       val oppaiFallback =
@@ -1223,6 +1240,115 @@ class AdultResolver(
                 add(StreamingSource.HENTAIMAMA)
               }
               add(StreamingSource.HSTREAM)
+            },
+        ),
+      )
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  /**
+   * Hentaigasm fallback (1.0.57), before Oppai in the chain. Same
+   * shape as [tryHStream]: search returns per-episode video pages
+   * directly (no series page): search -> best episode -> video
+   * page -> one direct MP4.
+   *
+   * One file only, no quality ladder and no resolution label — the
+   * link carries an empty quality label (the UI shows "unknown"),
+   * never an invented one. The file is light (~118 MB for the
+   * Bible Black probe) — that is why this source sits before Oppai
+   * (~1.1 GB WebM). Subtitles are burned in, so there is no
+   * separate subtitle to attach. Downloads ARE allowed: the MP4
+   * is a direct file.
+   *
+   * 1.0.24 identity rule, unchanged: the picked episode must PROVE
+   * it is the requested title ([TitleNormalizer.isDuplicate]) AND
+   * its own episode number must equal the requested one — otherwise
+   * this returns null and the caller shows the honest error instead
+   * of playing a different title.
+   */
+  private suspend fun tryHentaigasm(
+    anime: Anime,
+    episodeNumber: Int,
+    excludedSources: Set<StreamingSource> = emptySet(),
+  ): NetworkResult<ResolvedStreamsResult>? {
+    return try {
+      val client = hentaigasm ?: return null
+      // 1.0.28 (Fix 2): search by the stripped title (see
+      // [TitleNormalizer.stripTrailingNumber]); the trailing " 1" /
+      // " Season 1" yields zero candidates otherwise.
+      val searchTitle = TitleNormalizer.stripTrailingNumber(anime.displayTitle)
+      val episodes =
+        when (val result = client.searchEpisodes(searchTitle)) {
+          is NetworkResult.Error -> return null
+          is NetworkResult.Success -> result.data
+        }
+      if (episodes.isEmpty()) return null
+      val best =
+        episodes.maxByOrNull { TitleNormalizer.score(searchTitle, it.title) }
+          ?: return null
+      // 1.0.24: identity proof — the picked episode must PROVE it is
+      // the requested title: either direction scores at the streaming
+      // threshold (0.80, see TitleNormalizer.isDuplicate). A sequel
+      // or similar-named title must never be silently substituted.
+      if (!TitleNormalizer.isDuplicate(searchTitle, best.title)) return null
+      // 1.0.24: the requested episode number must actually be the
+      // picked episode's own number — never fall back to another
+      // episode of a (possibly different) series.
+      if (best.episodeNumber != episodeNumber) return null
+      val episodeLinks =
+        when (val result = client.fetchEpisodeLinks(best.url)) {
+          is NetworkResult.Error -> return null
+          is NetworkResult.Success -> result.data
+        }
+      val streamLinks =
+        listOf(
+          StreamLink(
+            url = episodeLinks.url,
+            // Single file, no label anywhere on the site — empty
+            // (the UI shows "unknown"), never an invented label.
+            qualityLabel = "",
+            isDirectHlsOrVideo = true,
+            audioType = StreamAudioType.PERSIAN_SUB,
+            source = StreamingSource.HENTAIGASM,
+            headers =
+              mapOf(
+                "Referer" to best.url,
+                "User-Agent" to CHROME_USER_AGENT,
+              ),
+            // 1.0.24: the served title is the picked episode's real
+            // title, so the player and the repository can verify
+            // what was actually served instead of trusting the
+            // request.
+            matchedTitle = best.title,
+            downloadUrl = episodeLinks.url,
+            // Subtitles are burned in — no separate subtitle file.
+            subtitleUrl = null,
+            audioLanguage = null,
+          ),
+        )
+      NetworkResult.Success(
+        ResolvedStreamsResult(
+          links = streamLinks,
+          activeSource = StreamingSource.HENTAIGASM,
+          attemptedSources =
+            buildList {
+              if (StreamingSource.HANIME !in excludedSources) {
+                add(StreamingSource.HANIME)
+              }
+              if (StreamingSource.WATCHHENTAI !in excludedSources) {
+                add(StreamingSource.WATCHHENTAI)
+              }
+              if (StreamingSource.HENTAIMAMA !in excludedSources) {
+                add(StreamingSource.HENTAIMAMA)
+              }
+              if (StreamingSource.HSTREAM !in excludedSources) {
+                add(StreamingSource.HSTREAM)
+              }
+              add(StreamingSource.HENTAIGASM)
             },
         ),
       )
