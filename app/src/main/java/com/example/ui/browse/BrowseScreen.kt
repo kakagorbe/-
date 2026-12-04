@@ -41,8 +41,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.ViewList
@@ -252,46 +254,26 @@ fun BrowseScreen(
       modifier = Modifier.padding(bottom = 8.dp),
     )
 
-    // Genre Quick Filter Row — multi-select: several genres at once, tap
-    // again to deselect, "All" clears the selection. Every toggle reloads
-    // the list (BrowseViewModel.toggleGenre).
-    // 1.0.5 (group F): the method reference is now a lambda on purpose —
+    // 1.0.63: genre + country moved INTO the panel (Amin's call) —
+    // only sort + status stay on top. The panel scrolls internally,
+    // so its bottom (excluded genres) is always reachable.
+    // 1.0.5 (group F): the toggleGenre lambda is on purpose —
     // `viewModel::toggleGenre` has a second (defaulted) parameter and
     // relying on the reference adapting to a 1-arg function type is a
     // needlessly uncertain compile point (known since 1.0.2).
-    HomeGenreChipsRow(
-      genres = uiState.availableGenres,
-      selectedGenres = uiState.selectedGenres,
-      onToggleGenre = { viewModel.toggleGenre(it) },
-      modifier = Modifier.padding(bottom = 10.dp),
-    )
-
-    // 1.0.15: country filter row — multi-select since 1.0.32, below
-    // the genre row. Hidden until the source list lands (empty = no
-    // row, no stale chips); the "All" chip is rendered by the row
-    // itself. The mode row (include / "except these countries")
-    // appears once at least one country is picked.
-    if (uiState.availableCountries.isNotEmpty()) {
-      BrowseCountryChipsRow(
-        countries = uiState.availableCountries,
-        selectedCountries = uiState.selectedCountries,
-        countryExclude = uiState.countryExclude,
-        onToggleCountry = viewModel::toggleCountry,
-        onSetCountryExclude = viewModel::setCountryExclude,
-        modifier = Modifier.padding(bottom = 10.dp),
-      )
-    }
-
-    // 1.0.5 (group F): full browse filters panel — same glass-panel
-    // pattern as the search advanced-filters panel: year and excluded
-    // genres, with a reset. 1.0.10: format / season are gone (no source
-    // equivalent — see BrowseViewModel).
     BrowseFiltersPanel(
       visible = uiState.isFiltersExpanded,
       availableGenres = uiState.availableGenres,
+      selectedGenres = uiState.selectedGenres,
+      availableCountries = uiState.availableCountries,
+      selectedCountries = uiState.selectedCountries,
+      countryExclude = uiState.countryExclude,
       selectedYear = uiState.selectedYear,
       excludedGenres = uiState.excludedGenres,
       activeFilterCount = uiState.activeBrowseFilterCount,
+      onToggleGenre = { viewModel.toggleGenre(it) },
+      onToggleCountry = viewModel::toggleCountry,
+      onSetCountryExclude = viewModel::setCountryExclude,
       onSelectYear = viewModel::selectYear,
       onToggleExcludedGenre = { viewModel.toggleExcludedGenre(it) },
       onResetFilters = viewModel::resetBrowseFilters,
@@ -463,22 +445,42 @@ fun BrowseScreen(
 
 /**
  * 1.0.5 (group F) — full browse filters, laid out on the search
- * advanced-filters panel's pattern (same glass Surface, same pill rows):
- * year, and the excluded-genres row, which reuses the multi-select
- * genre chips — tapping "All" there clears the exclusion set. A genre
- * cannot be both included (genre row above) and excluded: excluding it
- * drops it from the included set and vice versa.
+ * advanced-filters panel's pattern (same glass Surface, same pill rows).
+ * 1.0.63: genre + country moved in from the top (Amin's call) — only
+ * sort + status stay on top. The panel scrolls internally (capped at
+ * [BROWSE_FILTERS_PANEL_MAX_HEIGHT]) so its bottom is always
+ * reachable: before 1.0.63 the panel was a plain Column in the
+ * screen's fixed Column and its bottom (excluded genres) clipped
+ * below the screen with nothing to scroll. The excluded-genres row
+ * is a wrapping FlowRow with a hint now — it was a single horizontal
+ * LazyRow, so the options were invisible without sideways scrolling
+ * and the section read as empty. A genre cannot be both included
+ * and excluded: excluding it drops it from the included set and
+ * vice versa.
  * 1.0.10: format / season rows are gone — the sources have no
  * equivalent for them, so they are not offered (not faked).
  */
+
+/** 1.0.63: max height of the panel's scrollable content — the panel
+ *  sits above the results list, so it must not eat the whole screen;
+ *  everything below the cap is reached by scrolling inside the panel. */
+private val BROWSE_FILTERS_PANEL_MAX_HEIGHT = 320.dp
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BrowseFiltersPanel(
   visible: Boolean,
   availableGenres: List<AnimeGenreOption>,
+  selectedGenres: Set<AnimeGenreOption>,
+  availableCountries: List<AnimeCountryOption>,
+  selectedCountries: Set<AnimeCountryOption>,
+  countryExclude: Boolean,
   selectedYear: Int?,
   excludedGenres: Set<AnimeGenreOption>,
   activeFilterCount: Int,
+  onToggleGenre: (AnimeGenreOption) -> Unit,
+  onToggleCountry: (AnimeCountryOption?) -> Unit,
+  onSetCountryExclude: (Boolean) -> Unit,
   onSelectYear: (Int?) -> Unit,
   onToggleExcludedGenre: (AnimeGenreOption) -> Unit,
   onResetFilters: () -> Unit,
@@ -503,8 +505,16 @@ private fun BrowseFiltersPanel(
       color = mehrColors.glassSurface,
       border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.45f)),
     ) {
+      // 1.0.63: the panel scrolls internally, capped at
+      // BROWSE_FILTERS_PANEL_MAX_HEIGHT — heightIn goes BEFORE
+      // verticalScroll (1.0.61 lesson: the other order caps the
+      // measured content and the scroll range is zero).
       Column(
-        modifier = Modifier.fillMaxWidth().padding(14.dp),
+        modifier =
+          Modifier.fillMaxWidth()
+            .heightIn(max = BROWSE_FILTERS_PANEL_MAX_HEIGHT)
+            .verticalScroll(rememberScrollState())
+            .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         Row(
@@ -528,6 +538,39 @@ private fun BrowseFiltersPanel(
                 color = MaterialTheme.colorScheme.primary,
               )
             }
+          }
+        }
+
+        // 1.0.63: genre moved in from the top (Amin's call).
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = stringResource(R.string.search_filter_genre),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          HomeGenreChipsRow(
+            genres = availableGenres,
+            selectedGenres = selectedGenres,
+            onToggleGenre = onToggleGenre,
+            modifier = Modifier.testTag("browse_panel_genre_row"),
+          )
+        }
+
+        // 1.0.63: country moved in from the top (Amin's call).
+        if (availableCountries.isNotEmpty()) {
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+              text = stringResource(R.string.search_filter_country),
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            BrowseCountryChipsRow(
+              countries = availableCountries,
+              selectedCountries = selectedCountries,
+              countryExclude = countryExclude,
+              onToggleCountry = onToggleCountry,
+              onSetCountryExclude = onSetCountryExclude,
+            )
           }
         }
 
@@ -559,19 +602,37 @@ private fun BrowseFiltersPanel(
           }
         }
 
-        // Excluded Genres Row
+        // 1.0.63: excluded genres as a wrapping FlowRow with a hint —
+        // it was a single horizontal LazyRow, so the options were
+        // invisible without sideways scrolling and the section read
+        // as empty. "All" (genreName == null) means no exclusions.
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Text(
             text = stringResource(R.string.browse_filter_excluded_genres),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
-          HomeGenreChipsRow(
-            genres = availableGenres,
-            selectedGenres = excludedGenres,
-            onToggleGenre = onToggleExcludedGenre,
-            modifier = Modifier.testTag("browse_excluded_genres_row"),
+          Text(
+            text = stringResource(R.string.browse_filter_excluded_genres_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().testTag("browse_excluded_genres_row"),
+          ) {
+            availableGenres.forEach { genre ->
+              val isAll = genre.genreName == null
+              BrowseFilterPill(
+                label = genre.customLabel
+                  ?: genre.labelRes?.let { stringResource(it) }.orEmpty(),
+                selected = if (isAll) excludedGenres.isEmpty() else genre in excludedGenres,
+                onClick = { onToggleExcludedGenre(genre) },
+                testTag = "browse_excluded_genre_${genre.genreName ?: "all"}",
+              )
+            }
+          }
         }
       }
     }
