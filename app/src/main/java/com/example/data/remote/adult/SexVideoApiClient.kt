@@ -1,5 +1,6 @@
 package com.example.data.remote.adult
 
+import com.example.data.remote.common.DiagLogger
 import com.example.data.remote.common.HttpStatusException
 import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
@@ -287,16 +288,34 @@ class SexVideoApiClient(
         coroutineScope {
           activeSources.map { source ->
             async {
+              // 1.0.46: log the per-source outcome (never the query).
+              val searchStartMs = System.currentTimeMillis()
               try {
                 // 1.0.43: per-source cap (see SOURCE_TIMEOUT_MS) — a
                 // slow source drops out instead of holding the
                 // whole search hostage.
-                withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                val result = withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
                   searchOneSource(source, trimmedQuery, genreList, countries, page)
-                } ?: emptyList()
+                }
+                if (result == null) {
+                  DiagLogger.log("SEARCH", "source=${source.name} result=TIMEOUT ms=$SOURCE_TIMEOUT_MS")
+                  emptyList()
+                } else {
+                  DiagLogger.log(
+                    "SEARCH",
+                    "source=${source.name} result=OK n=${result.size} " +
+                      "ms=${System.currentTimeMillis() - searchStartMs}",
+                  )
+                  result
+                }
               } catch (e: CancellationException) {
                 throw e
-              } catch (_: Exception) {
+              } catch (e: Exception) {
+                DiagLogger.log(
+                  "SEARCH",
+                  "source=${source.name} result=FAIL err=${e::class.simpleName} " +
+                    "ms=${System.currentTimeMillis() - searchStartMs}",
+                )
                 emptyList()
               }
             }
@@ -329,14 +348,38 @@ class SexVideoApiClient(
    * instead of holding awaitAll hostage. Only coroutine
    * cancellation propagates; every other failure is an empty list.
    */
+  /**
+   * 1.0.46: [source] labels the caller for the diagnostics log — a
+   * capped-out or failed source used to vanish silently as an empty
+   * list, which is exactly how a home row disappeared with no
+   * trace. The log line says which source, how many items, how long
+   * it took, and why it failed (timeout / exception class).
+   */
   private suspend fun cappedFeedFetch(
+    source: String,
     fetch: suspend () -> List<SexVideoItem>,
   ): List<SexVideoItem> {
+    val startMs = System.currentTimeMillis()
     return try {
-      withTimeoutOrNull(SOURCE_TIMEOUT_MS) { fetch() } ?: emptyList()
+      val result = withTimeoutOrNull(SOURCE_TIMEOUT_MS) { fetch() }
+      if (result == null) {
+        DiagLogger.log("FEED", "source=$source result=TIMEOUT ms=$SOURCE_TIMEOUT_MS")
+        emptyList()
+      } else {
+        DiagLogger.log(
+          "FEED",
+          "source=$source result=OK n=${result.size} ms=${System.currentTimeMillis() - startMs}",
+        )
+        result
+      }
     } catch (e: CancellationException) {
       throw e
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+      DiagLogger.log(
+        "FEED",
+        "source=$source result=FAIL err=${e::class.simpleName} " +
+          "ms=${System.currentTimeMillis() - startMs}",
+      )
       emptyList()
     }
   }
@@ -355,17 +398,17 @@ class SexVideoApiClient(
       // and shared by the trending + newest derivations below.
       val (phMostViewed, phNewest, redTube, eporner, hqTop, hqNew, fpvMostPopular, fpvLatest, fpvBrazzers, xVideosNew, xHamsterNewest) =
         coroutineScope {
-          val phMv = async { cappedFeedFetch { pornhubFeed(orderingMostViewed = true) } }
-          val phNew = async { cappedFeedFetch { pornhubFeed(orderingMostViewed = false) } }
-          val rt = async { cappedFeedFetch { redTubeFeed() } }
-          val ep = async { cappedFeedFetch { epornerFeed() } }
-          val hqT = async { cappedFeedFetch { hqpornerTop() } }
-          val hqN = async { cappedFeedFetch { hqpornerNewest() } }
-          val fpvMp = async { cappedFeedFetch { freePornVideosMostPopular() } }
-          val fpvLat = async { cappedFeedFetch { freePornVideosLatest() } }
-          val fpvBrz = async { cappedFeedFetch { freePornVideosBrazzers() } }
-          val xv = async { cappedFeedFetch { xVideosNew() } }
-          val xh = async { cappedFeedFetch { xHamsterNewest() } }
+          val phMv = async { cappedFeedFetch("PORNHUB-MV") { pornhubFeed(orderingMostViewed = true) } }
+          val phNew = async { cappedFeedFetch("PORNHUB-NEW") { pornhubFeed(orderingMostViewed = false) } }
+          val rt = async { cappedFeedFetch("REDTUBE") { redTubeFeed() } }
+          val ep = async { cappedFeedFetch("EPORNER") { epornerFeed() } }
+          val hqT = async { cappedFeedFetch("HQPORNER-TOP") { hqpornerTop() } }
+          val hqN = async { cappedFeedFetch("HQPORNER-NEW") { hqpornerNewest() } }
+          val fpvMp = async { cappedFeedFetch("FPV-POPULAR") { freePornVideosMostPopular() } }
+          val fpvLat = async { cappedFeedFetch("FPV-LATEST") { freePornVideosLatest() } }
+          val fpvBrz = async { cappedFeedFetch("FPV-BRAZZERS") { freePornVideosBrazzers() } }
+          val xv = async { cappedFeedFetch("XVIDEOS") { xVideosNew() } }
+          val xh = async { cappedFeedFetch("XHAMSTER") { xHamsterNewest() } }
           FeedPages(phMv.await(), phNew.await(), rt.await(), ep.await(), hqT.await(), hqN.await(), fpvMp.await(), fpvLat.await(), fpvBrz.await(), xv.await(), xh.await())
         }
       val trending =
@@ -425,22 +468,22 @@ class SexVideoApiClient(
           val jobs =
             if (trending) {
               listOf(
-                async { cappedFeedFetch { pornhubFeed(orderingMostViewed = true, page) } },
-                async { cappedFeedFetch { redTubeFeed(page) } },
-                async { cappedFeedFetch { epornerFeed(page) } },
-                async { cappedFeedFetch { hqpornerTop(page) } },
-                async { cappedFeedFetch { freePornVideosMostPopular(page) } },
-                async { cappedFeedFetch { xHamsterNewest(page) } },
+                async { cappedFeedFetch("PORNHUB-MV") { pornhubFeed(orderingMostViewed = true, page) } },
+                async { cappedFeedFetch("REDTUBE") { redTubeFeed(page) } },
+                async { cappedFeedFetch("EPORNER") { epornerFeed(page) } },
+                async { cappedFeedFetch("HQPORNER-TOP") { hqpornerTop(page) } },
+                async { cappedFeedFetch("FPV-POPULAR") { freePornVideosMostPopular(page) } },
+                async { cappedFeedFetch("XHAMSTER") { xHamsterNewest(page) } },
               )
             } else {
               listOf(
-                async { cappedFeedFetch { pornhubFeed(orderingMostViewed = false, page) } },
-                async { cappedFeedFetch { redTubeFeed(page) } },
-                async { cappedFeedFetch { epornerFeed(page) } },
-                async { cappedFeedFetch { hqpornerNewest(page) } },
-                async { cappedFeedFetch { freePornVideosLatest(page) } },
-                async { cappedFeedFetch { xVideosNew(page) } },
-                async { cappedFeedFetch { xHamsterNewest(page) } },
+                async { cappedFeedFetch("PORNHUB-NEW") { pornhubFeed(orderingMostViewed = false, page) } },
+                async { cappedFeedFetch("REDTUBE") { redTubeFeed(page) } },
+                async { cappedFeedFetch("EPORNER") { epornerFeed(page) } },
+                async { cappedFeedFetch("HQPORNER-NEW") { hqpornerNewest(page) } },
+                async { cappedFeedFetch("FPV-LATEST") { freePornVideosLatest(page) } },
+                async { cappedFeedFetch("XVIDEOS") { xVideosNew(page) } },
+                async { cappedFeedFetch("XHAMSTER") { xHamsterNewest(page) } },
               )
             }
           jobs.awaitAll()
