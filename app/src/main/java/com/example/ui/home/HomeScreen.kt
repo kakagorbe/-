@@ -68,6 +68,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.remote.common.VpnDetector
 import com.example.domain.model.Anime
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.ui.components.MehrLottieEmptyState
@@ -108,6 +109,11 @@ fun HomeScreen(
   modifier: Modifier = Modifier,
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  // 1.0.44: tiny IP-country flag in the top bar (null until the
+  // first successful detection — the bar shows nothing, never a
+  // wrong flag). Same detection as the 1.0.43 VPN bypass, no new
+  // network call.
+  val ipCountryCode by VpnDetector.countryCodeFlow.collectAsStateWithLifecycle()
   val trendingTitle = stringResource(R.string.section_trending)
   val latestTitle = stringResource(R.string.section_latest_episodes)
   val topRatedTitle = stringResource(R.string.section_top_rated)
@@ -199,6 +205,7 @@ fun HomeScreen(
       ambientColorHex = activeHero?.accentColorHex,
       dominantColor = paletteDominantColor,
       scrollFraction = scrollFraction,
+      countryCode = ipCountryCode,
       onSearchClick = { onNavigateToSearch(SearchPreset.TRENDING, "", "") },
       onSettingsClick = onNavigateToSettings,
     )
