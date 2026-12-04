@@ -345,6 +345,17 @@ class AdultResolver(
     }
   }
 
+  /** 1.0.48: details-page-only poster borrow (see [SexVideoResolver.borrowPoster]). */
+  suspend fun borrowSexVideoPoster(domainId: Int): String? {
+    return try {
+      sexVideo?.borrowPoster(domainId)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      null
+    }
+  }
+
   suspend fun fetchDetails(animeId: Int): NetworkResult<Anime> {
     return try {
       val rawId =
