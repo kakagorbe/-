@@ -62,15 +62,15 @@ class HomeViewModel(
         .collect { (continueList, watchlist) ->
           // 1.0.17: adult ids never appear in the normal home rows —
           // filter them out of continue-watching, the watchlist ids
-          // and (via buildNextUpItems) the next-up row.
-          val normalContinue =
-            continueList.filter {
-              SourceIds.kindOf(it.animeId) != SourceIds.SourceKind.HANIME
-            }
-          val normalWatchlist =
-            watchlist.filter {
-              SourceIds.kindOf(it.animeId) != SourceIds.SourceKind.HANIME
-            }
+          // and (via buildNextUpItems) the next-up row. 1.0.50: the
+          // 1.0.17 filter only named HANIME — SEXVIDEO (added 1.0.35)
+          // leaked through, and a sex video showed in Continue
+          // Watching on home (user's screenshot, 2026-12-04). Both
+          // adult kinds are excluded now; the progress data itself
+          // stays recorded (the Library reads it for the gated
+          // adults history), only this row filters it out.
+          val normalContinue = continueList.filter { !isAdultId(it.animeId) }
+          val normalWatchlist = watchlist.filter { !isAdultId(it.animeId) }
           // 1.0.5: watchlist rows carry the stored episode counts.
           // Only known counts are merged — a null count must never
           // erase a count learned from the feeds.
@@ -88,6 +88,16 @@ class HomeViewModel(
           }
         }
     }
+  }
+
+  /**
+   * 1.0.50: an adult anime id — either adult kind (HANIME hentai or
+   * SEXVIDEO film 18+). Used by the home-row filters above so adult
+   * titles never appear in the normal home rows.
+   */
+  private fun isAdultId(animeId: Int): Boolean {
+    val kind = SourceIds.kindOf(animeId)
+    return kind == SourceIds.SourceKind.HANIME || kind == SourceIds.SourceKind.SEXVIDEO
   }
 
   /**
