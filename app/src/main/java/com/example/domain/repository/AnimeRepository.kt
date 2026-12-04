@@ -254,6 +254,15 @@ interface AnimeRepository {
   suspend fun getSexVideoThumbs(domainIds: Collection<Int>): Map<Int, String>
 
   /**
+   * 1.0.52: the proven-dead sex-video ids among [domainIds], read from
+   * the 1.0.51 dead set — no network, no refetch. The home/section
+   * lists re-filter their already-loaded items against this when the
+   * user returns from a details page where a video was proven dead,
+   * so it vanishes without waiting for the next feed refresh.
+   */
+  suspend fun getDeadSexVideoIds(domainIds: Collection<Int>): Set<Int>
+
+  /**
    * 1.0.29: "مرتبط‌ها" — sequels, movies and spin-offs of one title,
    * from the same multi-source search that backs [searchAnime]
    * (Filmjoo + Animex + Bolbol Jan) over the CLEANED base title, on a
