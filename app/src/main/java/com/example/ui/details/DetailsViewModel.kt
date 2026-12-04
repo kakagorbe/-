@@ -707,6 +707,12 @@ class DetailsViewModel(
    */
   private fun isDownloadable(link: StreamLink): Boolean {
     if (link.source == StreamingSource.HSTREAM) return false
+    // 1.0.58 (Amin): Oppai.stream is streaming-only — a ~1.1 GB
+    // file per episode, downloads removed. The gate lives HERE,
+    // not in tryOppaiStream's downloadUrl: pickDownloadable falls
+    // back to link.url when downloadUrl is null, so a null there
+    // alone would still download the WebM.
+    if (link.source == StreamingSource.OPPAISTREAM) return false
     val effectiveUrl = link.downloadUrl?.takeIf { it.isNotBlank() } ?: link.url
     if (
       effectiveUrl.substringBefore('?').substringBefore('#')
