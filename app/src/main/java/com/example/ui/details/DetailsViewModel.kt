@@ -7,6 +7,7 @@ import com.example.R
 import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.streaming.ResolvedStreamsResult
+import com.example.data.remote.streaming.SourceIds
 import com.example.data.remote.streaming.StreamAudioType
 import com.example.data.remote.streaming.StreamLink
 import com.example.data.remote.streaming.StreamingSource
@@ -70,6 +71,7 @@ class DetailsViewModel(
   private var activeAnimeId: Int = initialAnimeId
   private var cachedSeasonTabs: List<SeasonTabOption> = emptyList()
   private var detailsJob: Job? = null
+  private var borrowPosterJob: Job? = null
   private var libraryObserverJob: Job? = null
   private var resolveStreamJob: Job? = null
 
@@ -88,6 +90,7 @@ class DetailsViewModel(
   fun loadAnimeDetails(animeId: Int = activeAnimeId, forceRefresh: Boolean = false) {
     activeAnimeId = animeId
     detailsJob?.cancel()
+    borrowPosterJob?.cancel()
     detailsJob =
       viewModelScope.launch {
         _uiState.value = DetailsUiState.Loading
@@ -204,6 +207,50 @@ class DetailsViewModel(
                 similarAnime = similar,
               )
             observeLibraryForAnime(anime.id)
+            maybeBorrowPoster(anime)
+          }
+        }
+      }
+  }
+
+  // 1.0.48: details-page-only poster borrow. The details already
+  // emitted above — this never delays them. Only for sex videos
+  // whose poster is missing (coverImageUrl null): ask the other
+  // sources for the same title (identity-proven, see the
+  // repository) and, if one answers with a valid thumb, update
+  // this screen's anime in place — the hero and the episode row
+  // pick the new URL up on the next recomposition. The borrowed
+  // thumb is also persisted by the resolver, so the next open
+  // shows it even if this screen is gone by then. A stale result
+  // (another anime opened meanwhile) is dropped by the id guard,
+  // and leaving the screen cancels the job via viewModelScope.
+  private fun maybeBorrowPoster(anime: Anime) {
+    borrowPosterJob?.cancel()
+    if (SourceIds.kindOf(anime.id) != SourceIds.SourceKind.SEXVIDEO) return
+    if (!anime.coverImageUrl.isNullOrBlank()) return
+    borrowPosterJob =
+      viewModelScope.launch {
+        val borrowed =
+          try {
+            animeRepository.borrowSexVideoPoster(anime.id)
+          } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            null
+          } ?: return@launch
+        _uiState.update { current ->
+          if (current is DetailsUiState.Success && current.anime.id == anime.id) {
+            current.copy(
+              anime =
+                current.anime.copy(
+                  coverImageUrl = borrowed,
+                  episodes =
+                    current.anime.episodes.map { episode ->
+                      episode.copy(thumbnailUrl = episode.thumbnailUrl ?: borrowed)
+                    },
+                ),
+            )
+          } else {
+            current
           }
         }
       }
