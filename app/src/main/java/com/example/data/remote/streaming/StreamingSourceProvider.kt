@@ -572,6 +572,12 @@ class StreamingFallbackResolver(
         StreamingSource.XNXX -> ADULT_PROBE_TIMEOUT_MS
         StreamingSource.XHAMSTER -> ADULT_PROBE_TIMEOUT_MS
         StreamingSource.FREEPORNVIDEOS -> ADULT_PROBE_TIMEOUT_MS
+        StreamingSource.HENTAIPLAY -> ADULT_PROBE_TIMEOUT_MS
+        StreamingSource.PORNTREX -> ADULT_PROBE_TIMEOUT_MS
+        StreamingSource.YOUJIZZ -> ADULT_PROBE_TIMEOUT_MS
+        StreamingSource.TUBE8 -> ADULT_PROBE_TIMEOUT_MS
+        StreamingSource.THUMBZILLA -> ADULT_PROBE_TIMEOUT_MS
+        StreamingSource.TNAFLIX -> ADULT_PROBE_TIMEOUT_MS
       }
 
     fun defaultProviders(
