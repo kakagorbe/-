@@ -3,6 +3,9 @@ package com.example.data.remote.common
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -35,6 +38,11 @@ import okhttp3.Request
  * never bypasses anything — and when auto-detection itself is
  * OFF ([AdultProxyConfigHolder.autoDetectVpn]), this object does
  * nothing and the bypass stays off (plain 1.0.41 behaviour).
+ *
+ * 1.0.44: the last known country code is also exposed on
+ * [countryCodeFlow] — the home top bar shows it as a tiny flag.
+ * A failed check keeps the previous code, so the flag never shows
+ * a wrong country.
  */
 object VpnDetector {
 
@@ -60,6 +68,19 @@ object VpnDetector {
   // Safe default: assume Iranian (proxy ON) until a check proves otherwise.
   @Volatile private var lastIranian: Boolean = true
 
+  /** Last known 2-letter IP country code (e.g. "IR"), null until the first successful check. */
+  @Volatile private var lastCountryCode: String? = null
+
+  private val _countryCodeFlow = MutableStateFlow<String?>(null)
+
+  /**
+   * 1.0.44: flow of the last known IP country code — the home top
+   * bar shows it as a tiny flag. Null until the first successful
+   * check; a failed check keeps the previous code, so the UI never
+   * shows a wrong flag and never flickers to nothing.
+   */
+  val countryCodeFlow: StateFlow<String?> = _countryCodeFlow.asStateFlow()
+
   /**
    * Re-checks the IP country when the cached answer is older than
    * [CACHE_TTL_MS] (or [force] is true) and applies the bypass.
@@ -70,14 +91,16 @@ object VpnDetector {
     if (!AdultProxyConfigHolder.autoDetectVpn) return
     val now = System.currentTimeMillis()
     if (!force && now - lastCheckAtMs < CACHE_TTL_MS) return
-    val iranian = detectIranianIp()
+    val countryCode = detectCountryCode()
     // A failed check keeps the previous answer (proxy ON on the very
     // first check) but still backs off for the TTL, so a dead
     // endpoint does not add a 3 s delay to every Adults entry.
     lastCheckAtMs = now
-    if (iranian == null) return
-    lastIranian = iranian
-    AdultProxyConfigHolder.updateBypass(!iranian)
+    if (countryCode == null) return
+    lastCountryCode = countryCode
+    _countryCodeFlow.value = countryCode
+    lastIranian = countryCode == "IR"
+    AdultProxyConfigHolder.updateBypass(!lastIranian)
   }
 
   /** Drops the cached answer — the next Adults entry re-checks. */
@@ -85,8 +108,8 @@ object VpnDetector {
     lastCheckAtMs = 0L
   }
 
-  /** True when the public IP looks Iranian, false when foreign, null on any failure. */
-  private suspend fun detectIranianIp(): Boolean? =
+  /** The public IP country code ("IR", "DE", …), null on any failure. */
+  private suspend fun detectCountryCode(): String? =
     withContext(Dispatchers.IO) {
       try {
         val request =
@@ -102,10 +125,10 @@ object VpnDetector {
               .firstOrNull { it.startsWith("loc=") }
               ?.removePrefix("loc=")
               ?.trim()
+              ?.uppercase()
           when {
             loc.isNullOrBlank() -> null
-            loc.equals("IR", ignoreCase = true) -> true
-            loc.length == 2 -> false
+            loc.length == 2 && loc.all { it in 'A'..'Z' } -> loc
             else -> null
           }
         }
