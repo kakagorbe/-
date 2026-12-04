@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.domain.model.Anime
@@ -84,6 +88,19 @@ fun SectionScreen(
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   var passwordError by remember { mutableStateOf<AdultsPasswordError?>(null) }
+
+  // 1.0.49 (Fix 1): on every return, pick up posters borrowed on a
+  // details page — the same resume hook HomeScreen uses for
+  // refreshOnReturn. refreshThumbs is a no-op for non-adults kinds
+  // and when nothing is missing, and it never refetches.
+  val lifecycleOwner = LocalLifecycleOwner.current
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshThumbs()
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
 
   if (uiState.isLocked) {
     AdultsPasswordDialog(
