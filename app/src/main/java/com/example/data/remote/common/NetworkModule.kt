@@ -3,6 +3,7 @@ package com.example.data.remote.common
 import java.net.ProxySelector
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 
 /**
@@ -55,6 +56,34 @@ object NetworkModule {
   }
 
   fun provideStreamingOkHttpClient(): OkHttpClient = streamingOkHttpClientInstance
+
+  /**
+   * 1.0.45: images get their OWN client, built from the shared one
+   * (same proxy selector + authenticator, so routing and the VPN
+   * bypass are unchanged). The shared client was starving them:
+   * ONE Dispatcher (5/host) served the feed fetches, the 4.5 MB
+   * Hanime catalog AND every poster at once, and the 60 s call
+   * timeout — which starts at enqueue, so queued requests burn
+   * it while waiting — killed the queued posters on a slow phone
+   * leg (proxy or VPN), leaving black placeholders. Images are
+   * bulk, feeds are latency-sensitive: separate lanes. 16/host
+   * lets a row of same-host thumbs start together instead of
+   * queueing; 120 s call timeout gives a slow leg room to finish
+   * each image. Coil is the only user.
+   */
+  private val imageOkHttpClientInstance: OkHttpClient by lazy {
+    streamingOkHttpClientInstance.newBuilder()
+      .dispatcher(
+        Dispatcher().apply {
+          maxRequests = 64
+          maxRequestsPerHost = 16
+        }
+      )
+      .callTimeout(120, TimeUnit.SECONDS)
+      .build()
+  }
+
+  fun provideImageOkHttpClient(): OkHttpClient = imageOkHttpClientInstance
 
   /**
    * 1.0.41: pushes a new adult-proxy state into the holder the
