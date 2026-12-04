@@ -562,6 +562,7 @@ class StreamingFallbackResolver(
         StreamingSource.WATCHHENTAI -> ADULT_PROBE_TIMEOUT_MS
         StreamingSource.HENTAIMAMA -> ADULT_PROBE_TIMEOUT_MS
         StreamingSource.HSTREAM -> ADULT_PROBE_TIMEOUT_MS
+        StreamingSource.OPPAISTREAM -> ADULT_PROBE_TIMEOUT_MS
         StreamingSource.PORNHUB -> ADULT_PROBE_TIMEOUT_MS
         StreamingSource.REDTUBE -> ADULT_PROBE_TIMEOUT_MS
         StreamingSource.EPORNER -> ADULT_PROBE_TIMEOUT_MS
