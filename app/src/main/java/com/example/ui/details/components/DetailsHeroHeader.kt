@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.remote.streaming.SourceIds
 import com.example.domain.model.Anime
 import com.example.ui.home.components.formatScorePersian
 import com.example.ui.home.components.liquidMorphPoster
@@ -365,6 +366,18 @@ fun DetailsHeroHeader(
           horizontalArrangement = Arrangement.spacedBy(6.dp),
           verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+          // 1.0.49 (Fix 3): trailer badge — sex-video only, details
+          // page only (never on list cards, feeds or search). A badge,
+          // never an exclusion: duration alone WILL catch some real
+          // short movies, and keywords miss trailers that don't say
+          // so — no source ships a ground-truth "is_trailer" flag.
+          if (isTrailerLike(anime)) {
+            MetaPill(
+              text = stringResource(R.string.trailer_badge),
+              containerColor = Color(0xFF4A3600),
+              contentColor = Color(0xFFFFCA28),
+            )
+          }
           anime.averageScore?.let { score ->
             MetaPill(
               text = formatScorePersian(score),
@@ -394,6 +407,26 @@ fun DetailsHeroHeader(
       }
     }
   }
+}
+
+/**
+ * 1.0.49 (Fix 3): "trailer-like" — duration under 3 minutes, OR the
+ * title says trailer/teaser/preview/promo, OR a tag says trailer.
+ * Duration comes from the parsed durationMinutes (null duration
+ * falls back to the title/tags rule only). The 180 s line is exact
+ * on minutes: durationMinutes 2 means the real length is in
+ * [120, 180) — always under 180; 3 means [180, 240) — never under.
+ * Sex-video only: that is where the user saw the trailers.
+ */
+private val TRAILER_KEYWORDS = listOf("trailer", "teaser", "preview", "promo")
+
+private fun isTrailerLike(anime: Anime): Boolean {
+  if (SourceIds.kindOf(anime.id) != SourceIds.SourceKind.SEXVIDEO) return false
+  val durationSeconds = anime.durationMinutes?.times(60)
+  if (durationSeconds != null && durationSeconds < 180) return true
+  if (TRAILER_KEYWORDS.any { anime.displayTitle.contains(it, ignoreCase = true) }) return true
+  if (anime.genres.any { it.contains("trailer", ignoreCase = true) }) return true
+  return false
 }
 
 @Composable
