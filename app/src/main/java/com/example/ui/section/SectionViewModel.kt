@@ -141,6 +141,26 @@ class SectionViewModel(
   }
 
   /**
+   * 1.0.52: the section-page half of the home re-filter — a video
+   * proven dead on its details page must vanish from this
+   * already-loaded page on return, with no refetch. Same resume hook
+   * as [refreshThumbs] (SectionScreen calls both). Adults kinds
+   * only; the dead set holds sex-video ids only, so Hanime items
+   * are never matched. No network, no scroll reset.
+   */
+  fun refreshDeadVideos() {
+    if (!isAdultsKind) return
+    val ids = _uiState.value.items.map { it.id }.distinct()
+    if (ids.isEmpty()) return
+    viewModelScope.launch {
+      val dead = runCatching { animeRepository.getDeadSexVideoIds(ids) }.getOrNull()
+        ?: return@launch
+      if (dead.isEmpty()) return@launch
+      _uiState.update { s -> s.copy(items = s.items.filter { it.id !in dead }) }
+    }
+  }
+
+  /**
    * 1.0.49 (Fix 1): same patch as HomeViewModel — null covers get
    * the borrowed thumb from the registry map; everything else is
    * returned unchanged. (Duplicated rather than shared: the two
