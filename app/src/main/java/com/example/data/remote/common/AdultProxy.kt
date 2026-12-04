@@ -312,8 +312,21 @@ class AdultProxySelector : ProxySelector() {
   }
 
   override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) {
-    // No-op: a failed proxy connection surfaces as the call's own
-    // IOException, which the callers already map to unreachable.
+    // 1.0.46: a dead proxy in the chain is invisible otherwise —
+    // the call just fails with its own IOException. Log which proxy
+    // died (a SocketAddress carries no credentials). Never throws.
+    runCatching {
+      val proxy =
+        (sa as? InetSocketAddress)?.let { "${it.hostString}:${it.port}" } ?: "?"
+      DiagLogger.log(
+        "PROXY",
+        "connect-failed host=${uri?.host ?: "?"} proxy=$proxy " +
+          "err=${ioe?.let { it::class.simpleName } ?: "?"}",
+      )
+    }
+    // No-op otherwise: a failed proxy connection surfaces as the
+    // call's own IOException, which the callers already map to
+    // unreachable.
   }
 }
 
