@@ -14,6 +14,7 @@ import com.example.data.remote.adult.HentaiMamaApiClient
 import com.example.data.remote.adult.SexVideoApiClient
 import com.example.data.remote.adult.SexVideoResolver
 import com.example.data.remote.adult.WatchHentaiApiClient
+import com.example.data.remote.common.DiagLogger
 import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.streaming.AnimexApiClient
@@ -635,6 +636,27 @@ class AnimeRepositoryImpl(
   override suspend fun probeAdultReachability(): Boolean =
     adultResolver?.probeReachability() ?: false
 
+  /**
+   * 1.0.46: one-line merge summary for the diagnostics log — per-side
+   * item counts, or the failure class when a side failed. This is the
+   * line that explains why a home row is empty.
+   */
+  private fun adultFeedsSummary(
+    hanimeResult: NetworkResult<com.example.data.remote.adult.AdultFeeds>,
+    sexVideoResult: NetworkResult<com.example.data.remote.adult.SexVideoHomeFeeds>,
+  ): String {
+    val hanime =
+      (hanimeResult as? NetworkResult.Success)?.data?.let {
+        "OK trending=${it.trending.size} newest=${it.newest.size}"
+      } ?: "FAIL err=${(hanimeResult as? NetworkResult.Error)?.failure?.let { it::class.simpleName } ?: "?"}"
+    val sexVideo =
+      (sexVideoResult as? NetworkResult.Success)?.data?.let {
+        "OK trending=${it.trending.size} newest=${it.newest.size} " +
+          "full=${it.fullVideo.size} brazzers=${it.brazzers.size}"
+      } ?: "FAIL err=${(sexVideoResult as? NetworkResult.Error)?.failure?.let { it::class.simpleName } ?: "?"}"
+    return "hanime=$hanime sexVideo=$sexVideo"
+  }
+
   override suspend fun getAdultFeeds(
     forceRefresh: Boolean,
   ): NetworkResult<AdultHomeFeeds> {
@@ -654,6 +676,7 @@ class AnimeRepositoryImpl(
       hanimeResult = hanimeDeferred.await()
       sexVideoResult = sexVideoDeferred.await()
     }
+    DiagLogger.log("FEED", "merge kind=home ${adultFeedsSummary(hanimeResult, sexVideoResult)}")
     if (hanimeResult is NetworkResult.Error && sexVideoResult is NetworkResult.Error) {
       return NetworkResult.Error(hanimeResult.failure)
     }
@@ -693,6 +716,7 @@ class AnimeRepositoryImpl(
       hanimeResult = hanimeDeferred.await()
       sexVideoResult = sexVideoDeferred.await()
     }
+    DiagLogger.log("FEED", "merge kind=section ${adultFeedsSummary(hanimeResult, sexVideoResult)}")
     if (hanimeResult is NetworkResult.Error && sexVideoResult is NetworkResult.Error) {
       return NetworkResult.Error(hanimeResult.failure)
     }
