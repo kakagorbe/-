@@ -112,6 +112,8 @@
 
     <!-- Phase 7 Details Screen -->
     <string name="details_play">پخش</string>
+    <!-- 1.0.49: trailer badge on the sex-video details page (Fix 3). -->
+    <string name="trailer_badge">تریلر</string>
     <string name="details_resume_episode">ادامه قسمت %1$s</string>
     <string name="details_add_watchlist">+ لیست من</string>
     <string name="details_remove_watchlist">حذف از لیست</string>
