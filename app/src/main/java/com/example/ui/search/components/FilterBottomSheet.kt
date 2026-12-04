@@ -1,7 +1,5 @@
 package com.example.ui.search.components
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,10 +15,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -43,7 +43,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.home.components.toPersianNumber
@@ -56,7 +55,7 @@ import com.example.ui.home.components.toPersianNumber
  * shell, so the two screens feel like one design:
  *
  * - Anchored [DropdownMenu], the same pattern as the 1.0.19
- *   download menu: a small box anchored to the 🎛️ فیلتر button,
+ *   download menu: a small box anchored to the funnel [FilterButton],
  *   flipping above the button when there is no room below, and
  *   dismissing on an outside tap or back press. 320dp wide (a bit
  *   wider than the download menu's 280dp — filter chips need the
@@ -190,11 +189,18 @@ fun FilterPopup(
 }
 
 /**
- * 1.0.35b: the labeled filter button (🎛️ فیلتر) — the same pill in
- * both search screens. The badge counts the active filters (0 = no
- * badge). The caller wraps it in a Box with the [FilterPopup] so
- * the popup anchors to this button, exactly like the 1.0.19
- * download menu anchors to its download button.
+ * 1.0.63: the filter button is a filled circle with the classic
+ * funnel icon ([Icons.Filled.FilterAlt] — sample 5, picked by Amin
+ * on 2026-12-05), the same circle as the Browse top bar's buttons,
+ * so the three search screens (anime, hentai, sex-video) match
+ * Browse. The badge counts the active filters (0 = no badge). The
+ * caller still wraps it in a Box with the [FilterPopup] so the
+ * popup anchors to this button, exactly like the 1.0.19 download
+ * menu anchors to its download button. Behaviour (open popup,
+ * badge, draft until Apply) is unchanged — only the look changed.
+ * [Icons.Filled.FilterAlt] is verified in the resolved
+ * material-icons-extended-android 1.7.2 AAR (FilterAltKt.class,
+ * getFilterAlt) — no new dependency, no hand-drawn path.
  */
 @Composable
 fun FilterButton(
@@ -212,42 +218,19 @@ fun FilterButton(
     modifier = modifier,
   ) {
     Surface(
-      shape = RoundedCornerShape(100.dp),
-      color =
-        if (count > 0) {
-          MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
-        } else {
-          MaterialTheme.colorScheme.surfaceContainerLow
-        },
-      border =
-        BorderStroke(
-          width = 1.dp,
-          color =
-            if (count > 0) {
-              MaterialTheme.colorScheme.primary
-            } else {
-              MaterialTheme.colorScheme.outlineVariant
-            },
-        ),
+      shape = CircleShape,
+      color = MaterialTheme.colorScheme.primary,
     ) {
-      Row(
-        modifier =
-          Modifier
-            .minimumInteractiveComponentSize()
-            .clickable(onClick = onClick, enabled = enabled)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.minimumInteractiveComponentSize(),
       ) {
-        Text(
-          text = stringResource(R.string.search_filter_button),
-          style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-          color =
-            if (count > 0) {
-              MaterialTheme.colorScheme.primary
-            } else {
-              MaterialTheme.colorScheme.onSurface
-            },
+        Icon(
+          imageVector = Icons.Filled.FilterAlt,
+          contentDescription = stringResource(R.string.search_filter_button),
+          tint = MaterialTheme.colorScheme.onPrimary,
+          modifier = Modifier.size(24.dp),
         )
       }
     }
@@ -361,6 +344,7 @@ fun ActiveFilterChips(
 /**
  * An icon button with a count badge (0 = no badge). 1.0.35b: unused
  * since the filter entry became the labeled [FilterButton] pill —
+ * 1.0.63: the pill became a circular funnel button, still unused —
  * kept as a shared helper (the codebase keeps unused helpers, see
  * SearchAdvancedFiltersPanel). The caller's [icon] carries its own
  * contentDescription, e.g. `Icon(Icons.Default.Tune, ...)` — the
