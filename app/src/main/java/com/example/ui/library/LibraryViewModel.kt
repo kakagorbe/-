@@ -3,11 +3,13 @@ package com.example.ui.library
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.remote.adult.AdultPasswordStore
 import com.example.data.remote.streaming.SourceIds
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.model.WatchlistAnime
 import com.example.domain.model.WatchlistStatus
 import com.example.domain.repository.LibraryRepository
+import com.example.ui.home.AdultsPasswordError
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -24,8 +26,21 @@ enum class LibrarySortMode {
   RECENTLY_ADDED,
 }
 
+/** 1.0.50: which adults list the Library is showing, if any. NONE is the normal lists. */
+enum class LibraryAdultsView {
+  NONE,
+  HISTORY,
+  WATCHLIST,
+}
+
 class LibraryViewModel(
   private val libraryRepository: LibraryRepository,
+  // 1.0.50: the SAME AdultPasswordStore instance as the home Adults
+  // section and the adults search (MainShell creates it once) — the
+  // session unlock is shared: unlocking once unlocks all of them for
+  // the session, closing the app locks them again. Nullable so other
+  // call sites keep compiling; without it the gate never unlocks.
+  private val adultPasswordStore: AdultPasswordStore? = null,
 ) : ViewModel() {
 
   private val _sortMode = MutableStateFlow(LibrarySortMode.RECENTLY_ADDED)
@@ -51,9 +66,32 @@ class LibraryViewModel(
   private val rawWatchlist: StateFlow<List<WatchlistAnime>?> =
     libraryRepository.observeWatchlist()
       // 1.0.17: adult titles never appear in the library (list or counts).
-      .map { list ->
-        list?.filter {
-          SourceIds.kindOf(it.animeId) != SourceIds.SourceKind.HANIME
+      // 1.0.50: the 1.0.17 filter only named HANIME — SEXVIDEO (added
+      // 1.0.35) leaked into the normal lists too. Both adult kinds are
+      // excluded now; their items live in adultWatchlist below, shown
+      // only behind the password gate.
+      .map { list -> list?.filter { !isAdultId(it.animeId) } }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = null,
+      )
+
+  /**
+   * 1.0.50: the adults half of the watchlist — HANIME + SEXVIDEO only.
+   * Same sort as the normal list; the status filter does not apply
+   * here (its chips are hidden in the adults view). Shown only behind
+   * the adults password gate (see onAdultsWatchlistClicked).
+   */
+  val adultWatchlist: StateFlow<List<WatchlistAnime>?> =
+    combine(
+        libraryRepository.observeWatchlist(),
+        _sortMode,
+      ) { list, mode ->
+        val adults = list.filter { isAdultId(it.animeId) }
+        when (mode) {
+          LibrarySortMode.TITLE -> adults.sortedBy { it.title.lowercase() }
+          else -> adults.sortedByDescending { it.addedAtEpochMs }
         }
       }
       .stateIn(
@@ -102,13 +140,38 @@ class LibraryViewModel(
         _sortMode,
       ) { list, mode ->
         // 1.0.17: adult titles never appear in the library history.
-        val normal =
-          list.filter {
-            SourceIds.kindOf(it.animeId) != SourceIds.SourceKind.HANIME
-          }
+        // 1.0.50: same SEXVIDEO gap as the watchlist above — both
+        // adult kinds are excluded now; their items live in
+        // adultContinueWatching below, shown only behind the gate.
+        val normal = list.filter { !isAdultId(it.animeId) }
         when (mode) {
           LibrarySortMode.TITLE -> normal.sortedBy { it.animeTitle.lowercase() }
           LibrarySortMode.RECENTLY_ADDED -> normal.sortedByDescending { it.updatedAtEpochMs }
+        }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = null,
+      )
+
+  /**
+   * 1.0.50: the adults half of the watch history — HANIME + SEXVIDEO
+   * only, same sort as the normal history. The window is wider than
+   * the normal history's 50 (200 recent rows): adult items are sparse
+   * among recent history, and a 50-row window could miss them
+   * entirely when the user watched a lot of normal anime since. Shown
+   * only behind the adults password gate (see onAdultsHistoryClicked).
+   */
+  val adultContinueWatching: StateFlow<List<ContinueWatchingProgress>?> =
+    combine(
+        libraryRepository.observeContinueWatching(limit = 200),
+        _sortMode,
+      ) { list, mode ->
+        val adults = list.filter { isAdultId(it.animeId) }
+        when (mode) {
+          LibrarySortMode.TITLE -> adults.sortedBy { it.animeTitle.lowercase() }
+          LibrarySortMode.RECENTLY_ADDED -> adults.sortedByDescending { it.updatedAtEpochMs }
         }
       }
       .stateIn(
@@ -133,10 +196,14 @@ class LibraryViewModel(
   // 0% or 100%). No new repository/DAO method — only the existing
   // observeEpisodeProgress(animeId) is surfaced here.
   val episodeProgressCounts: StateFlow<Map<Int, Int>> =
-    combine(rawWatchlist, continueWatching) { watchlist, history ->
+    combine(rawWatchlist, continueWatching, adultWatchlist, adultContinueWatching) { watchlist, history, adultList, adultHistory ->
         val ids = LinkedHashSet<Int>()
         watchlist.orEmpty().forEach { ids += it.animeId }
         history.orEmpty().forEach { ids += it.animeId }
+        // 1.0.50: the adults views need their rings too — their ids
+        // were invisible here while the adults lists were ungated.
+        adultList.orEmpty().forEach { ids += it.animeId }
+        adultHistory.orEmpty().forEach { ids += it.animeId }
         ids.toList()
       }
       .flatMapLatest { ids ->
@@ -168,11 +235,11 @@ class LibraryViewModel(
   // total themselves, so their rings read the total from this map; an
   // anime that is not in the watchlist (or has no known total) gets no
   // ring. Lives on rawWatchlist, not the filtered list, so an active
-  // status filter can never hide a history ring.
+  // status filter can never hide a history ring. 1.0.50: the adults
+  // watchlist contributes too, so adult history rings work as well.
   val totalEpisodesById: StateFlow<Map<Int, Int>> =
-    rawWatchlist
-      .map { list ->
-        list.orEmpty().mapNotNull { item ->
+    combine(rawWatchlist, adultWatchlist) { list, adultList ->
+        (list.orEmpty() + adultList.orEmpty()).mapNotNull { item ->
           item.episodesCount?.takeIf { it > 0 }?.let { item.animeId to it }
         }.toMap()
       }
@@ -181,6 +248,83 @@ class LibraryViewModel(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = emptyMap(),
       )
+
+  /**
+   * 1.0.50: an adult anime id — either adult kind (HANIME hentai or
+   * SEXVIDEO film 18+). The normal library lists exclude these ids;
+   * the adults lists include only these ids.
+   */
+  private fun isAdultId(animeId: Int): Boolean {
+    val kind = SourceIds.kindOf(animeId)
+    return kind == SourceIds.SourceKind.HANIME || kind == SourceIds.SourceKind.SEXVIDEO
+  }
+
+  // 1.0.50: adults gate — the Library's entries for the adults
+  // history/watchlist. Same session unlock as the home Adults section
+  // and the adults search: the shared AdultPasswordStore flag.
+  private val _adultsView = MutableStateFlow(LibraryAdultsView.NONE)
+  val adultsView: StateFlow<LibraryAdultsView> = _adultsView.asStateFlow()
+
+  private val _showAdultsPasswordDialog = MutableStateFlow(false)
+  val showAdultsPasswordDialog: StateFlow<Boolean> = _showAdultsPasswordDialog.asStateFlow()
+
+  private val _adultsPasswordError = MutableStateFlow<AdultsPasswordError?>(null)
+  val adultsPasswordError: StateFlow<AdultsPasswordError?> = _adultsPasswordError.asStateFlow()
+
+  // Which adults view the password prompt is for (the dialog outlives
+  // the tap that opened it). Cleared on success and on dismiss.
+  private var pendingAdultsView: LibraryAdultsView = LibraryAdultsView.NONE
+
+  fun onAdultsHistoryClicked() {
+    onAdultsEntryClicked(LibraryAdultsView.HISTORY)
+  }
+
+  fun onAdultsWatchlistClicked() {
+    onAdultsEntryClicked(LibraryAdultsView.WATCHLIST)
+  }
+
+  private fun onAdultsEntryClicked(view: LibraryAdultsView) {
+    // Already unlocked this session — open straight away, no second
+    // password prompt (same rule as the home Adults section).
+    if (adultPasswordStore?.isUnlockedThisSession == true) {
+      _adultsView.value = view
+      return
+    }
+    pendingAdultsView = view
+    _adultsPasswordError.value = null
+    _showAdultsPasswordDialog.value = true
+  }
+
+  /**
+   * A correct password closes the dialog and opens the pending adults
+   * view; a wrong one keeps the dialog open with the error shown.
+   * Ignored when no dialog is showing.
+   */
+  fun onAdultsPasswordEntered(password: String) {
+    if (!_showAdultsPasswordDialog.value) return
+    viewModelScope.launch {
+      val ok = runCatching { adultPasswordStore?.verify(password) }.getOrNull() == true
+      if (ok) {
+        _showAdultsPasswordDialog.value = false
+        _adultsPasswordError.value = null
+        _adultsView.value = pendingAdultsView
+        pendingAdultsView = LibraryAdultsView.NONE
+      } else {
+        _adultsPasswordError.value = AdultsPasswordError.WRONG
+      }
+    }
+  }
+
+  fun onAdultsPasswordDialogDismissed() {
+    _showAdultsPasswordDialog.value = false
+    _adultsPasswordError.value = null
+    pendingAdultsView = LibraryAdultsView.NONE
+  }
+
+  /** Back from an adults view (back button or tab switch) — the unlock itself stays for the session. */
+  fun onAdultsViewClosed() {
+    _adultsView.value = LibraryAdultsView.NONE
+  }
 
   fun removeFromHistory(animeId: Int) {
     viewModelScope.launch {
@@ -194,11 +338,14 @@ class LibraryViewModel(
     }
   }
 
-  class Factory(private val libraryRepository: LibraryRepository) : ViewModelProvider.Factory {
+  class Factory(
+    private val libraryRepository: LibraryRepository,
+    private val adultPasswordStore: AdultPasswordStore? = null,
+  ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
       if (modelClass.isAssignableFrom(LibraryViewModel::class.java)) {
-        return LibraryViewModel(libraryRepository) as T
+        return LibraryViewModel(libraryRepository, adultPasswordStore) as T
       }
       throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }
