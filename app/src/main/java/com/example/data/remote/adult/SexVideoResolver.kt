@@ -740,6 +740,16 @@ class SexVideoResolver(
         Regex("/video-([^/]+)/").find(pageUrl)?.groupValues?.getOrNull(1)
       SexVideoSource.XHAMSTER ->
         pageUrl.trimEnd('/').substringAfterLast('-').takeIf { it.isNotBlank() }
+      SexVideoSource.PORNTREX ->
+        Regex("/video/(\\d+)/").find(pageUrl)?.groupValues?.getOrNull(1)
+      SexVideoSource.YOUJIZZ ->
+        Regex("/videos/.+-(\\d+)\\.html").find(pageUrl)?.groupValues?.getOrNull(1)
+      SexVideoSource.TUBE8 ->
+        Regex("/porn-video/(\\d+)/").find(pageUrl)?.groupValues?.getOrNull(1)
+      SexVideoSource.THUMBZILLA ->
+        Regex("/watch/(\\d+)/").find(pageUrl)?.groupValues?.getOrNull(1)
+      SexVideoSource.TNAFLIX ->
+        Regex("/video(\\d+)").find(pageUrl)?.groupValues?.getOrNull(1)
     }?.takeIf { it.isNotBlank() }
   }
 
@@ -956,4 +966,9 @@ private fun SexVideoSource.toStreamingSource(): StreamingSource =
     SexVideoSource.XVIDEOS -> StreamingSource.XVIDEOS
     SexVideoSource.XNXX -> StreamingSource.XNXX
     SexVideoSource.XHAMSTER -> StreamingSource.XHAMSTER
+    SexVideoSource.PORNTREX -> StreamingSource.PORNTREX
+    SexVideoSource.YOUJIZZ -> StreamingSource.YOUJIZZ
+    SexVideoSource.TUBE8 -> StreamingSource.TUBE8
+    SexVideoSource.THUMBZILLA -> StreamingSource.THUMBZILLA
+    SexVideoSource.TNAFLIX -> StreamingSource.TNAFLIX
   }
