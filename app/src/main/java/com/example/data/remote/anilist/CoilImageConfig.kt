@@ -9,6 +9,7 @@ import coil.memory.MemoryCache
 import coil.request.ErrorResult
 import coil.size.Precision
 import com.example.R
+import com.example.data.remote.common.DiagLogger
 import com.example.data.remote.common.NetworkModule
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -59,6 +60,11 @@ object CoilImageConfig {
           add(
             Interceptor { chain ->
               val request = chain.request
+              // 1.0.46: time the whole image load (all attempts) for
+              // the diagnostics log — a still-black poster gets one
+              // FINAL-FAIL line with attempts + total time + route.
+              val imgStartMs = System.currentTimeMillis()
+              var attempts = 1
               // m-D12: the Data Saver 360x540 downscale applies ONLY to cover
               // thumbnails (AniList cover URLs contained "/cover/"). Banners and
               // every other image keep full resolution — the old code resized
@@ -93,6 +99,7 @@ object CoilImageConfig {
                 if (fallbackUrl != null) {
                   lastAttempt =
                     resizedRequest.newBuilder().data(fallbackUrl).build()
+                  attempts++
                   finalResult = chain.proceed(lastAttempt)
                 }
               }
@@ -102,6 +109,7 @@ object CoilImageConfig {
               // the interceptor chain is linear, so re-proceeding
               // never re-enters this interceptor.
               if (finalResult is ErrorResult) {
+                attempts++
                 finalResult = chain.proceed(lastAttempt)
               }
               // 1.0.45: the immediate retry often re-queues behind
@@ -114,7 +122,22 @@ object CoilImageConfig {
               // attempts per image, then the error placeholder.
               if (finalResult is ErrorResult) {
                 Thread.sleep(1000)
+                attempts++
                 finalResult = chain.proceed(lastAttempt)
+              }
+              // 1.0.46: one summary line per still-failing image —
+              // the per-attempt lines come from the image client's
+              // network interceptor (route + ms + result each).
+              if (finalResult is ErrorResult) {
+                val (host, path) = DiagLogger.hostPath(request.data as? String)
+                DiagLogger.log(
+                  "IMG",
+                  "FINAL-FAIL host=$host path=$path " +
+                    "route=${DiagLogger.routeDescription(request.data as? String)} " +
+                    "attempts=$attempts " +
+                    "totalMs=${System.currentTimeMillis() - imgStartMs} " +
+                    "err=${finalResult.throwable::class.simpleName}",
+                )
               }
               finalResult
             }
