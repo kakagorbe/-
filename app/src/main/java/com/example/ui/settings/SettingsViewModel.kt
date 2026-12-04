@@ -99,6 +99,16 @@ class SettingsViewModel(
 
   private var proxyTestJob: Job? = null
 
+  // 1.0.45: single-proxy test result — the same Idle/Testing/Done
+  // shape as the best-proxy test, but a SEPARATE state, so the two
+  // buttons never overwrite each other's result line.
+  private val _singleProxyTestState =
+    MutableStateFlow<ProxyTestUiState>(ProxyTestUiState.Idle)
+  val singleProxyTestState: StateFlow<ProxyTestUiState> =
+    _singleProxyTestState.asStateFlow()
+
+  private var singleProxyTestJob: Job? = null
+
   // M-P11: one slot of buffer so an event emitted before the screen starts
   // collecting (e.g. right after a rotation) is not lost.
   private val _events = MutableSharedFlow<String>(extraBufferCapacity = 1)
@@ -420,8 +430,72 @@ class SettingsViewModel(
       }
   }
 
+  /**
+   * 1.0.45: tests the proxy address AS TYPED in the field — what
+   * the user sees is what gets tested, even before it is saved.
+   * An unparsable draft reports the invalid-address message and
+   * never runs a test. This never changes the saved address or
+   * the active proxy; it only reports working + ms, or failed.
+   * A second tap while testing is ignored; leaving the screen
+   * cancels the job (onCleared).
+   */
+  fun runSingleProxyTest(draftAddress: String) {
+    if (_singleProxyTestState.value == ProxyTestUiState.Testing) return
+    val endpoint = ProxyEndpoint.parse(draftAddress.trim())
+    if (endpoint == null) {
+      _singleProxyTestState.value =
+        ProxyTestUiState.Done(
+          appContext.getString(R.string.settings_adult_proxy_address_invalid),
+          false,
+        )
+      return
+    }
+    singleProxyTestJob?.cancel()
+    singleProxyTestJob =
+      viewModelScope.launch {
+        _singleProxyTestState.value = ProxyTestUiState.Testing
+        try {
+          val outcome = ProxyTester.testSingle(endpoint)
+          _singleProxyTestState.value =
+            if (outcome.latencyMs != null) {
+              ProxyTestUiState.Done(
+                appContext.getString(
+                  R.string.settings_proxy_test_single_ok,
+                  endpoint.masked(),
+                  outcome.latencyMs,
+                ),
+                true,
+              )
+            } else {
+              ProxyTestUiState.Done(
+                appContext.getString(
+                  R.string.settings_proxy_test_single_failed,
+                  endpoint.masked(),
+                  outcome.error ?: "unreachable",
+                ),
+                false,
+              )
+            }
+        } catch (e: CancellationException) {
+          _singleProxyTestState.value = ProxyTestUiState.Idle
+          throw e
+        } catch (_: Exception) {
+          _singleProxyTestState.value =
+            ProxyTestUiState.Done(
+              appContext.getString(
+                R.string.settings_proxy_test_single_failed,
+                endpoint.masked(),
+                "unreachable",
+              ),
+              false,
+            )
+        }
+      }
+  }
+
   override fun onCleared() {
     proxyTestJob?.cancel()
+    singleProxyTestJob?.cancel()
     super.onCleared()
   }
 
