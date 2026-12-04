@@ -345,6 +345,21 @@ class AdultResolver(
     }
   }
 
+  /**
+   * 1.0.49 (Fix 1): current thumbs for the given sex-video domain
+   * ids, read straight from the registry (borrowed thumbs included)
+   * — no network. The home/section re-map on return reads these.
+   */
+  suspend fun sexVideoThumbs(domainIds: Collection<Int>): Map<Int, String> {
+    return try {
+      sexVideo?.thumbsFor(domainIds) ?: emptyMap()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: Exception) {
+      emptyMap()
+    }
+  }
+
   /** 1.0.48: details-page-only poster borrow (see [SexVideoResolver.borrowPoster]). */
   suspend fun borrowSexVideoPoster(domainId: Int): String? {
     return try {
