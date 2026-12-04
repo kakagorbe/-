@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.remote.adult.AdultPasswordStore
+import com.example.data.remote.adult.PasswordCheckOutcome
 import com.example.data.remote.streaming.SourceIds
 import com.example.domain.model.ContinueWatchingProgress
 import com.example.domain.model.WatchlistAnime
@@ -299,18 +300,33 @@ class LibraryViewModel(
    * A correct password closes the dialog and opens the pending adults
    * view; a wrong one keeps the dialog open with the error shown.
    * Ignored when no dialog is showing.
+   *
+   * 1.0.53: a subscription key is accepted too (same rule as the
+   * home Adults section — fixed first, then the Worker). A valid
+   * subscription opens the pending view exactly like the fixed
+   * password; an invalid/expired key shows the Worker's exact error
+   * text; no answer from the Worker shows the unreachable error and
+   * never unlocks.
    */
   fun onAdultsPasswordEntered(password: String) {
     if (!_showAdultsPasswordDialog.value) return
     viewModelScope.launch {
-      val ok = runCatching { adultPasswordStore?.verify(password) }.getOrNull() == true
-      if (ok) {
-        _showAdultsPasswordDialog.value = false
-        _adultsPasswordError.value = null
-        _adultsView.value = pendingAdultsView
-        pendingAdultsView = LibraryAdultsView.NONE
-      } else {
-        _adultsPasswordError.value = AdultsPasswordError.WRONG
+      when (adultPasswordStore?.verifyPasswordOrSubscription(password)) {
+        PasswordCheckOutcome.OK -> {
+          _showAdultsPasswordDialog.value = false
+          _adultsPasswordError.value = null
+          _adultsView.value = pendingAdultsView
+          pendingAdultsView = LibraryAdultsView.NONE
+        }
+        PasswordCheckOutcome.WRONG, null -> {
+          _adultsPasswordError.value = AdultsPasswordError.WRONG
+        }
+        PasswordCheckOutcome.SUBSCRIPTION_INVALID -> {
+          _adultsPasswordError.value = AdultsPasswordError.SUBSCRIPTION_INVALID
+        }
+        PasswordCheckOutcome.UNREACHABLE -> {
+          _adultsPasswordError.value = AdultsPasswordError.UNREACHABLE
+        }
       }
     }
   }
