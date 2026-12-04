@@ -158,6 +158,16 @@ data class UserSettings(
   val playbackSpeed: Float = 1.0f,
   val subtitleTextColorName: String = "WHITE",
   val subtitleBackgroundName: String = "TRANSLUCENT",
+  // 1.0.60: the rest of the subtitle style moves into the shared
+  // store (it lived in the player-local store before) — one store
+  // for the player panel and the Settings popup, so the two UIs can
+  // never drift apart.
+  val subtitleFontFamilyName: String = "DEFAULT",
+  val subtitleBold: Boolean = false,
+  val subtitleVerticalPositionName: String = "DEFAULT",
+  val subtitleOffsetMs: Long = 0L,
+  // 1.0.60: longest one cue stays on screen (overlap fix).
+  val maxLineDurationMs: Long = 5_000L,
   // 1.0.18: where finished downloads go (private by default — old
   // downloads stay where they are, nothing is moved or re-downloaded).
   val downloadLocation: DownloadLocation = DownloadLocation.PRIVATE,
