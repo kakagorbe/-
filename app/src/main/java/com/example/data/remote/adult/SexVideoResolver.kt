@@ -352,6 +352,23 @@ class SexVideoResolver(
   }
 
   /**
+   * 1.0.52: the dead ids among [domainIds] — the re-filter seam for
+   * already-loaded lists (HomeViewModel/SectionViewModel refresh on
+   * return). Reuses the 1.0.51 dead set ([isDead]); no network, no
+   * refetch — a plain in-memory lookup (the disk file is read once,
+   * on first use, like the registry). The dead rule itself is
+   * untouched: only a full resolve that proved the video gone
+   * (1.0.51) ever puts an id in the set.
+   */
+  fun deadIdsFor(domainIds: Collection<Int>): Set<Int> {
+    val out = LinkedHashSet<Int>()
+    for (domainId in domainIds) {
+      if (isDead(domainId)) out.add(domainId)
+    }
+    return out
+  }
+
+  /**
    * 1.0.48: details-page-only poster borrow. When a sex video's own
    * source shipped no usable thumb (coverImageUrl null — 1.0.47's
    * [SexVideoApiClient.validThumbUrl] already nulls broken thumbs at
