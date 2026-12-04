@@ -54,6 +54,7 @@ import com.example.data.remote.adult.HanimeApiClient
 import com.example.data.remote.adult.HanimeWebSigner
 import com.example.data.remote.adult.HStreamApiClient
 import com.example.data.remote.adult.HentaiMamaApiClient
+import com.example.data.remote.adult.HentaiPlayApiClient
 import com.example.data.remote.adult.HentaigasmApiClient
 import com.example.data.remote.adult.OppaiStreamApiClient
 import com.example.data.remote.adult.SexVideoApiClient
@@ -284,6 +285,9 @@ class PlayerActivity : ComponentActivity() {
     val oppaiStreamApiClient = OppaiStreamApiClient(streamingOkHttpClient)
     // 1.0.57: Hentaigasm, before Oppai in the chain (same shared client).
     val hentaigasmApiClient = HentaigasmApiClient(streamingOkHttpClient)
+    // 1.0.58: HentaiPlay, after Hentaigasm and before Oppai in the
+    // chain (same shared client).
+    val hentaiPlayApiClient = HentaiPlayApiClient(streamingOkHttpClient)
     val sexVideoApiClient = SexVideoApiClient(streamingOkHttpClient)
     animeRepository =
       AnimeRepositoryImpl(
@@ -320,6 +324,7 @@ class PlayerActivity : ComponentActivity() {
         hStreamApiClient = hStreamApiClient,
         oppaiStreamApiClient = oppaiStreamApiClient,
         hentaigasmApiClient = hentaigasmApiClient,
+        hentaiPlayApiClient = hentaiPlayApiClient,
         sexVideoApiClient = sexVideoApiClient,
         streamingCacheDir = streamingCacheDir,
       )
