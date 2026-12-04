@@ -20,8 +20,11 @@ import okhttp3.Request
  * Budgets: 4 s per proxy, at most 6 tested at once, at most 40
  * candidates (the ZEUS lists are tiny — DE has 2 lines, US 5, TR 1
  * — so the cap is only a safety net). A test of a whole country
- * finishes in ~4–5 s in the common case. No per-proxy rows are ever
- * shown: the caller only reports the WINNER (see [pickBest]).
+ * finishes in ~4–5 s in the common case. 1.0.62: the caller shows
+ * the 3 fastest healthy backups except the active proxy (see
+ * [pickTop3]) and the user taps one to apply it — 1.0.41 showed
+ * only the winner and applied it automatically; Amin changed that
+ * call on 2026-12-05.
  *
  * Each candidate gets its own throwaway client with that proxy (and
  * that proxy's credentials for HTTP). SOCKS5 credentials come from
@@ -88,6 +91,22 @@ object ProxyTester {
     return winners.firstOrNull { primary != null && it.endpoint == primary }?.endpoint
       ?: winners.first().endpoint
   }
+
+  /**
+   * 1.0.62: the 3 fastest WORKING proxies, excluding the currently
+   * active one — shown as rows the user taps to apply. Healthy means
+   * [ProxyTestOutcome.latencyMs] != null. Fewer than 3 when fewer are
+   * healthy; empty when none are. Ties keep their tested order
+   * (sortedBy is stable).
+   */
+  fun pickTop3(
+    active: ProxyEndpoint?,
+    outcomes: List<ProxyTestOutcome>,
+  ): List<ProxyTestOutcome> =
+    outcomes
+      .filter { it.latencyMs != null && it.endpoint != active }
+      .sortedBy { it.latencyMs }
+      .take(3)
 
   private fun testOne(endpoint: ProxyEndpoint): ProxyTestOutcome {
     val client =
