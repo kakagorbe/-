@@ -218,6 +218,15 @@ class HomeViewModel(
     // the registry (no network, no refetch). Runs even inside the
     // 60 s window below: the lists are fresh, only the thumbs lag.
     refreshBorrowedThumbs()
+    // 1.0.52: a video proven dead on its details page must vanish
+    // from the already-loaded home lists on return — re-filter the
+    // four sex-video rows against the dead set (local only, same
+    // place as the thumb re-map above, before the 60 s early return
+    // below). No network, no refetch, no scroll reset: the rows just
+    // lose their dead items. A full refresh on every return was
+    // deliberately NOT done — it would re-download the Hanime catalog
+    // (~4.5 MB) + all 8 sex-video feeds on every back-navigation.
+    refreshDeadVideos()
     if (_uiState.value.isInitialLoading) return
     // 1.0.3: no refetch within 60s of the last load — the lists on screen
     // are fresh enough, and every return used to fire a network request.
@@ -251,6 +260,39 @@ class HomeViewModel(
           sexVideoNewest = s.sexVideoNewest.patchBorrowedThumbs(thumbs),
           sexVideoFullVideo = s.sexVideoFullVideo.patchBorrowedThumbs(thumbs),
           sexVideoBrazzers = s.sexVideoBrazzers.patchBorrowedThumbs(thumbs),
+        )
+      }
+    }
+  }
+
+  /**
+   * 1.0.52: re-filter the visible sex-video rows against the 1.0.51
+   * dead set, so a video proven dead while the user was on its
+   * details page is gone the moment they come back — no waiting for
+   * the next network refresh (the 60 s window below). Local only:
+   * the dead ids are read from the in-memory set (disk file read
+   * once, on first use), the lists are filtered in place, and
+   * nothing is refetched — scroll position is untouched. The dead
+   * rule itself is unchanged (1.0.51); this only re-applies it to
+   * lists that were loaded before the video died.
+   */
+  private fun refreshDeadVideos() {
+    val state = _uiState.value
+    val ids =
+      (state.sexVideoTrending + state.sexVideoNewest + state.sexVideoFullVideo + state.sexVideoBrazzers)
+        .map { it.id }
+        .distinct()
+    if (ids.isEmpty()) return
+    viewModelScope.launch {
+      val dead = runCatching { animeRepository.getDeadSexVideoIds(ids) }.getOrNull()
+        ?: return@launch
+      if (dead.isEmpty()) return@launch
+      _uiState.update { s ->
+        s.copy(
+          sexVideoTrending = s.sexVideoTrending.filter { it.id !in dead },
+          sexVideoNewest = s.sexVideoNewest.filter { it.id !in dead },
+          sexVideoFullVideo = s.sexVideoFullVideo.filter { it.id !in dead },
+          sexVideoBrazzers = s.sexVideoBrazzers.filter { it.id !in dead },
         )
       }
     }
