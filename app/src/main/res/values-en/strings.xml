@@ -589,6 +589,7 @@
     <string name="browse_sort_trending">Trending</string>
     <string name="browse_filter_season">Season</string>
     <string name="browse_filter_excluded_genres">Excluded genres</string>
+    <string name="browse_filter_excluded_genres_hint">Tap genres to hide them from results</string>
     <string name="library_status_watching">Watching</string>
     <string name="library_status_completed">Completed</string>
     <string name="library_status_paused">Paused</string>
