@@ -834,6 +834,13 @@ class AnimeRepositoryImpl(
     }
   }
 
+  override suspend fun borrowSexVideoPoster(animeId: Int): String? {
+    // 1.0.48: details-page only; non-sex-video ids have no poster
+    // to borrow and return null without touching any source.
+    if (SourceIds.kindOf(animeId) != SourceIds.SourceKind.SEXVIDEO) return null
+    return adultResolver?.borrowSexVideoPoster(animeId)
+  }
+
   override suspend fun getRelatedAnime(animeId: Int): NetworkResult<List<Anime>> {
     // 1.0.29: related titles are a same-franchise search, not a
     // relations endpoint — no source offers one (repo-wide check at
