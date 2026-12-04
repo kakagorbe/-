@@ -1365,8 +1365,8 @@ fun SettingsScreen(
           Column(
             modifier =
               Modifier.fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .heightIn(max = 520.dp),
+                .heightIn(max = 520.dp)
+                .verticalScroll(rememberScrollState()),
           ) {
             SubtitleStyleEditor(
               style = subtitleDraft,
