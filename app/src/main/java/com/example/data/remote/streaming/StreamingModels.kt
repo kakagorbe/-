@@ -140,6 +140,62 @@ enum class StreamingSource(
     persianName = "بزرگسالان",
     baseUrl = "https://www.freepornvideos.xxx",
     priority = 16,
+  ),
+  // 1.0.58: HentaiPlay — seventh hentai fallback, after
+  // Hentaigasm and before Oppai in the chain (AdultResolver
+  // order). Resolve-only like HentaiMama/HStream — no own
+  // catalog ids, no new SourceIds range. Same neutral
+  // "بزرگسالان" label. One direct MP4 per episode (no quality
+  // ladder, ~75 MB — lighter than Oppai's ~1.1 GB WebM, so it
+  // sits before it; ~480p-looking, so it sits after Hentaigasm)
+  // + subtitles burned in (no separate subtitle file).
+  // Priority 19: priorities are append-only, never renumbered
+  // (see HQPorner).
+  HENTAIPLAY(
+    persianName = "بزرگسالان",
+    baseUrl = "https://hentaiplay.net",
+    priority = 19,
+  ),
+  // 1.0.58: five more sex-video sources, appended AFTER xHamster
+  // in the SexVideoSource order (they are tried last in the
+  // cross-source fallback). All resolve-only, hash-based
+  // SourceIds, neutral "بزرگسالان" label. Priorities 20-24:
+  // append-only, never renumbered.
+  // PornTrex — KVS tube, session-bound direct MP4s (SD + 720p),
+  // same cookie pattern as FreePornVideos.
+  PORNTREX(
+    persianName = "بزرگسالان",
+    baseUrl = "https://www.porntrex.com",
+    priority = 20,
+  ),
+  // YouJizz — HLS masters + direct MP4s from `dataEncodings`
+  // (least overlap with the current sources).
+  YOUJIZZ(
+    persianName = "بزرگسالان",
+    baseUrl = "https://www.youjizz.com",
+    priority = 21,
+  ),
+  // Tube8 — Aylo engine (`mediaDefinitions` token -> direct
+  // MP4s up to 1080p, capped at 720p). High overlap with
+  // Pornhub/RedTube.
+  TUBE8(
+    persianName = "بزرگسالان",
+    baseUrl = "https://www.tube8.com",
+    priority = 22,
+  ),
+  // Thumbzilla — Aylo engine (`mediaDefinitions` token -> HLS
+  // masters; its direct MP4s 410 in all qualities).
+  THUMBZILLA(
+    persianName = "بزرگسالان",
+    baseUrl = "https://www.thumbzilla.com",
+    priority = 23,
+  ),
+  // TNAFlix — Aylo-adjacent tube, direct MP4s in the page HTML,
+  // 480p cap. Search takes `?what=`, not `?query=`.
+  TNAFLIX(
+    persianName = "بزرگسالان",
+    baseUrl = "https://www.tnaflix.com",
+    priority = 24,
   );
 
   companion object {
