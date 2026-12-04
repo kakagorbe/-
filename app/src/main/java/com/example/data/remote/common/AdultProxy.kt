@@ -216,6 +216,11 @@ object AdultProxyHosts {
       "hstorage.xyz",
       "hentaimama.io",
       "hstream.moe",
+      // 1.0.56: Oppai.stream — search API + myspacecat CDN (the
+      // WebM and .vtt live on s1.myspacecat.pictures; the suffix
+      // match covers every sN subdomain).
+      "oppai.stream",
+      "myspacecat.pictures",
       "ane-h.xyz",
       "imoto-h.xyz",
       "musume-h.xyz",
@@ -281,6 +286,7 @@ val ADULT_STREAMING_SOURCES =
     StreamingSource.WATCHHENTAI,
     StreamingSource.HENTAIMAMA,
     StreamingSource.HSTREAM,
+    StreamingSource.OPPAISTREAM, // 1.0.56: 5th hentai source
     StreamingSource.PORNHUB,
     StreamingSource.REDTUBE,
     StreamingSource.EPORNER,
