@@ -232,6 +232,29 @@ object AdultProxyHosts {
       "musume-h.xyz",
       "rorikon-h.xyz",
       "shoujo-h.org",
+      // 1.0.58: HentaiPlay — site + the hentaiplanet.info file
+      // host (the direct MP4s live there, not on the site).
+      "hentaiplay.net",
+      "hentaiplanet.info",
+      // 1.0.58: PornTrex — site + the pcdn.cdntrex.com CDN the
+      // session-resolved MP4s land on (a different domain than
+      // the site, so it needs its own suffix).
+      "porntrex.com",
+      "pcdn.cdntrex.com",
+      // 1.0.58: YouJizz — site + mobile file/picture/HLS CDNs
+      // (all end in .youjizz.com, covered by the one suffix).
+      "youjizz.com",
+      // 1.0.58: Tube8 — site + Aylo CDNs (ev-ph.t8cdn.com MP4s,
+      // pix-cdn77.t8cdn.com thumbs — both end in .t8cdn.com).
+      "tube8.com",
+      "t8cdn.com",
+      // 1.0.58: Thumbzilla — site + Aylo CDNs (ev-ph/ev-h-ph/fi1
+      // -ph.ypncdn.com — all end in .ypncdn.com).
+      "thumbzilla.com",
+      "ypncdn.com",
+      // 1.0.58: TNAFlix — site; its cdnl.tnaflix.com file host
+      // ends in .tnaflix.com, covered by the one suffix.
+      "tnaflix.com",
       // Sex-video — pages and APIs.
       "pornhub.com",
       "redtube.com",
@@ -294,6 +317,7 @@ val ADULT_STREAMING_SOURCES =
     StreamingSource.HSTREAM,
     StreamingSource.OPPAISTREAM, // 1.0.56: 5th hentai source
     StreamingSource.HENTAIGASM, // 1.0.57: 6th hentai source
+    StreamingSource.HENTAIPLAY, // 1.0.58: 7th hentai source
     StreamingSource.PORNHUB,
     StreamingSource.REDTUBE,
     StreamingSource.EPORNER,
@@ -302,6 +326,11 @@ val ADULT_STREAMING_SOURCES =
     StreamingSource.XHAMSTER,
     StreamingSource.HQPORNER,
     StreamingSource.FREEPORNVIDEOS, // 1.0.40: 8th sex-video source
+    StreamingSource.PORNTREX, // 1.0.58: 9th sex-video source
+    StreamingSource.YOUJIZZ, // 1.0.58: 10th sex-video source
+    StreamingSource.TUBE8, // 1.0.58: 11th sex-video source
+    StreamingSource.THUMBZILLA, // 1.0.58: 12th sex-video source
+    StreamingSource.TNAFLIX, // 1.0.58: 13th sex-video source
   )
 
 val StreamingSource.isAdultSource: Boolean
