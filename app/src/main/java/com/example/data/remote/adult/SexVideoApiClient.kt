@@ -1800,7 +1800,13 @@ class SexVideoApiClient(
     // Without it, awaitAll waits for the SLOWEST source — up to the
     // shared client's 60 s call timeout — so one dying proxy hop
     // holds the whole search/feed hostage. A source that misses its
-    // 12 s drops out as empty; the other sources still show.
-    const val SOURCE_TIMEOUT_MS = 12_000L
+    // cap drops out as empty; the other sources still show.
+    // 1.0.45: 12 s -> 20 s. On the phone the 12 s cap cut the
+    // biggest FPV pages (latest 172 KB, Brazzers 230 KB) whenever
+    // the image flood shared the same dispatcher — the two FPV-only
+    // rows vanished while the other rows survived. Images now have
+    // their own client, and 20 s is still a bounded wait on a slow
+    // phone leg.
+    const val SOURCE_TIMEOUT_MS = 20_000L
   }
 }
