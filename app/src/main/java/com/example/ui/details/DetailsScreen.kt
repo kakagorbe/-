@@ -435,8 +435,10 @@ fun DetailsScreen(
               continueProgress = state.continueProgress,
               // 1.0.17: no watchlist button for adult titles — they never
               // go to the Library (filtered out of Home/Library too).
+              // 1.0.59: same for hentai fallback rows (minted ids).
               showWatchlistButton =
-                SourceIds.kindOf(anime.id) != SourceIds.SourceKind.HANIME,
+                SourceIds.kindOf(anime.id) != SourceIds.SourceKind.HANIME &&
+                  SourceIds.kindOf(anime.id) != SourceIds.SourceKind.HENTAI_FALLBACK,
               onPlayClick = {
                 val targetEpNumber = state.continueProgress?.episodeNumber ?: 1
                 val targetEp =
