@@ -72,6 +72,7 @@ import com.example.data.remote.adult.HanimeApiClient
 import com.example.data.remote.adult.HanimeWebSigner
 import com.example.data.remote.adult.HStreamApiClient
 import com.example.data.remote.adult.HentaiMamaApiClient
+import com.example.data.remote.adult.OppaiStreamApiClient
 import com.example.data.remote.adult.SexVideoApiClient
 import com.example.data.remote.adult.WatchHentaiApiClient
 import com.example.data.remote.common.SourceHostRegistry
@@ -246,6 +247,8 @@ fun MainShell(
       // 1.0.25: adult fallbacks after WatchHentai (same shared client).
       val hentaiMamaApiClient = HentaiMamaApiClient(streamingOkHttp)
       val hStreamApiClient = HStreamApiClient(streamingOkHttp)
+      // 1.0.56: Oppai.stream, last hentai fallback (same shared client).
+      val oppaiStreamApiClient = OppaiStreamApiClient(streamingOkHttp)
       // 1.0.35: sex-video sources (same shared client; the cache dir
       // backs the sex-video registry in the resolver, not the client).
       val sexVideoApiClient = SexVideoApiClient(streamingOkHttp)
@@ -296,6 +299,7 @@ fun MainShell(
         hanimeSigner = hanimeSigner,
         hentaiMamaApiClient = hentaiMamaApiClient,
         hStreamApiClient = hStreamApiClient,
+        oppaiStreamApiClient = oppaiStreamApiClient,
         sexVideoApiClient = sexVideoApiClient,
         streamingCacheDir = streamingCacheDir,
       )
