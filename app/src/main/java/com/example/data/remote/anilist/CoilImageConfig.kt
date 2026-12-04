@@ -6,11 +6,13 @@ import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.intercept.Interceptor
 import coil.memory.MemoryCache
+import coil.network.HttpException
 import coil.request.ErrorResult
 import coil.size.Precision
 import com.example.R
 import com.example.data.remote.common.DiagLogger
 import com.example.data.remote.common.NetworkModule
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -83,15 +85,31 @@ object CoilImageConfig {
                   request
                 }
               val result = chain.proceed(resizedRequest)
-              // 1.0.38: XVideos/XNXX `_p.jpg` thumbs (1280x720) 404 for
-              // ~1 in 8 XVideos and ~1 in 2 XNXX videos — retry those
-              // once with the `_t.jpg` URL (600x337, same frame) instead
-              // of showing the error placeholder. Only `_p.jpg` URLs
-              // ever retry, and the fallback ends in `_t.jpg`, so this
-              // cannot loop.
+              // 1.0.47: retries ONLY for real network/HTTP failures.
+              // The vc-47 diagnostics log proved the lag: undecodable
+              // thumbs fail pre-network (IllegalStateException — no
+              // fetcher / no decoder, zero network attempts) and
+              // were retried twice, once after a 1 s Thread.sleep
+              // that held a Coil dispatcher thread; 47 failing
+              // images x 3 attempts saturated the dispatcher
+              // (totalMs 1020 -> 7058 in bursts of 6-7). A
+              // pre-network failure can never succeed on retry, so
+              // it fails fast: no retry, no sleep. The 1.0.45
+              // Thread.sleep is gone entirely — a synchronous Coil
+              // interceptor cannot delay without holding a thread.
+              // (HttpException is a RuntimeException in Coil 2.7.0,
+              // NOT an IOException — verified against the resolved
+              // coil-base AAR — so the gate checks both.)
               var finalResult = result
               var lastAttempt = resizedRequest
-              if (finalResult is ErrorResult) {
+              if (finalResult is ErrorResult && isNetworkFailure(finalResult.throwable)) {
+                // 1.0.38: XVideos/XNXX `_p.jpg` thumbs (1280x720)
+                // 404 for ~1 in 8 XVideos and ~1 in 2 XNXX videos
+                // — retry those once with the `_t.jpg` URL
+                // (600x337, same frame) instead of showing the
+                // error placeholder. Only `_p.jpg` URLs ever retry,
+                // and the fallback ends in `_t.jpg`, so this cannot
+                // loop.
                 val fallbackUrl =
                   (request.data as? String)
                     ?.takeIf { it.endsWith("_p.jpg") }
@@ -102,41 +120,41 @@ object CoilImageConfig {
                   attempts++
                   finalResult = chain.proceed(lastAttempt)
                 }
-              }
-              // 1.0.43: one retry of the last URL on any failure — a
-              // slow proxy drops image requests transiently, and a
-              // second attempt often lands. Bounded to one retry:
-              // the interceptor chain is linear, so re-proceeding
-              // never re-enters this interceptor.
-              if (finalResult is ErrorResult) {
-                attempts++
-                finalResult = chain.proceed(lastAttempt)
-              }
-              // 1.0.45: the immediate retry often re-queues behind
-              // the same congestion and fails again, so a still-
-              // failing request gets ONE more attempt after a 1 s
-              // backoff. Thread.sleep is safe here: interceptors
-              // run on Coil's dispatcher threads, and the image
-              // client has its own dispatcher, so a sleeping
-              // thread cannot stall API calls. Total: at most 3
-              // attempts per image, then the error placeholder.
-              if (finalResult is ErrorResult) {
-                Thread.sleep(1000)
-                attempts++
-                finalResult = chain.proceed(lastAttempt)
+                // 1.0.43: one retry of the last URL on a network
+                // failure — a slow proxy drops image requests
+                // transiently, and a second attempt often lands.
+                // Bounded to one retry: the interceptor chain is
+                // linear, so re-proceeding never re-enters this
+                // interceptor.
+                if (finalResult is ErrorResult && isNetworkFailure(finalResult.throwable)) {
+                  attempts++
+                  finalResult = chain.proceed(lastAttempt)
+                }
               }
               // 1.0.46: one summary line per still-failing image —
               // the per-attempt lines come from the image client's
               // network interceptor (route + ms + result each).
+              // 1.0.47: when the URL is unparseable (host=?), also
+              // say WHAT the data was — runtime class + first 80
+              // chars, query stripped — so the next log can name
+              // the source instead of guessing.
               if (finalResult is ErrorResult) {
-                val (host, path) = DiagLogger.hostPath(request.data as? String)
+                val data = request.data
+                val (host, path) = DiagLogger.hostPath(data as? String)
+                val dataDetail =
+                  if (host == "?") {
+                    " data=${data?.let { it::class.simpleName } ?: "null"}" +
+                      ":${data?.toString()?.substringBefore('?')?.take(80).orEmpty()}"
+                  } else {
+                    ""
+                  }
                 DiagLogger.log(
                   "IMG",
                   "FINAL-FAIL host=$host path=$path " +
-                    "route=${DiagLogger.routeDescription(request.data as? String)} " +
+                    "route=${DiagLogger.routeDescription(data as? String)} " +
                     "attempts=$attempts " +
                     "totalMs=${System.currentTimeMillis() - imgStartMs} " +
-                    "err=${finalResult.throwable::class.simpleName}",
+                    "err=${finalResult.throwable::class.simpleName}$dataDetail",
                 )
               }
               finalResult
@@ -146,6 +164,18 @@ object CoilImageConfig {
         .build()
     Coil.setImageLoader(imageLoader)
   }
+
+  /**
+   * 1.0.47: retryable = the request actually reached the network.
+   * [IOException] covers socket/timeout/DNS failures; Coil's
+   * [HttpException] (a RuntimeException in Coil 2.7.0, verified
+   * against the resolved coil-base AAR) covers HTTP error codes.
+   * Anything else — IllegalStateException for undecodable data,
+   * no fetcher — failed before the network and can never succeed
+   * on retry.
+   */
+  private fun isNetworkFailure(throwable: Throwable): Boolean =
+    throwable is IOException || throwable is HttpException
 
   /**
    * Cover/poster thumbnails are the only images Data Saver may shrink.
