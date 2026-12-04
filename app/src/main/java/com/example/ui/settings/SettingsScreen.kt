@@ -145,6 +145,8 @@ fun SettingsScreen(
   val isLoadingBackupList by viewModel.isLoadingBackupList.collectAsStateWithLifecycle()
   val backupListError by viewModel.backupListError.collectAsStateWithLifecycle()
   val proxyTestState by viewModel.proxyTestState.collectAsStateWithLifecycle()
+  // 1.0.62: top-3 fastest healthy backups from the last test.
+  val bestProxies by viewModel.bestProxies.collectAsStateWithLifecycle()
   // 1.0.45: single-proxy test + live proxy status (IP country + bypass).
   val singleProxyTestState by viewModel.singleProxyTestState.collectAsStateWithLifecycle()
   val proxyBypassActive by AdultProxyConfigHolder.bypassActiveFlow.collectAsStateWithLifecycle()
@@ -1036,6 +1038,44 @@ fun SettingsScreen(
                     if (testDone.success) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.error,
                 )
+              }
+              // 1.0.62: top-3 fastest healthy backups from the last
+              // test (never the active proxy). Tapping a row applies
+              // it; the test itself applies nothing anymore. Only the
+              // MASKED address + ping are shown — never credentials.
+              if (bestProxies.isNotEmpty()) {
+                Text(
+                  text = stringResource(R.string.settings_backup_top_title),
+                  style = MaterialTheme.typography.labelLarge,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = stringResource(R.string.settings_backup_top_hint),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                bestProxies.forEachIndexed { index, outcome ->
+                  Row(
+                    modifier = Modifier.fillMaxWidth()
+                      .clickable { viewModel.applyBestProxy(outcome) }
+                      .padding(vertical = 4.dp)
+                      .testTag("settings_best_proxy_$index"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    Text(
+                      text = outcome.endpoint.masked(),
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = MaterialTheme.colorScheme.onSurface,
+                      modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                      text = "${outcome.latencyMs ?: 0L}ms",
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                }
               }
             }
           }
