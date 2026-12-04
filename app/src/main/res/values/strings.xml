@@ -145,6 +145,8 @@
 
     <string name="player_speed_label">سرعت پخش</string>
     <string name="player_subtitle_style">تنظیمات زیرنویس</string>
+    <string name="settings_subtitle_style">استایل زیرنویس</string>
+    <string name="settings_subtitle_style_desc">فونت، رنگ، اندازه و همگام‌سازی زیرنویس</string>
     <string name="player_quality_label">کیفیت پخش</string>
     <string name="player_subtitle_size">اندازه فونت</string>
     <string name="player_subtitle_color">رنگ متن</string>
@@ -534,6 +536,8 @@
     <string name="player_subtitle_position_top">بالا</string>
     <string name="player_subtitle_sync">همگام‌سازی زیرنویس</string>
     <string name="player_subtitle_sync_hint">مثبت یعنی زیرنویس دیرتر نشان داده شود؛ منفی یعنی زودتر.</string>
+    <string name="player_subtitle_max_line">حداکثر مدت هر خط</string>
+    <string name="player_subtitle_max_line_hint">خط بعدی که شروع شود، خط قبلی می‌رود؛ این سقف مدت نمایش هر خط است.</string>
     <string name="player_subtitle_sync_offset_seconds">%1$s ثانیه</string>
     <string name="player_seek_forward_feedback">۱۰ ثانیه جلوتر</string>
     <string name="player_seek_backward_feedback">۱۰ ثانیه عقب‌تر</string>
