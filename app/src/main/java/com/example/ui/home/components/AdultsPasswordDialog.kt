@@ -61,7 +61,15 @@ fun AdultsPasswordDialog(
         )
         if (error != null) {
           Text(
-            text = stringResource(R.string.adults_password_wrong),
+            text =
+              stringResource(
+                when (error) {
+                  AdultsPasswordError.WRONG -> R.string.adults_password_wrong
+                  AdultsPasswordError.SUBSCRIPTION_INVALID ->
+                    R.string.adults_password_subscription_invalid
+                  AdultsPasswordError.UNREACHABLE -> R.string.adults_password_unreachable
+                },
+              ),
             color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodyMedium,
           )
