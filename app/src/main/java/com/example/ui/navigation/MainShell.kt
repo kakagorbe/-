@@ -685,13 +685,29 @@ fun MainShell(
             val tabName = backStackEntry.arguments?.getString(MehrRoutes.LIBRARY_ARG_TAB).orEmpty()
             val initialTab =
               runCatching { LibraryTab.valueOf(tabName) }.getOrDefault(LibraryTab.WATCHLIST)
+            // 1.0.50: the Library gets the SAME AdultPasswordStore
+            // instance as the home Adults section, the adults search
+            // and the section pages, so the session unlock is shared:
+            // unlocking once unlocks all of them for the session,
+            // closing the app locks them again.
             val libraryViewModel: LibraryViewModel =
-              viewModel(factory = LibraryViewModel.Factory(libraryRepository))
+              viewModel(
+                factory =
+                  LibraryViewModel.Factory(
+                    libraryRepository = libraryRepository,
+                    adultPasswordStore = adultPasswordStore,
+                  )
+              )
+            val context = LocalContext.current
             LibraryScreen(
               viewModel = libraryViewModel,
               initialTab = initialTab,
               onOpenAnimeDetails = { animeId, sharedKey -> openDetails(animeId, sharedKey) },
               onDiscoverAnimeClick = { navigateToTab(MehrRoutes.ANIME) },
+              onDontKnowPassword = {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/Aminnoo99"))
+                context.startActivity(intent)
+              },
               animatedVisibilityScope = this@composable,
             )
           }
