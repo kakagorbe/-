@@ -245,6 +245,15 @@ interface AnimeRepository {
   suspend fun borrowSexVideoPoster(animeId: Int): String?
 
   /**
+   * 1.0.49 (Fix 1): current thumbs for the given sex-video domain
+   * ids, read from the registry (borrowed thumbs included) — no
+   * network, no refetch. The home/section lists re-map their
+   * already-loaded items from this when the user returns from a
+   * details page where a poster was borrowed.
+   */
+  suspend fun getSexVideoThumbs(domainIds: Collection<Int>): Map<Int, String>
+
+  /**
    * 1.0.29: "مرتبط‌ها" — sequels, movies and spin-offs of one title,
    * from the same multi-source search that backs [searchAnime]
    * (Filmjoo + Animex + Bolbol Jan) over the CLEANED base title, on a
