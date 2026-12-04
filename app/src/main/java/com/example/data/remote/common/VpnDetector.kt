@@ -83,6 +83,9 @@ object VpnDetector {
   /** Last known 2-letter IP country code (e.g. "IR"), null until the first successful check. */
   @Volatile private var lastCountryCode: String? = null
 
+  /** 1.0.46: why the last check failed (exception class, "http-<code>", or "no-loc"). */
+  @Volatile private var lastFailureName: String? = null
+
   private val _countryCodeFlow = MutableStateFlow<String?>(null)
 
   /**
@@ -107,13 +110,20 @@ object VpnDetector {
     // the short failure backoff instead of the full TTL (see
     // [lastFailureAtMs]).
     if (!force && lastCountryCode == null && now - lastFailureAtMs < FAILURE_BACKOFF_MS) return
+    // 1.0.46: time the check for the diagnostics log.
+    val checkStartMs = System.currentTimeMillis()
     val countryCode = detectCountryCode()
+    val checkMs = System.currentTimeMillis() - checkStartMs
     // A failed check keeps the previous answer (proxy ON on the very
     // first check) and backs off briefly, so a dead endpoint does
     // not add a 3 s delay to every Adults entry — but the next
     // entry retries instead of waiting out the 10 min TTL.
     if (countryCode == null) {
       lastFailureAtMs = now
+      DiagLogger.log(
+        "VPN",
+        "check FAIL ms=$checkMs err=${lastFailureName ?: "unknown"} bypass-kept=${!lastIranian}",
+      )
       return
     }
     lastCheckAtMs = now
@@ -121,6 +131,10 @@ object VpnDetector {
     _countryCodeFlow.value = countryCode
     lastIranian = countryCode == "IR"
     AdultProxyConfigHolder.updateBypass(!lastIranian)
+    DiagLogger.log(
+      "VPN",
+      "check country=$countryCode bypass=${!lastIranian} ms=$checkMs",
+    )
   }
 
   /** Drops the cached answer — the next Adults entry re-checks. */
@@ -129,6 +143,7 @@ object VpnDetector {
     // 1.0.45: a network change is exactly when a retry is most
     // likely to succeed, so it clears the failure backoff too.
     lastFailureAtMs = 0L
+    DiagLogger.log("VPN", "invalidate (network changed, cache cleared)")
   }
 
   /** The public IP country code ("IR", "DE", …), null on any failure. */
@@ -141,7 +156,10 @@ object VpnDetector {
             .header("User-Agent", "MehrAnime")
             .build()
         directClient.newCall(request).execute().use { response ->
-          if (!response.isSuccessful) return@withContext null
+          if (!response.isSuccessful) {
+            lastFailureName = "http-${response.code}"
+            return@withContext null
+          }
           val body = response.body?.string().orEmpty()
           val loc =
             body.lineSequence()
@@ -149,13 +167,16 @@ object VpnDetector {
               ?.removePrefix("loc=")
               ?.trim()
               ?.uppercase()
-          when {
+          val result = when {
             loc.isNullOrBlank() -> null
             loc.length == 2 && loc.all { it in 'A'..'Z' } -> loc
             else -> null
           }
+          if (result == null) lastFailureName = "no-loc"
+          result
         }
-      } catch (_: Exception) {
+      } catch (e: Exception) {
+        lastFailureName = e::class.simpleName
         null
       }
     }
