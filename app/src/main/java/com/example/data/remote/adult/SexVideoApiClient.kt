@@ -1808,8 +1808,10 @@ class SexVideoApiClient(
    * `https:` so Coil can fetch them. A bare video file (`.mov` /
    * `.mp4`) is never an image. Applied to the FINAL thumbUrl of
    * every source, so no malformed thumb ever reaches Coil.
+   * 1.0.48: internal (was private) — [SexVideoResolver.borrowPoster]
+   * validates borrowed thumbs with the same rule.
    */
-  private fun validThumbUrl(raw: String?): String? {
+  internal fun validThumbUrl(raw: String?): String? {
     val url = raw?.trim().takeIf { !it.isNullOrBlank() } ?: return null
     val absolute =
       when {
