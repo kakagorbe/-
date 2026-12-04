@@ -841,6 +841,11 @@ class AnimeRepositoryImpl(
     return adultResolver?.borrowSexVideoPoster(animeId)
   }
 
+  override suspend fun getSexVideoThumbs(domainIds: Collection<Int>): Map<Int, String> {
+    if (domainIds.isEmpty()) return emptyMap()
+    return adultResolver?.sexVideoThumbs(domainIds) ?: emptyMap()
+  }
+
   override suspend fun getRelatedAnime(animeId: Int): NetworkResult<List<Anime>> {
     // 1.0.29: related titles are a same-franchise search, not a
     // relations endpoint — no source offers one (repo-wide check at
