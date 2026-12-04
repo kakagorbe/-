@@ -367,6 +367,13 @@
     <string name="library_history_empty_title">No watch history recorded</string>
     <string name="library_history_empty_subtitle">As soon as you watch an episode, your playback progress will show here for a quick resume.</string>
     <string name="library_history_clear_all">Clear history</string>
+    <!-- 1.0.50: adults entries in the Library (password-gated). -->
+    <string name="library_adults_watchlist_entry">Adult Watchlist</string>
+    <string name="library_adults_history_entry">Adult Watch History</string>
+    <string name="library_adults_watchlist_empty">No adult watchlist items yet</string>
+    <string name="library_adults_watchlist_empty_subtitle">Tap “+ My List” on any adult video page to save it here for quick access.</string>
+    <string name="library_adults_history_empty">No adult watch history yet</string>
+    <string name="library_adults_history_empty_subtitle">As soon as you watch an adult video, your playback progress will show here for a quick resume.</string>
 
     <string name="search_preset_trending">Most popular anime</string>
     <string name="search_preset_latest">Just arrived</string>
