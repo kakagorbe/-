@@ -1,5 +1,6 @@
 package com.example.data.remote.adult
 
+import com.example.data.remote.common.DiagLogger
 import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.streaming.ResolvedStreamsResult
@@ -96,6 +97,29 @@ class SexVideoResolver(
   private val registry = LinkedHashMap<Int, SexVideoItem>()
   private var registryLoadedFromDisk = false
 
+  // 1.0.49: last-seen Anime cache — the fallback for fetchDetails
+  // when the registry evicted the video (Fix 2a). The
+  // repository cannot pass the tapped Anime (navigation carries only
+  // the id), so the resolver remembers every Anime it hands out —
+  // feeds, feed pages, search pages — keyed by domain id, eldest
+  // evicted. Each entry holds a title + urls + one episode, roughly
+  // 1 KB, so 2,000 entries is ~2 MB at most.
+  private val lastSeenAnime = LinkedHashMap<Int, Anime>()
+  private val lastSeenLock = Any()
+
+  private fun rememberAnime(animes: List<Anime>) {
+    if (animes.isEmpty()) return
+    synchronized(lastSeenLock) {
+      for (anime in animes) {
+        lastSeenAnime.remove(anime.id)
+        lastSeenAnime[anime.id] = anime
+        while (lastSeenAnime.size > LAST_SEEN_MAX_ITEMS) {
+          lastSeenAnime.remove(lastSeenAnime.keys.first())
+        }
+      }
+    }
+  }
+
   /** True when at least one sex-video source answers. */
   suspend fun probeReachability(): Boolean {
     return try {
@@ -116,15 +140,16 @@ class SexVideoResolver(
         is NetworkResult.Error -> NetworkResult.Error(result.failure)
         is NetworkResult.Success -> {
           val feeds = result.data
-          NetworkResult.Success(
+          val homeFeeds =
             SexVideoHomeFeeds(
               trending = registerAll(feeds.trending).map { it.toAnime() },
               newest = registerAll(feeds.newest).map { it.toAnime() },
               fullVideo = registerAll(feeds.fullVideo).map { it.toAnime() },
               brazzers = registerAll(feeds.brazzers).map { it.toAnime() },
-            ),
-            result.fromCache,
-          )
+            )
+          // 1.0.49: remember for the fetchDetails fallback (Fix 2a).
+          rememberAnime(homeFeeds.trending + homeFeeds.newest + homeFeeds.fullVideo + homeFeeds.brazzers)
+          NetworkResult.Success(homeFeeds, result.fromCache)
         }
       }
     } catch (e: CancellationException) {
@@ -154,8 +179,11 @@ class SexVideoResolver(
         is NetworkResult.Error -> NetworkResult.Error(result.failure)
         is NetworkResult.Success -> {
           val items = registerAll(result.data.items)
+          val results = items.map { it.toAnime() }
+          // 1.0.49: remember for the fetchDetails fallback (Fix 2a).
+          rememberAnime(results)
           NetworkResult.Success(
-            SexVideoSearchOutcome(results = items.map { it.toAnime() }, hasMore = result.data.hasMore),
+            SexVideoSearchOutcome(results = results, hasMore = result.data.hasMore),
           )
         }
       }
@@ -186,8 +214,11 @@ class SexVideoResolver(
         is NetworkResult.Error -> NetworkResult.Error(result.failure)
         is NetworkResult.Success -> {
           val items = registerAll(result.data.items)
+          val results = items.map { it.toAnime() }
+          // 1.0.49: remember for the fetchDetails fallback (Fix 2a).
+          rememberAnime(results)
           NetworkResult.Success(
-            SexVideoSearchOutcome(results = items.map { it.toAnime() }, hasMore = result.data.hasMore),
+            SexVideoSearchOutcome(results = results, hasMore = result.data.hasMore),
           )
         }
       }
@@ -210,8 +241,11 @@ class SexVideoResolver(
         is NetworkResult.Error -> NetworkResult.Error(result.failure)
         is NetworkResult.Success -> {
           val items = registerAll(result.data.items)
+          val animes = items.map { it.toAnime() }
+          // 1.0.49: remember for the fetchDetails fallback (Fix 2a).
+          rememberAnime(animes)
           NetworkResult.Success(
-            SexVideoFeedPage(items = items.map { it.toAnime() }, hasMore = result.data.hasMore),
+            SexVideoFeedPage(items = animes, hasMore = result.data.hasMore),
           )
         }
       }
@@ -236,8 +270,11 @@ class SexVideoResolver(
         is NetworkResult.Error -> NetworkResult.Error(result.failure)
         is NetworkResult.Success -> {
           val items = registerAll(result.data.items)
+          val animes = items.map { it.toAnime() }
+          // 1.0.49: remember for the fetchDetails fallback (Fix 2a).
+          rememberAnime(animes)
           NetworkResult.Success(
-            SexVideoFeedPage(items = items.map { it.toAnime() }, hasMore = result.data.hasMore),
+            SexVideoFeedPage(items = animes, hasMore = result.data.hasMore),
           )
         }
       }
@@ -259,8 +296,11 @@ class SexVideoResolver(
         is NetworkResult.Error -> NetworkResult.Error(result.failure)
         is NetworkResult.Success -> {
           val items = registerAll(result.data.items)
+          val animes = items.map { it.toAnime() }
+          // 1.0.49: remember for the fetchDetails fallback (Fix 2a).
+          rememberAnime(animes)
           NetworkResult.Success(
-            SexVideoFeedPage(items = items.map { it.toAnime() }, hasMore = result.data.hasMore),
+            SexVideoFeedPage(items = animes, hasMore = result.data.hasMore),
           )
         }
       }
@@ -273,14 +313,35 @@ class SexVideoResolver(
 
   suspend fun fetchDetails(domainId: Int): NetworkResult<Anime> {
     return try {
-      val item = lookup(domainId)
-        ?: return NetworkResult.Error(NetworkFailure.NotFound())
+      // 1.0.49 (Fix 2a): the registry caps at REGISTRY_MAX_ITEMS and
+      // evicts eldest — in a long endless-scroll session the video
+      // was often gone by tap time, and fetchDetails had no fallback
+      // (unlike resolveStreams), so details failed with NotFound.
+      // Rebuild from the last-seen Anime instead: it carries the
+      // page URL, and rebuildFromAnime re-registers the video.
+      val item = lookup(domainId) ?: run {
+        val seen = synchronized(lastSeenLock) { lastSeenAnime[domainId] }
+        seen?.let { rebuildFromAnime(it) }
+      } ?: return NetworkResult.Error(NetworkFailure.NotFound())
       NetworkResult.Success(item.toAnime())
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
       NetworkResult.Error(NetworkFailure.Unknown(e))
     }
+  }
+
+  /**
+   * 1.0.49 (Fix 1): current thumbs for the given domain ids — the
+   * registry holds borrowed thumbs too (see [register]), so the
+   * home/section re-map on return reads them here, no network.
+   */
+  fun thumbsFor(domainIds: Collection<Int>): Map<Int, String> {
+    val out = LinkedHashMap<Int, String>()
+    for (domainId in domainIds) {
+      lookup(domainId)?.thumbUrl?.takeIf { it.isNotBlank() }?.let { out[domainId] = it }
+    }
+    return out
   }
 
   /**
@@ -308,6 +369,11 @@ class SexVideoResolver(
       if (!item.thumbUrl.isNullOrBlank()) return null
       val title = item.title.trim()
       if (title.isBlank()) return null
+      // 1.0.49 (Fix 0): the borrow logged nothing, so the next phone
+      // test was blind about whether it ran. Log start / ok / miss /
+      // fail — domain ids and sources only, never titles or URLs.
+      val startMs = System.currentTimeMillis()
+      DiagLogger.log("BORROW", "start domainId=$domainId source=${item.source}")
       val found =
         coroutineScope {
           SexVideoSource.entries
@@ -315,19 +381,23 @@ class SexVideoResolver(
             .map { source -> async { source to apiClient.searchSource(source, title) } }
             .awaitAll()
         }
-      for ((_, candidates) in found) {
+      for ((source, candidates) in found) {
         val best =
           candidates.maxByOrNull { TitleNormalizer.score(title, it.title) } ?: continue
         if (!TitleNormalizer.isDuplicate(title, best.title)) continue
         val thumb = apiClient.validThumbUrl(best.thumbUrl) ?: continue
         register(item.copy(thumbUrl = thumb))
         saveRegistryToDisk()
+        val ms = System.currentTimeMillis() - startMs
+        DiagLogger.log("BORROW", "ok domainId=$domainId borrowedFrom=$source ms=$ms")
         return thumb
       }
+      DiagLogger.log("BORROW", "miss domainId=$domainId reason=no-valid-thumb")
       null
     } catch (e: CancellationException) {
       throw e
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+      DiagLogger.log("BORROW", "fail domainId=$domainId err=${e::class.simpleName}")
       null
     }
   }
@@ -449,12 +519,28 @@ class SexVideoResolver(
       domainId--
       guard++
     }
-    registry[domainId] = item
+    // 1.0.49 (Fix 1b): a fresh item with NO thumb must never clobber
+    // the thumb already registered for this video — the borrow
+    // (borrowPoster) only survives a restart + feed refresh if the
+    // null from the next fetch cannot wipe it. A fresh VALID thumb
+    // still replaces the old one; only null-clobbers-non-null is
+    // blocked. After the collision loop above, registry[domainId]
+    // is either empty or THIS video, so borrowing its thumb is safe.
+    // The EFFECTIVE item is stored and returned, so callers (and
+    // rebuildFromAnime) see the kept thumb, not the null.
+    val effective =
+      if (item.thumbUrl.isNullOrBlank()) {
+        registry[domainId]?.thumbUrl?.takeIf { it.isNotBlank() }
+          ?.let { item.copy(thumbUrl = it) } ?: item
+      } else {
+        item
+      }
+    registry[domainId] = effective
     // Cap: drop the eldest entries (insertion-ordered map).
     while (registry.size > REGISTRY_MAX_ITEMS) {
       registry.remove(registry.keys.first())
     }
-    return RegisteredVideo(item = item, domainId = domainId)
+    return RegisteredVideo(item = effective, domainId = domainId)
   }
 
   private fun lookup(domainId: Int): SexVideoItem? {
@@ -490,9 +576,12 @@ class SexVideoResolver(
         publishedAtUnix = null,
         tags = anime.genres,
       )
-    register(item)
+    val registered = register(item)
     saveRegistryToDisk()
-    return item
+    // 1.0.49: return the EFFECTIVE registered item — register() may
+    // have kept an earlier (borrowed) thumb over this item's null,
+    // and the caller must see the thumb the registry actually holds.
+    return registered.item
   }
 
   private fun rawIdFromPageUrl(source: SexVideoSource, pageUrl: String): String? {
@@ -635,7 +724,15 @@ class SexVideoResolver(
 
   private companion object {
     const val REGISTRY_CACHE_FILE = "sexvideo_registry.json"
-    const val REGISTRY_MAX_ITEMS = 500
+    // 1.0.49 (Fix 2c): 500 -> 2,000. Each registry entry is a title
+    // + a few URLs, roughly 1 KB, so 2,000 entries is ~2 MB — a
+    // small price for far fewer evictions in a long endless-scroll
+    // session. The rebuild fallback (Fix 2a) is the real fix; this
+    // is only a secondary guard.
+    const val REGISTRY_MAX_ITEMS = 2000
+    // 1.0.49 (Fix 2a): same memory argument as the registry cap —
+    // each entry is roughly 1 KB, so 2,000 entries is ~2 MB.
+    const val LAST_SEEN_MAX_ITEMS = 2000
   }
 }
 
