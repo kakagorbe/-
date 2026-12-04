@@ -734,7 +734,10 @@ class SexVideoApiClient(
           rawId = videoId,
           title = title,
           pageUrl = url,
-          thumbUrl = obj.optString("default_thumb").takeIf { it.isNotBlank() },
+          // 1.0.47: validated — Pornhub's pix-cdn77 /plain/ thumbs
+          // all 403 (verified live; the API carries no other thumb
+          // field, so these become the neutral placeholder).
+          thumbUrl = validThumbUrl(obj.optString("default_thumb").takeIf { it.isNotBlank() }),
           durationSeconds = parseDuration(obj.optString("duration")),
           views = obj.optLong("views", 0L),
           ratingPercent = obj.optDouble("rating", Double.NaN).takeIf { !it.isNaN() }?.toInt(),
@@ -841,7 +844,9 @@ class SexVideoApiClient(
           rawId = videoId,
           title = title,
           pageUrl = url,
-          thumbUrl = redTubeBigThumb(video, defaultThumb) ?: defaultThumb,
+          // 1.0.47: validated + salvaged (see redTubeThumbUrl) — a
+          // broken default no longer ships as a doomed request.
+          thumbUrl = redTubeThumbUrl(video, defaultThumb),
           durationSeconds = parseDuration(video.optString("duration")),
           views = video.optLong("views", 0L),
           ratingPercent = video.optString("rating").toDoubleOrNull()?.toInt(),
@@ -872,9 +877,55 @@ class SexVideoApiClient(
       if (entry.optString("size") != "big") continue
       val src = entry.optString("src").takeIf { it.isNotBlank() } ?: continue
       if (!src.endsWith(".jpg")) continue
-      if (src.substringBeforeLast(".jpg").takeLastWhile { it.isDigit() } == frame) return src
+      if (src.substringBeforeLast(".jpg").takeLastWhile { it.isDigit() } == frame) {
+        // 1.0.47: the big entry is validated too — keep looking if
+        // it is the same broken template as the default.
+        validThumbUrl(src)?.let { return it }
+      }
     }
     return null
+  }
+
+  /**
+   * 1.0.47: RedTube thumb resolution with salvage. A valid default
+   * keeps the 1.0.38 rule (same-frame `big`, else the default
+   * itself — frame-0 videos keep the small default, never another
+   * frame's poster, because the default WORKS). A BROKEN default
+   * (empty path segment — the API's template for videos whose
+   * thumbs were never generated) is salvaged in order: (1) another
+   * size of the same frame, (2) any other frame of the same video
+   * (a real frame beats a placeholder); nothing valid -> null.
+   * Verified live 2026-12-04: for the broken videos ALL 80
+   * `thumbs[]` entries are broken too (frame 0: 200 + 14-byte HTML,
+   * frames 1+: 410), so they land on the placeholder — but the
+   * salvage runs anyway, so a future mixed API response still
+   * yields a real poster instead of nothing.
+   */
+  private fun redTubeThumbUrl(video: JSONObject, defaultThumb: String?): String? {
+    val validDefault = validThumbUrl(defaultThumb)
+    if (validDefault != null) {
+      return redTubeBigThumb(video, validDefault) ?: validDefault
+    }
+    return redTubeSalvageThumb(video, defaultThumb)
+  }
+
+  private fun redTubeSalvageThumb(video: JSONObject, defaultThumb: String?): String? {
+    val defaultFrame =
+      defaultThumb?.substringBeforeLast(".jpg")?.takeLastWhile { it.isDigit() }.orEmpty()
+    val thumbs = video.optJSONArray("thumbs") ?: return null
+    // Rank: same frame first, `big` size first. Every candidate is
+    // validated — a `//` URL never escapes, whatever the API ships.
+    val candidates = ArrayList<Pair<Int, String>>()
+    for (i in 0 until thumbs.length()) {
+      val entry = thumbs.optJSONObject(i) ?: continue
+      val src = validThumbUrl(entry.optString("src").takeIf { it.isNotBlank() }) ?: continue
+      val frame = src.substringBeforeLast(".jpg").takeLastWhile { it.isDigit() }
+      val rank =
+        (if (frame == defaultFrame && defaultFrame.isNotEmpty()) 0 else 1) * 2 +
+          if (entry.optString("size") == "big") 0 else 1
+      candidates.add(rank to src)
+    }
+    return candidates.minByOrNull { it.first }?.second
   }
 
   private suspend fun redTubeVideoLinks(item: SexVideoItem): List<SexVideoLink> {
@@ -944,7 +995,8 @@ class SexVideoApiClient(
           rawId = id,
           title = title,
           pageUrl = url,
-          thumbUrl = obj.optJSONObject("default_thumb")?.optString("src")?.takeIf { it.isNotBlank() },
+          // 1.0.47: validated (see validThumbUrl).
+          thumbUrl = validThumbUrl(obj.optJSONObject("default_thumb")?.optString("src")?.takeIf { it.isNotBlank() }),
           durationSeconds = lengthSeconds.takeIf { it > 0 },
           views = obj.optLong("views", 0L),
           ratingPercent = obj.optString("rate").toDoubleOrNull()?.let { (it / 5.0 * 100).toInt() },
@@ -1025,55 +1077,60 @@ class SexVideoApiClient(
   }
 
   private suspend fun hqpornerNewest(page: Int = 1): List<SexVideoItem> {
-    // 1.0.39: the homepage IS the newest listing — verified live
-    // 2026-12-04 (46 cards, zero overlap with /top; /2: 24 cards,
-    // zero overlap with page 1).
+    // 1.0.39: the homepage IS the newest listing. 1.0.47: page 2+
+    // is `/?p=<n>` — the old `/<n>` form now returns HTTP 404 (the
+    // 1.0.39 probe read the 404 body with curl and counted cards,
+    // but the app's fetchText throws on a non-2xx status, so
+    // endless newest paging died on page 2). Verified live
+    // 2026-12-04: /?p=2 -> 200, 50 cards, zero overlap with page 1.
     val url =
       if (page <= 1) "https://hqporner.com/"
-      else "https://hqporner.com/${page.coerceAtLeast(1)}"
+      else "https://hqporner.com/?p=${page.coerceAtLeast(1)}"
     return parseHQPornerCards(fetchText(url))
   }
 
   /**
-   * `div.img-container a[href^=/hdporn/]` cards: title from the
-   * thumb's alt (fallback: the card's h2, then the slug), thumb
-   * from `img[src]` (`_main.jpg`, protocol-relative), duration
-   * from the card's `span.meta_data` ("37m 37s"). Cards carry NO
-   * views and NO publish date — views 0 / publishedAt null, never
-   * faked. NOTE: cards are FLAT siblings, not wrapped in a
-   * per-card div — the h2 div and the meta div FOLLOW the
-   * img-container, so title/duration come from
-   * [nextElementSibling], never from a shared parent (a parent
-   * walk returns the whole list container and the FIRST card's
-   * values for every item — verified live 2026-12-04).
+   * `section.box.feature` cards (markup changed — the old
+   * `div.img-container` selector matches ZERO cards on the live
+   * page, verified 2026-12-04): the card's `a[href^=/hdporn/]`
+   * wraps the thumb `img` (`_main.jpg`, protocol-relative, alt =
+   * title); the title also sits in `h3.meta-data-title a` and the
+   * duration in `span.fa-clock-o` ("34m 25s"). Cards carry NO views
+   * and NO publish date — views 0 / publishedAt null, never faked.
+   * NOTE: each section holds TWO /hdporn/ links (image + title) —
+   * dedup by pageUrl. The clock span is selected by `fa-clock-o`,
+   * NOT by `meta-data`: the hover-circle spans share `meta-data`
+   * and come first (empty text).
+   * 1.0.47: /top + homepage + search all share this markup
+   * (50 cards each, verified live 2026-12-04 with the app's own
+   * desktop Chrome UA — no mobile redirect).
    */
   private fun parseHQPornerCards(html: String): List<SexVideoItem> {
     val doc = Jsoup.parse(html)
     val byUrl = LinkedHashMap<String, SexVideoItem>()
-    for (link in doc.select("div.img-container a[href^=\"/hdporn/\"]")) {
+    for (section in doc.select("section.box.feature")) {
+      val link = section.selectFirst("a[href^=\"/hdporn/\"]") ?: continue
       val href = link.attr("href").trim()
       if (href.isBlank()) continue
       val pageUrl = "https://hqporner.com$href"
-      val img = link.selectFirst("img")
+      val img = section.selectFirst("img[src]")
       val slug = href.substringAfter("/hdporn/").substringBefore(".html").trim()
-      val titleDiv = link.parent()?.nextElementSibling()
-      val metaDiv = titleDiv?.nextElementSibling()
       val title =
         img?.attr("alt")?.trim()?.takeIf { it.isNotBlank() }
-          ?: titleDiv?.selectFirst("h2")?.text()?.trim()?.takeIf { it.isNotBlank() }
+          ?: section.selectFirst("h3.meta-data-title a")?.text()?.trim()?.takeIf { it.isNotBlank() }
           ?: slug.substringAfter("-", "").replace('_', ' ').replace('-', ' ').trim()
       if (title.isBlank()) continue
       val rawId = Regex("/hdporn/(\\d+)-").find(pageUrl)?.groupValues?.getOrNull(1).orEmpty()
       if (rawId.isBlank()) continue
       val thumb = img?.attr("src")?.trim()?.takeIf { it.isNotBlank() }?.let { makeAbsoluteUrl(it) }
-      val durationText = metaDiv?.selectFirst("span.meta_data")?.text()?.trim().orEmpty()
+      val durationText = section.selectFirst("span.fa-clock-o")?.text()?.trim().orEmpty()
       byUrl.getOrPut(pageUrl) {
         SexVideoItem(
           source = SexVideoSource.HQPORNER,
           rawId = rawId,
           title = title,
           pageUrl = pageUrl,
-          thumbUrl = thumb,
+          thumbUrl = validThumbUrl(thumb),
           durationSeconds = parseHQPornerDuration(durationText),
           views = 0L,
           ratingPercent = null,
@@ -1302,7 +1359,7 @@ class SexVideoApiClient(
           rawId = rawId,
           title = title,
           pageUrl = pageUrl,
-          thumbUrl = thumb,
+          thumbUrl = validThumbUrl(thumb),
           durationSeconds = durationSeconds,
           views = parseCompactCount("$viewsText views"),
           ratingPercent = ratingPercent,
@@ -1434,6 +1491,18 @@ class SexVideoApiClient(
    * `a[href^=/video-]` (XNXX), title from `p.title a` (or the link's
    * title attr), thumb from `img[data-src]`, duration from `.duration`,
    * views from the metadata line when present.
+   * 1.0.47: `link.absUrl("href")` is always "" — Jsoup.parse here
+   * has NO base URI — so every card was dropped (feed n=0, verified
+   * live 2026-12-04: /new/1/ returns 200 with 27 thumb-blocks and
+   * relative `/video.<hash>/...` hrefs). Relative hrefs are now
+   * resolved explicitly, same pattern as the FPV parser. XNXX cards
+   * have no `p.title` — their title link is `div.thumb-under p a`
+   * (title attr) — that fallback is what makes XNXX parse at all
+   * (absUrl fix alone still yields 0 XNXX cards). Durations now
+   * read "17 min" / "8min" (not "17:32"), and views read "149.6k
+   * - Views" (capital V, dash separator) or bare "174.8k" (XNXX,
+   * eye icon, no word) — [parseDuration]/[parseCompactCount]
+   * tolerate both (verified live 2026-12-04).
    */
   private fun parseXVideosCards(
     html: String,
@@ -1441,15 +1510,27 @@ class SexVideoApiClient(
   ): List<SexVideoItem> {
     val doc = Jsoup.parse(html)
     val hrefPrefix = if (source == SexVideoSource.XVIDEOS) "/video." else "/video-"
+    val baseUrl = if (source == SexVideoSource.XVIDEOS) "https://www.xvideos.com" else "https://www.xnxx.com"
     val byUrl = LinkedHashMap<String, SexVideoItem>()
     for (block in doc.select("div.thumb-block")) {
       val link = block.selectFirst("a[href^=\"$hrefPrefix\"]") ?: continue
-      val pageUrl = link.absUrl("href").substringBefore("#").trim()
+      // 1.0.47: resolve the relative href explicitly — absUrl is
+      // always "" here (no base URI); see the KDoc above.
+      val rawHref = link.attr("href").trim()
+      val pageUrl =
+        when {
+          rawHref.startsWith("http") -> rawHref
+          rawHref.startsWith("/") -> baseUrl + rawHref
+          else -> ""
+        }.substringBefore("#").trim()
       if (pageUrl.isBlank()) continue
       val title =
-        block.selectFirst("p.title a")?.attr("title")?.trim()
-          ?.ifBlank { block.selectFirst("p.title a")?.text()?.trim() }
-          ?: link.attr("title").trim()
+        listOfNotNull(
+          block.selectFirst("p.title a"),
+          block.selectFirst("div.thumb-under p a"),
+        ).firstNotNullOfOrNull { el ->
+          el.attr("title").trim().ifBlank { el.text().trim() }.takeIf { it.isNotBlank() }
+        } ?: link.attr("title").trim()
       if (title.isBlank()) continue
       val rawId =
         pageUrl.substringAfter(hrefPrefix).substringBefore("/").trim()
@@ -1458,15 +1539,19 @@ class SexVideoApiClient(
         block.selectFirst("img[data-src]")?.attr("data-src")?.trim()
           ?.takeIf { it.isNotBlank() }
           ?: block.selectFirst("img[src]")?.attr("src")?.trim()?.takeIf { it.isNotBlank() }
-      val durationText = block.selectFirst(".duration")?.text()?.trim().orEmpty()
       val metadataText = block.selectFirst(".metadata, p.metadata")?.text().orEmpty()
+      val durationText =
+        block.selectFirst(".duration")?.text()?.trim().orEmpty()
+          .ifBlank {
+            Regex("(\\d+)\\s*min").find(metadataText)?.groupValues?.getOrNull(0).orEmpty()
+          }
       byUrl.getOrPut(pageUrl) {
         SexVideoItem(
           source = source,
           rawId = rawId,
           title = title,
           pageUrl = pageUrl,
-          thumbUrl = thumb?.takeIf { !it.contains("lightbox-blank") }?.let { upgradeXVideosThumb(it) },
+          thumbUrl = thumb?.takeIf { !it.contains("lightbox-blank") }?.let { upgradeXVideosThumb(it) }?.let { validThumbUrl(it) },
           durationSeconds = parseDuration(durationText),
           views = parseCompactCount(metadataText),
           ratingPercent = null,
@@ -1619,12 +1704,13 @@ class SexVideoApiClient(
     imageUrl: String?,
     createdUnix: Long?,
   ): String? {
+    // 1.0.47: validated — one place covers both call sites.
     if (imageUrl != null && createdUnix != null &&
       createdUnix >= XHAMSTER_IMAGE_URL_MIN_CREATED_UNIX
     ) {
-      return imageUrl
+      return validThumbUrl(imageUrl)
     }
-    return thumbUrl
+    return validThumbUrl(thumbUrl)
   }
 
   private suspend fun xHamsterVideoLinks(pageUrl: String): List<SexVideoLink> {
@@ -1703,11 +1789,57 @@ class SexVideoApiClient(
     }
   }
 
+  /**
+   * 1.0.47: a thumb URL is usable only if it is a well-formed image
+   * URL — the vc-47 log proved two sources ship dead thumbs that
+   * Coil then retried 3x into black posters, and the fix is to
+   * reject them at parse time (neutral placeholder, no request):
+   * - RedTube `default_thumb`/`thumbs[]` with an EMPTY path segment
+   *   (`.../videos//original/...`) — the API's template for videos
+   *   whose thumbs were never generated (frame 0 returns 200 +
+   *   14-byte text/html, frames 1+ 410; verified live 2026-12-04).
+   * - Pornhub `pix-cdn77` `/plain/` transformation URLs (`.mov` /
+   *   `.mp4` / `.png` / `.jpg` alike — all 403, verified live; the
+   *   bare originals 403 too, and the API carries no other thumb
+   *   field: `thumb` == `default_thumb`, `thumbs[]` is 16 copies of
+   *   the same URL — placeholder-only for Pornhub until the API
+   *   changes).
+   * Protocol-relative (`//host/path`) URLs are normalized to
+   * `https:` so Coil can fetch them. A bare video file (`.mov` /
+   * `.mp4`) is never an image. Applied to the FINAL thumbUrl of
+   * every source, so no malformed thumb ever reaches Coil.
+   */
+  private fun validThumbUrl(raw: String?): String? {
+    val url = raw?.trim().takeIf { !it.isNullOrBlank() } ?: return null
+    val absolute =
+      when {
+        url.startsWith("https://") || url.startsWith("http://") -> url
+        url.startsWith("//") -> "https:$url"
+        else -> return null
+      }
+    // Path only — a `//` or `/plain/` inside a query string must not
+    // reject an otherwise good URL.
+    val path = absolute.substringBefore('?').substringBefore('#')
+    if ("//" in path.substringAfter("://")) return null
+    if ("/plain/" in path) return null
+    val lower = path.lowercase()
+    if (lower.endsWith(".mov") || lower.endsWith(".mp4")) return null
+    return absolute
+  }
+
   private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
 
-  /** "10:55" -> 655; "1:02:03" -> 3723; anything else -> null. */
+  /**
+   * "10:55" -> 655; "1:02:03" -> 3723; "17 min" / "8min" -> minutes
+   * (XVideos/XNXX live markup, 2026-12-04); anything else -> null.
+   */
   private fun parseDuration(raw: String): Int? {
-    val parts = raw.trim().split(':').mapNotNull { it.toIntOrNull() }
+    val text = raw.trim()
+    if (text.isEmpty()) return null
+    Regex("^(\\d+)\\s*min$").find(text)?.let { match ->
+      return match.groupValues[1].toIntOrNull()?.times(60)?.takeIf { it > 0 }
+    }
+    val parts = text.split(':').mapNotNull { it.toIntOrNull() }
     if (parts.isEmpty()) return null
     var total = 0
     for (part in parts) total = total * 60 + part
@@ -1725,9 +1857,19 @@ class SexVideoApiClient(
     }
   }
 
-  /** "1.2M views" -> 1_200_000; "45K" -> 45_000; plain digits as-is. */
+  /**
+   * "1.2M views" -> 1_200_000; "45K" -> 45_000; plain digits as-is.
+   * 1.0.47: "149.6k - Views" (XVideos: capital V, and a " - "
+   * separator between the count and the word) needs a
+   * case-insensitive match with an optional dash; bare "174.8k"
+   * (XNXX, eye icon, no word at all) falls back to the first
+   * K/M-suffixed number (verified live 2026-12-04).
+   */
   private fun parseCompactCount(raw: String): Long {
-    val match = Regex("([\\d.,]+)\\s*([KMBkmb]?)\\s*views?").find(raw) ?: return 0L
+    val match =
+      Regex("([\\d.,]+)\\s*([KMBkmb]?)\\s*(?:-\\s*)?views?", RegexOption.IGNORE_CASE).find(raw)
+        ?: Regex("([\\d.,]+)\\s*([KkMm])\\b").find(raw)
+        ?: return 0L
     val number = match.groupValues[1].replace(",", "").toDoubleOrNull() ?: return 0L
     val multiplier =
       when (match.groupValues[2].uppercase()) {
