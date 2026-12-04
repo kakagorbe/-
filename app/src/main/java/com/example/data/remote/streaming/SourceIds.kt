@@ -22,6 +22,16 @@ package com.example.data.remote.streaming
  *   (memory + disk) or, as a fallback, the episode's stored page URL.
  *   The range is 6M wide (-4_000_000..-9_999_999) to keep hash
  *   collisions rare; the resolver nudges on collision.
+ * - Hentai fallback (1.0.59): -(10_000_000 + hash) where hash is a
+ *   stable hash of `source|pageUrl` modulo 5_999_999 — a hentai title
+ *   found only on a fallback source (WatchHentai / HentaiMama /
+ *   HStream / Hentaigasm / HentaiPlay / Oppai) has no Hanime catalog
+ *   id, so it mints one here. The id alone only proves the KIND
+ *   (hentai fallback); the episode itself comes from the
+ *   [com.example.data.remote.adult.AdultResolver] fallback registry
+ *   (memory + disk), exactly like the sex-video registry. The range
+ *   is 6M wide (-10_000_000..-15_999_999) to keep hash collisions
+ *   rare; the resolver nudges on collision.
  *
  * Note the deliberate gap at -1_000_000: it belongs to no range (a
  * Filmjoo mediaId of 0 never occurs), so [kindOf] returns null for it.
@@ -32,6 +42,8 @@ object SourceIds {
   const val HANIME_BASE = 3_000_000
   const val SEXVIDEO_BASE = 4_000_000
   const val SEXVIDEO_RANGE = 5_999_999
+  const val HENTAI_FALLBACK_BASE = 10_000_000
+  const val HENTAI_FALLBACK_RANGE = 5_999_999
 
   fun filmjooDomainId(mediaId: Int): Int = -(FILMJOO_BASE + mediaId)
 
@@ -60,6 +72,26 @@ object SourceIds {
   fun isSexVideoId(domainId: Int): Boolean =
     domainId in -(SEXVIDEO_BASE + SEXVIDEO_RANGE)..-SEXVIDEO_BASE
 
+  /**
+   * 1.0.59: stable domain id for one hentai fallback episode. The hash
+   * is [String.hashCode] of `source|pageUrl` — specified and stable
+   * across runs — masked to non-negative and folded into the 6M-wide
+   * range. Two different episodes CAN collide in theory; the resolver
+   * nudges on collision, so ids handed to the UI are always unique
+   * per list. [key] is the episode's own page URL on its source.
+   */
+  fun hentaiFallbackDomainId(
+    source: StreamingSource,
+    key: String,
+  ): Int {
+    val hash = (source.name + "|" + key).hashCode() and Int.MAX_VALUE
+    return -(HENTAI_FALLBACK_BASE + (hash % HENTAI_FALLBACK_RANGE))
+  }
+
+  /** True when [domainId] is a hentai fallback id (1.0.59 range). */
+  fun isHentaiFallbackId(domainId: Int): Boolean =
+    domainId in -(HENTAI_FALLBACK_BASE + HENTAI_FALLBACK_RANGE)..-HENTAI_FALLBACK_BASE
+
   /** Inverse of [filmjooDomainId], or null when [domainId] is not a Filmjoo id. */
   fun filmjooMediaId(domainId: Int): Int? =
     if (domainId in -1_999_999..-1_000_001) -domainId - FILMJOO_BASE else null
@@ -82,6 +114,10 @@ object SourceIds {
     ANIMEX,
     HANIME,
     SEXVIDEO,
+    // 1.0.59: a hentai title found only on a fallback source (no
+    // Hanime catalog id). Adult, like HANIME — every HANIME guard in
+    // the app lists this kind next to it.
+    HENTAI_FALLBACK,
     LEGACY_ANILIST,
   }
 
@@ -97,6 +133,7 @@ object SourceIds {
       bolbolPostId(domainId) != null -> SourceKind.BOLBOL_JAN
       hanimeId(domainId) != null -> SourceKind.HANIME
       isSexVideoId(domainId) -> SourceKind.SEXVIDEO
+      isHentaiFallbackId(domainId) -> SourceKind.HENTAI_FALLBACK
       animexId(domainId) != null -> SourceKind.ANIMEX
       else -> null
     }
