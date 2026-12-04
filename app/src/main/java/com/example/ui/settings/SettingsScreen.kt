@@ -95,6 +95,7 @@ import com.example.R
 import com.example.data.remote.common.AdultProxyConfigHolder
 import com.example.data.remote.common.ConnectivityProbe
 import com.example.data.remote.common.ConnectivityProbeResult
+import com.example.data.remote.common.DiagLogger
 import com.example.data.remote.common.ProbeErrorKind
 import com.example.data.remote.common.ProxyEndpoint
 import com.example.data.remote.common.VpnDetector
@@ -156,9 +157,13 @@ fun SettingsScreen(
   val folderFailedMsg = stringResource(R.string.settings_download_location_folder_failed)
   val proxyAddressSavedMsg = stringResource(R.string.settings_adult_proxy_address_saved)
   val crashLogEmptyMsg = stringResource(R.string.settings_crash_log_empty)
+  val diagLogEmptyMsg = stringResource(R.string.settings_diag_log_empty)
   // 1.0.31: crash-logger toggle (default OFF) — read synchronously;
   // the flag lives in CrashLogger's SharedPreferences.
   var crashLogEnabled by remember { mutableStateOf(CrashLogger.isEnabled(context)) }
+  // 1.0.46: diagnostics-logger toggle (default OFF) — same agreement
+  // as the crash logger: only on while debugging.
+  var diagLogEnabled by remember { mutableStateOf(DiagLogger.isEnabled(context)) }
 
   // 1.0.41: adult proxy address draft — the text field edits the draft;
   // Done saves it only when it parses (ProxyEndpoint.parse), so an
@@ -244,6 +249,56 @@ fun SettingsScreen(
         true
       }.getOrDefault(false)
     if (!shared) toastState.show(crashLogEmptyMsg)
+  }
+
+  // 1.0.46: writes the buffered diagnostics events to Downloads
+  // (timestamped file, latest 3 kept) and toasts the file name.
+  fun saveDiagLog() {
+    val fileName = DiagLogger.saveToDownloads(context)
+    if (fileName != null) {
+      toastState.show(context.getString(R.string.settings_diag_log_saved, fileName))
+    } else {
+      toastState.show(diagLogEmptyMsg)
+    }
+  }
+
+  // 1.0.46: share the latest diagnostics log (public Downloads file
+  // first, internal latest copy as fallback) — same shape as the
+  // crash-log share above.
+  fun shareDiagLog() {
+    val shared =
+      runCatching {
+        val publicUri = DiagLogger.latestPublicLogUri(context)
+        if (publicUri != null) {
+          val intent =
+            Intent(Intent.ACTION_SEND).apply {
+              type = "text/plain"
+              putExtra(Intent.EXTRA_STREAM, publicUri)
+              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+          context.startActivity(
+            Intent.createChooser(intent, context.getString(R.string.settings_diag_log_title))
+          )
+          return@runCatching true
+        }
+        val source = DiagLogger.logFile(context).takeIf { it.exists() } ?: return@runCatching false
+        val dir = File(context.filesDir, "downloads").apply { mkdirs() }
+        val copy = File(dir, DiagLogger.FILE_NAME)
+        source.copyTo(copy, overwrite = true)
+        val uri =
+          FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", copy)
+        val intent =
+          Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+        context.startActivity(
+          Intent.createChooser(intent, context.getString(R.string.settings_diag_log_title))
+        )
+        true
+      }.getOrDefault(false)
+    if (!shared) toastState.show(diagLogEmptyMsg)
   }
 
   LaunchedEffect(Unit) {
@@ -1083,6 +1138,46 @@ fun SettingsScreen(
                 subtitle = stringResource(R.string.settings_crash_log_subtitle),
                 onClick = { shareCrashLog() },
                 testTag = "settings_action_crash_log",
+              )
+
+              SettingsGroupDivider()
+
+              // 1.0.46: diagnostics-logger toggle (default OFF). ON
+              // records proxy, image and feed events into a ring
+              // buffer; OFF auto-saves the buffer to Downloads
+              // first. Nothing is recorded while off.
+              SettingsToggleRow(
+                icon = Icons.Outlined.BugReport,
+                title = stringResource(R.string.settings_diag_log_enabled_title),
+                subtitle = stringResource(R.string.settings_diag_log_enabled_subtitle),
+                checked = diagLogEnabled,
+                onCheckedChange = { enabled ->
+                  DiagLogger.setEnabled(context, enabled)
+                  diagLogEnabled = enabled
+                },
+                testTag = "settings_toggle_diag_log",
+              )
+
+              SettingsGroupDivider()
+
+              // 1.0.46: save the recorded diagnostics log to Downloads.
+              SettingsActionRow(
+                icon = Icons.Outlined.Description,
+                title = stringResource(R.string.settings_diag_log_save_title),
+                subtitle = stringResource(R.string.settings_diag_log_save_subtitle),
+                onClick = { saveDiagLog() },
+                testTag = "settings_action_diag_log_save",
+              )
+
+              SettingsGroupDivider()
+
+              // 1.0.46: share the latest saved diagnostics log.
+              SettingsActionRow(
+                icon = Icons.Outlined.BugReport,
+                title = stringResource(R.string.settings_diag_log_title),
+                subtitle = stringResource(R.string.settings_diag_log_subtitle),
+                onClick = { shareDiagLog() },
+                testTag = "settings_action_diag_log",
               )
             }
           }
