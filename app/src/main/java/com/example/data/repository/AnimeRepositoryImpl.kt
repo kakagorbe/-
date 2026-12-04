@@ -11,6 +11,7 @@ import com.example.data.remote.adult.HStreamApiClient
 import com.example.data.remote.adult.HanimeApiClient
 import com.example.data.remote.adult.HanimeWebSigner
 import com.example.data.remote.adult.HentaiMamaApiClient
+import com.example.data.remote.adult.HentaiPlayApiClient
 import com.example.data.remote.adult.HentaigasmApiClient
 import com.example.data.remote.adult.OppaiStreamApiClient
 import com.example.data.remote.adult.SexVideoApiClient
@@ -91,6 +92,10 @@ class AnimeRepositoryImpl(
   // nullable-optional pattern: without it the adult chain simply
   // skips that source.
   private val hentaigasmApiClient: HentaigasmApiClient? = null,
+  // 1.0.58: HentaiPlay, after Hentaigasm and before Oppai in the
+  // chain. Same nullable-optional pattern: without it the adult
+  // chain simply skips that source.
+  private val hentaiPlayApiClient: HentaiPlayApiClient? = null,
   // 1.0.35: sex-video sources (Pornhub -> RedTube -> Eporner ->
   // XVideos -> XNXX -> xHamster). Same nullable-optional pattern;
   // the cache dir backs the sex-video registry (see [adultResolver]).
@@ -128,6 +133,7 @@ class AnimeRepositoryImpl(
         hStream = hStreamApiClient,
         oppaiStream = oppaiStreamApiClient,
         hentaigasm = hentaigasmApiClient,
+        hentaiPlay = hentaiPlayApiClient,
         sexVideo = sexVideoResolver,
       )
     }
