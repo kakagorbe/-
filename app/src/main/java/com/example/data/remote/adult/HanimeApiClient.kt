@@ -1,6 +1,7 @@
 package com.example.data.remote.adult
 
 import android.text.Html
+import com.example.data.remote.common.DiagLogger
 import com.example.data.remote.common.HttpStatusException
 import com.example.data.remote.common.NetworkFailure
 import com.example.data.remote.common.NetworkResult
@@ -99,16 +100,21 @@ class HanimeApiClient(
    * is returned instead of an error.
    */
   suspend fun fetchCatalog(forceRefresh: Boolean = false): NetworkResult<List<HanimeItem>> {
+    // 1.0.46: time the catalog fetch for the diagnostics log — it is
+    // the biggest adult request (4.5 MB) and the most timeout-prone.
+    val startMs = System.currentTimeMillis()
     if (!forceRefresh) {
       val now = System.currentTimeMillis()
       val memory = inMemoryCatalog
       if (memory != null && now - inMemoryCatalogAtMs < CATALOG_TTL_MS) {
+        DiagLogger.log("FEED", "source=HANIME result=CACHE n=${memory.size} ms=${System.currentTimeMillis() - startMs}")
         return NetworkResult.Success(memory, fromCache = true)
       }
       val disk = readDiskCache()
       if (disk != null && now - disk.second < CATALOG_TTL_MS) {
         inMemoryCatalog = disk.first
         inMemoryCatalogAtMs = disk.second
+        DiagLogger.log("FEED", "source=HANIME result=CACHE n=${disk.first.size} ms=${System.currentTimeMillis() - startMs}")
         return NetworkResult.Success(disk.first, fromCache = true)
       }
     }
@@ -123,6 +129,7 @@ class HanimeApiClient(
           .build()
       val body = fetchCatalogBody(request)
       val items = parseCatalogJson(body)
+      DiagLogger.log("FEED", "source=HANIME result=OK n=${items.size} ms=${System.currentTimeMillis() - startMs}")
       inMemoryCatalog = items
       inMemoryCatalogAtMs = System.currentTimeMillis()
       try {
@@ -143,8 +150,10 @@ class HanimeApiClient(
         // yesterday's titles beat no titles. fromCache marks it.
         inMemoryCatalog = fallback.first
         inMemoryCatalogAtMs = fallback.second
+        DiagLogger.log("FEED", "source=HANIME result=STALE n=${fallback.first.size} err=${e::class.simpleName} ms=${System.currentTimeMillis() - startMs}")
         NetworkResult.Success(fallback.first, fromCache = true)
       } else {
+        DiagLogger.log("FEED", "source=HANIME result=FAIL err=${e::class.simpleName} ms=${System.currentTimeMillis() - startMs}")
         NetworkResult.Error(mapFailure(e))
       }
     }
