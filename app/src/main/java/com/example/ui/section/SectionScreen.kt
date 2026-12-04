@@ -34,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -57,6 +58,7 @@ import com.example.ui.home.components.PosterGridShimmerSkeleton
 import com.example.ui.navigation.SectionKind
 import com.example.ui.theme.LocalMehrColors
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 /**
  * 1.0.26: one full section page — the "see all" behind a home row
@@ -88,6 +90,9 @@ fun SectionScreen(
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   var passwordError by remember { mutableStateOf<AdultsPasswordError?>(null) }
+  // 1.0.53: the unlock is suspend (the subscription check is a
+  // network call) — the dialog's confirm launches it here.
+  val scope = rememberCoroutineScope()
 
   // 1.0.49 (Fix 1): on every return, pick up posters borrowed on a
   // details page — the same resume hook HomeScreen uses for
@@ -112,10 +117,8 @@ fun SectionScreen(
     AdultsPasswordDialog(
       error = passwordError,
       onConfirm = { password ->
-        if (viewModel.unlock(password)) {
-          passwordError = null
-        } else {
-          passwordError = AdultsPasswordError.WRONG
+        scope.launch {
+          passwordError = viewModel.unlock(password)
         }
       },
       onDismiss = onBackClick,
