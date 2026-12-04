@@ -13,6 +13,7 @@ import com.example.data.remote.common.NetworkModule
 import com.example.data.remote.common.NetworkResult
 import com.example.data.remote.common.ProxyEndpoint
 import com.example.data.remote.common.ProxyTester
+import com.example.data.remote.common.ProxyTestOutcome
 import com.example.data.remote.common.ZeusProxyList
 import kotlinx.coroutines.Job
 import com.example.domain.model.AppAudioLanguage
@@ -87,8 +88,10 @@ class SettingsViewModel(
   private val _backupListError = MutableStateFlow(false)
   val backupListError: StateFlow<Boolean> = _backupListError.asStateFlow()
 
-  // 1.0.41: best-proxy test result. Only the WINNER is ever shown —
-  // no per-proxy rows (Amin's call, 2026-12-04).
+  // 1.0.41: best-proxy test result. 1.0.62: the test NO LONGER
+  // auto-applies anything — it fills bestProxies (top 3, see below)
+  // and the user taps a row to apply it (Amin's call, 2026-12-05,
+  // reversing the 1.0.41 "only the winner" call).
   sealed interface ProxyTestUiState {
     data object Idle : ProxyTestUiState
 
@@ -101,6 +104,13 @@ class SettingsViewModel(
   val proxyTestState: StateFlow<ProxyTestUiState> = _proxyTestState.asStateFlow()
 
   private var proxyTestJob: Job? = null
+
+  // 1.0.62: top-3 healthy backups from the last best-proxy test,
+  // excluding the currently active proxy. Empty = no test yet, or
+  // no healthy backup. Cleared when a new test starts; a row leaves
+  // the list once the user applies it.
+  private val _bestProxies = MutableStateFlow<List<ProxyTestOutcome>>(emptyList())
+  val bestProxies: StateFlow<List<ProxyTestOutcome>> = _bestProxies.asStateFlow()
 
   // 1.0.45: single-proxy test result — the same Idle/Testing/Done
   // shape as the best-proxy test, but a SEPARATE state, so the two
@@ -374,11 +384,15 @@ class SettingsViewModel(
   /**
    * 1.0.41: best-proxy test. Tests the primary + the picked
    * country's list concurrently (a real request through each proxy,
-   * 4 s each) and pins the FASTEST WORKING one as the active proxy.
-   * The primary wins ties. When nothing works, the previous active
-   * proxy stays and the failure is reported honestly. A second tap
-   * while testing is ignored; leaving the screen cancels the job
-   * (onCleared). Only the winner is ever shown — no per-proxy rows.
+   * 4 s each). The primary wins ties. When nothing works, the
+   * previous active proxy stays and the failure is reported honestly.
+   * A second tap while testing is ignored; leaving the screen cancels
+   * the job (onCleared).
+   * 1.0.62: the test NO LONGER applies anything itself. It fills
+   * [bestProxies] with the 3 fastest healthy backups except the
+   * currently active proxy ([ProxyTester.pickTop3]) and the user taps
+   * a row to apply it ([applyBestProxy]). The "primary is fastest"
+   * message stays, but the selection is left untouched.
    */
   fun runBestProxyTest() {
     if (_proxyTestState.value == ProxyTestUiState.Testing) return
@@ -386,6 +400,7 @@ class SettingsViewModel(
     proxyTestJob =
       viewModelScope.launch {
         _proxyTestState.value = ProxyTestUiState.Testing
+        _bestProxies.value = emptyList()
         try {
           val s = settings.value
           val primary = ProxyEndpoint.parse(s.adultProxyAddress)
@@ -427,20 +442,22 @@ class SettingsViewModel(
               )
             return@launch
           }
+          // 1.0.62: the test only MEASURES — the active proxy is left
+          // untouched until the user taps a row (see applyBestProxy).
+          val active = ProxyEndpoint.parse(s.backupProxySelection) ?: primary
+          _bestProxies.value = ProxyTester.pickTop3(active, outcomes)
           val latency = outcomes.firstOrNull { it.endpoint == best }?.latencyMs ?: 0L
           if (best == primary) {
-            settingsRepository.updateBackupProxySelection("")
             _proxyTestState.value =
               ProxyTestUiState.Done(
                 appContext.getString(R.string.settings_backup_test_primary, latency),
                 true,
               )
           } else {
-            settingsRepository.updateBackupProxySelection(best.toUrl())
             _proxyTestState.value =
               ProxyTestUiState.Done(
                 appContext.getString(
-                  R.string.settings_backup_test_best,
+                  R.string.settings_backup_test_top,
                   ZeusProxyList.countryName(s.backupProxyCountry),
                   latency,
                 ),
@@ -458,6 +475,33 @@ class SettingsViewModel(
             )
         }
       }
+  }
+
+  /**
+   * 1.0.62: applies one of the top-3 rows the user tapped. A backup
+   * endpoint is pinned first in the chain; tapping the primary
+   * switches back to Auto (primary first). The tapped row leaves the
+   * list, and the result line confirms the apply. This is the ONLY
+   * place a best-proxy test result changes the active proxy — the
+   * test itself never applies anything anymore.
+   */
+  fun applyBestProxy(outcome: ProxyTestOutcome) {
+    val primary = ProxyEndpoint.parse(settings.value.adultProxyAddress)
+    if (outcome.endpoint == primary) {
+      setBackupSelection("")
+    } else {
+      setBackupSelection(outcome.endpoint.toUrl())
+    }
+    _bestProxies.value = _bestProxies.value.filter { it.endpoint != outcome.endpoint }
+    _proxyTestState.value =
+      ProxyTestUiState.Done(
+        appContext.getString(
+          R.string.settings_backup_applied,
+          outcome.endpoint.masked(),
+          outcome.latencyMs ?: 0L,
+        ),
+        true,
+      )
   }
 
   /**
