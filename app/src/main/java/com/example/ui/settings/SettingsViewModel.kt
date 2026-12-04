@@ -27,6 +27,9 @@ import com.example.domain.repository.AnimeRepository
 import com.example.domain.repository.DownloadRepository
 import com.example.domain.repository.LibraryRepository
 import com.example.domain.repository.SettingsRepository
+import com.example.ui.player.PlayerSubtitleStyle
+import com.example.ui.player.PlayerSubtitleStyleStore
+import com.example.ui.player.migrateSubtitleExtrasToSharedStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -115,6 +118,16 @@ class SettingsViewModel(
   val events: SharedFlow<String> = _events.asSharedFlow()
 
   init {
+    // 1.0.60: one-time subtitle migration (player-local store ->
+    // shared store) so the Settings popup shows the values the
+    // player panel already saved. Idempotent; see
+    // migrateSubtitleExtrasToSharedStore.
+    viewModelScope.launch {
+      migrateSubtitleExtrasToSharedStore(
+        settingsRepository,
+        PlayerSubtitleStyleStore(appContext),
+      )
+    }
     refreshImageCacheSize()
     refreshDownloadedStorageSize()
     downloadRepository?.let { repo ->
@@ -158,6 +171,23 @@ class SettingsViewModel(
 
   fun setEnableSubtitlesByDefault(enabled: Boolean) {
     viewModelScope.launch { settingsRepository.updateEnableSubtitlesByDefault(enabled) }
+  }
+
+  // 1.0.60: the Settings subtitle popup saves the whole style in one
+  // call — the same eight fields the player panel writes one by one
+  // (see PlayerActivity.onSubtitleStyleChanged). One shared store, so
+  // the two UIs always agree.
+  fun setSubtitleStyle(style: PlayerSubtitleStyle) {
+    viewModelScope.launch {
+      settingsRepository.updateSubtitleFontSize(style.fontSizeSp)
+      settingsRepository.updateSubtitleTextColor(style.textColor.name)
+      settingsRepository.updateSubtitleBackground(style.background.name)
+      settingsRepository.updateSubtitleFontFamily(style.fontFamily.name)
+      settingsRepository.updateSubtitleBold(style.bold)
+      settingsRepository.updateSubtitleVerticalPosition(style.verticalPosition.name)
+      settingsRepository.updateSubtitleOffsetMs(style.subtitleOffsetMs)
+      settingsRepository.updateSubtitleMaxLineMs(style.maxLineDurationMs)
+    }
   }
 
   fun setDataSaverEnabled(enabled: Boolean) {
