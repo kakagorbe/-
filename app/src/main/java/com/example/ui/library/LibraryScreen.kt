@@ -2,6 +2,7 @@
 
 package com.example.ui.library
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
@@ -30,7 +31,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -66,6 +70,7 @@ import com.example.domain.model.WatchlistAnime
 import com.example.domain.model.WatchlistStatus
 import com.example.domain.repository.EpisodeProgress
 import com.example.ui.components.MehrLottieEmptyState
+import com.example.ui.home.components.AdultsPasswordDialog
 import com.example.ui.home.components.AnimePosterGridCard
 import com.example.ui.home.components.HomeSectionHeader
 import com.example.ui.home.components.PosterGridShimmerSkeleton
@@ -83,12 +88,27 @@ fun LibraryScreen(
   initialTab: LibraryTab = LibraryTab.WATCHLIST,
   onOpenAnimeDetails: (Int, String) -> Unit,
   onDiscoverAnimeClick: () -> Unit = {},
+  // 1.0.50: "رمز رو بلد نیستم" in the adults password dialog — same
+  // Telegram link as the home Adults section and the adults search.
+  onDontKnowPassword: () -> Unit = {},
   sharedTransitionScope: SharedTransitionScope? = null,
   animatedVisibilityScope: AnimatedVisibilityScope? = null,
   modifier: Modifier = Modifier,
 ) {
   val watchlist by viewModel.watchlist.collectAsStateWithLifecycle()
   val historyItems by viewModel.continueWatching.collectAsStateWithLifecycle()
+  // 1.0.50: adults halves of both lists + the adults-view gate state.
+  val adultWatchlist by viewModel.adultWatchlist.collectAsStateWithLifecycle()
+  val adultHistory by viewModel.adultContinueWatching.collectAsStateWithLifecycle()
+  val adultsView by viewModel.adultsView.collectAsStateWithLifecycle()
+  val showAdultsPasswordDialog by viewModel.showAdultsPasswordDialog.collectAsStateWithLifecycle()
+  val adultsPasswordError by viewModel.adultsPasswordError.collectAsStateWithLifecycle()
+  // 1.0.50: the list actually on screen — the adults half while an
+  // adults view is open, the normal list otherwise. Every consumer
+  // below (header counts, background poster, grid/list, removal)
+  // reads these, never the raw normal lists.
+  val activeWatchlist = if (adultsView == LibraryAdultsView.WATCHLIST) adultWatchlist else watchlist
+  val activeHistory = if (adultsView == LibraryAdultsView.HISTORY) adultHistory else historyItems
   // 1.0.20: progress rings — completed-episode counts + known totals per
   // anime (real data only; an anime with no rows or no known total gets
   // no ring — see libraryRingFraction).
@@ -102,18 +122,28 @@ fun LibraryScreen(
   // which is keyed by anime id and resolved against the current list.
   var selectedTab by rememberSaveable(initialTab) { mutableStateOf(initialTab) }
   var pendingRemovalId by rememberSaveable { mutableStateOf<Int?>(null) }
-  val pendingRemoval = watchlist?.firstOrNull { it.animeId == pendingRemovalId }
+  val pendingRemoval = activeWatchlist?.firstOrNull { it.animeId == pendingRemovalId }
+
+  // 1.0.50: system back closes an open adults view instead of
+  // leaving the Library; switching tabs closes it too, so an adults
+  // view can never linger on the wrong tab.
+  BackHandler(enabled = adultsView != LibraryAdultsView.NONE) {
+    viewModel.onAdultsViewClosed()
+  }
 
   LaunchedEffect(initialTab) {
     selectedTab = initialTab
+    viewModel.onAdultsViewClosed()
   }
 
   // 1.0.20 (Glass): live blurred poster behind the library — first
   // watchlist cover on the watchlist tab, first history cover on the
   // history tab; null (plain Glass colour) while loading or empty.
+  // 1.0.50: in an adults view the first ADULT cover is used — the
+  // view itself is password-gated, so that is the point.
   val libraryPosterUrl =
-    if (selectedTab == LibraryTab.WATCHLIST) watchlist?.firstOrNull()?.coverImageUrl
-    else historyItems?.firstOrNull()?.coverImageUrl
+    if (selectedTab == LibraryTab.WATCHLIST) activeWatchlist?.firstOrNull()?.coverImageUrl
+    else activeHistory?.firstOrNull()?.coverImageUrl
   GlassBackground(
     posterUrl = libraryPosterUrl,
     modifier = modifier,
@@ -125,9 +155,12 @@ fun LibraryScreen(
     ) {
       LibraryHeaderAndTabs(
         selectedTab = selectedTab,
-        watchlistCount = watchlist?.size ?: 0,
-        historyCount = historyItems?.size ?: 0,
-        onSelectTab = { selectedTab = it },
+        watchlistCount = activeWatchlist?.size ?: 0,
+        historyCount = activeHistory?.size ?: 0,
+        onSelectTab = {
+          selectedTab = it
+          viewModel.onAdultsViewClosed()
+        },
       )
 
       LibrarySortRow(
@@ -136,8 +169,10 @@ fun LibraryScreen(
       )
 
       // 1.0.5: status chips — watchlist tab only; the history tab has no
-      // statuses to filter by.
-      if (selectedTab == LibraryTab.WATCHLIST) {
+      // statuses to filter by. 1.0.50: hidden in the adults watchlist
+      // view — the counts are normal-only and the adults list ignores
+      // the status filter.
+      if (selectedTab == LibraryTab.WATCHLIST && adultsView == LibraryAdultsView.NONE) {
         LibraryStatusFilterRow(
           selectedStatus = statusFilter,
           // "All" count is the unfiltered total, not the filtered list size.
@@ -153,9 +188,34 @@ fun LibraryScreen(
         )
       }
 
+      // 1.0.50: adults entries — one per tab, behind the password
+      // gate. In an adults view this spot shows the back header
+      // instead, so the entry can never sit above an open adults list.
+      if (adultsView != LibraryAdultsView.NONE) {
+        LibraryAdultsViewHeader(
+          title =
+            stringResource(
+              if (adultsView == LibraryAdultsView.WATCHLIST) R.string.library_adults_watchlist_entry
+              else R.string.library_adults_history_entry
+            ),
+          onBack = viewModel::onAdultsViewClosed,
+        )
+      } else {
+        LibraryAdultsEntryRow(
+          label =
+            stringResource(
+              if (selectedTab == LibraryTab.WATCHLIST) R.string.library_adults_watchlist_entry
+              else R.string.library_adults_history_entry
+            ),
+          onClick =
+            if (selectedTab == LibraryTab.WATCHLIST) viewModel::onAdultsWatchlistClicked
+            else viewModel::onAdultsHistoryClicked,
+        )
+      }
+
       when (selectedTab) {
         LibraryTab.WATCHLIST -> {
-          val list = watchlist
+          val list = activeWatchlist
           if (list == null) {
             // First load: shimmer, not a false empty state.
             Box(
@@ -168,7 +228,9 @@ fun LibraryScreen(
             // 1.0.5: a status filter that matches nothing is a different
             // empty state from an empty watchlist — its CTA clears the
             // filter instead of sending the user off to discover anime.
-            if (statusFilter != null) {
+            // 1.0.50: the adults view ignores the status filter, so a
+            // stale filter must never trigger this state there.
+            if (statusFilter != null && adultsView == LibraryAdultsView.NONE) {
               Box(
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 24.dp),
                 contentAlignment = Alignment.Center,
@@ -179,6 +241,22 @@ fun LibraryScreen(
                   ctaLabel = stringResource(R.string.library_filter_show_all),
                   onCtaClick = { viewModel.setStatusFilter(null) },
                   modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp).testTag("library_filter_empty_state"),
+                )
+              }
+            } else if (adultsView == LibraryAdultsView.WATCHLIST) {
+              // 1.0.50: empty adults watchlist — no discover CTA: the
+              // adults view must never send the user to normal anime.
+              Box(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 24.dp),
+                contentAlignment = Alignment.Center,
+              ) {
+                MehrLottieEmptyState(
+                  title = stringResource(R.string.library_adults_watchlist_empty),
+                  subtitle = stringResource(R.string.library_adults_watchlist_empty_subtitle),
+                  ctaLabel = null,
+                  onCtaClick = null,
+                  modifier =
+                    Modifier.fillMaxWidth().widthIn(max = 520.dp).testTag("library_adults_watchlist_empty_state"),
                 )
               }
             } else {
@@ -251,7 +329,7 @@ fun LibraryScreen(
         }
 
         LibraryTab.HISTORY -> {
-          val history = historyItems
+          val history = activeHistory
           if (history == null) {
             // First load: shimmer, not a false empty state.
             Box(
@@ -266,12 +344,26 @@ fun LibraryScreen(
               contentAlignment = Alignment.Center,
             ) {
               MehrLottieEmptyState(
-                title = stringResource(R.string.library_history_empty_title),
-                subtitle = stringResource(R.string.empty_state_discover_message),
-                ctaLabel = stringResource(R.string.empty_state_discover_cta),
-                onCtaClick = onDiscoverAnimeClick,
+                // 1.0.50: empty adults history — its own copy, no
+                // discover CTA (same rule as the adults watchlist).
+                title =
+                  stringResource(
+                    if (adultsView == LibraryAdultsView.HISTORY) R.string.library_adults_history_empty
+                    else R.string.library_history_empty_title
+                  ),
+                subtitle =
+                  stringResource(
+                    if (adultsView == LibraryAdultsView.HISTORY) R.string.library_adults_history_empty_subtitle
+                    else R.string.empty_state_discover_message
+                  ),
+                ctaLabel = if (adultsView == LibraryAdultsView.HISTORY) null else stringResource(R.string.empty_state_discover_cta),
+                onCtaClick = if (adultsView == LibraryAdultsView.HISTORY) null else onDiscoverAnimeClick,
                 modifier =
-                  Modifier.fillMaxWidth().widthIn(max = 520.dp).testTag("library_history_empty_state"),
+                  Modifier.fillMaxWidth().widthIn(max = 520.dp)
+                    .testTag(
+                      if (adultsView == LibraryAdultsView.HISTORY) "library_adults_history_empty_state"
+                      else "library_history_empty_state"
+                    ),
               )
             }
           } else {
@@ -280,7 +372,11 @@ fun LibraryScreen(
               contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
               verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-              item(key = "history_actions_row") {
+              // 1.0.50: no clear-all in the adults history view — it
+              // clears EVERYTHING (normal history too), which is not
+              // what the user asked for inside the adults view.
+              if (adultsView == LibraryAdultsView.NONE) {
+                item(key = "history_actions_row") {
                 Row(
                   modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                   horizontalArrangement = Arrangement.End,
@@ -297,6 +393,7 @@ fun LibraryScreen(
                     )
                   }
                 }
+              }
               }
 
               items(items = history, key = { "hist_${it.animeId}" }) { progress ->
@@ -364,6 +461,18 @@ fun LibraryScreen(
             Text(text = stringResource(R.string.action_cancel))
           }
         },
+      )
+    }
+
+    // 1.0.50: the adults password dialog — the same dialog (and the
+    // same fixed password) as the home Adults section and the adults
+    // search. A correct password opens the pending adults view.
+    if (showAdultsPasswordDialog) {
+      AdultsPasswordDialog(
+        error = adultsPasswordError,
+        onConfirm = viewModel::onAdultsPasswordEntered,
+        onDismiss = viewModel::onAdultsPasswordDialogDismissed,
+        onDontKnowPassword = onDontKnowPassword,
       )
     }
   }
@@ -793,3 +902,105 @@ private fun WatchlistAnime.toAnimeCardModel(): Anime =
     coverImageUrl = coverImageUrl,
     bannerImageUrl = bannerImageUrl,
   )
+
+/**
+ * 1.0.50: the adults entry row — one per Library tab (watchlist /
+ * history). A clearly marked, lock-gated row: tapping it opens the
+ * adults half of that list behind the password gate (or straight
+ * away when the session is already unlocked). The "۱۸+" pill marks
+ * it as adult at a glance; the row itself shows no titles, no
+ * posters, no counts — nothing adult leaks before the gate.
+ */
+@Composable
+private fun LibraryAdultsEntryRow(
+  label: String,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val mehrColors = LocalMehrColors.current
+  Surface(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp)
+        .clip(RoundedCornerShape(20.dp))
+        .clickable(onClick = onClick)
+        .testTag("library_adults_entry"),
+    shape = RoundedCornerShape(20.dp),
+    color = mehrColors.glassSurface,
+    border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.42f)),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.Lock,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(20.dp),
+      )
+      Text(
+        text = label,
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.weight(1f),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Surface(
+        shape = RoundedCornerShape(100.dp),
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+      ) {
+        Text(
+          text = "۱۸+",
+          style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+          color = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+        )
+      }
+      Icon(
+        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(20.dp),
+      )
+    }
+  }
+}
+
+/**
+ * 1.0.50: the header of an open adults view — back arrow + the
+ * adults list title. Sits where the entry row was, so the entry can
+ * never sit above an open adults list.
+ */
+@Composable
+private fun LibraryAdultsViewHeader(
+  title: String,
+  onBack: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Row(
+    modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    IconButton(
+      onClick = onBack,
+      modifier = Modifier.minimumInteractiveComponentSize().testTag("library_adults_back"),
+    ) {
+      Icon(
+        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+        contentDescription = stringResource(R.string.cd_back),
+        tint = MaterialTheme.colorScheme.onSurface,
+      )
+    }
+    Text(
+      text = title,
+      style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+      color = MaterialTheme.colorScheme.onSurface,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+  }
+}
