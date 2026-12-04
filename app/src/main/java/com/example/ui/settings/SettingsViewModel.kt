@@ -529,7 +529,13 @@ class SettingsViewModel(
       viewModelScope.launch {
         _singleProxyTestState.value = ProxyTestUiState.Testing
         try {
-          val outcome = ProxyTester.testSingle(endpoint)
+          // 1.0.64: the probe MUST run on Dispatchers.IO — testOne
+          // does a BLOCKING OkHttp execute(); on viewModelScope's
+          // Main it threw NetworkOnMainThreadException on EVERY tap
+          // (a RuntimeException, so testOne's generic catch reported
+          // it as "unreachable"). The best test never hit this:
+          // testProxies runs each probe in async(Dispatchers.IO).
+          val outcome = withContext(Dispatchers.IO) { ProxyTester.testSingle(endpoint) }
           _singleProxyTestState.value =
             if (outcome.latencyMs != null) {
               ProxyTestUiState.Done(
