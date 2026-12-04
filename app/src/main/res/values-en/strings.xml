@@ -116,6 +116,7 @@
     <string name="details_play">Play</string>
     <!-- 1.0.49: trailer badge on the sex-video details page (Fix 3). -->
     <string name="trailer_badge">Trailer</string>
+    <string name="details_kind_sex_video">18+ video</string>
     <string name="details_resume_episode">Continue episode %1$s</string>
     <string name="details_add_watchlist">+ My List</string>
     <string name="details_remove_watchlist">Remove from List</string>
