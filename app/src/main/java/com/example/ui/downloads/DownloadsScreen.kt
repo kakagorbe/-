@@ -51,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +70,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.download.detectContainerOf
+import com.example.data.download.extractPersianSidecar
+import com.example.data.download.findSubtitleSidecar
+import com.example.data.remote.streaming.StreamingSource
 import com.example.domain.model.DownloadExportFailure
 import com.example.domain.model.DownloadExportResult
 import com.example.domain.model.DownloadItem
@@ -86,6 +90,9 @@ import com.example.ui.theme.GlassBackground
 import com.example.ui.theme.LocalMehrColors
 import com.example.ui.theme.glassBackdropBlur
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun DownloadsScreen(
@@ -94,6 +101,10 @@ fun DownloadsScreen(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
+  // 1.0.70: lazy sidecar backfill for files downloaded before 1.0.70
+  // runs in this scope (extraction is IO work, never on the main
+  // thread); the share / external-play intent fires when it finishes.
+  val externalScope = rememberCoroutineScope()
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val exportingIds by viewModel.exportingIds.collectAsStateWithLifecycle()
   val selectMode by viewModel.selectMode.collectAsStateWithLifecycle()
@@ -175,23 +186,64 @@ fun DownloadsScreen(
   // 1.0.32: play a finished download in an external player (MX Player
   // / VLC / mpv-android, via the system chooser) — same intent pattern
   // as PlayerActivity.openWithExternalPlayer for a local file: the
-  // container is sniffed from the file's own bytes, not its name, and
-  // the subtitle track is inside the file, so no "subs" extras. The
+  // container is sniffed from the file's own bytes, not its name. The
   // private file is the source, so this works no matter where the
   // export copy lives (public Downloads or the custom folder).
+  // 1.0.70: a Persian sidecar next to the video goes along as "subs"
+  // extras, so MX Player shows it by name instead of the dozens of
+  // embedded "Animex" tracks. A file downloaded before 1.0.70 gets
+  // its sidecar lazily here (on Dispatchers.IO); a failure plays the
+  // video alone, like before.
   fun playWithExternalPlayer(item: DownloadItem) {
     val file = item.localFilePath?.let(::File)?.takeIf { it.exists() }
     if (file == null) {
       missingFileItem = item
       return
     }
+    val existing = findSubtitleSidecar(file)
+    if (existing != null) {
+      playExternally(item, existing)
+      return
+    }
+    externalScope.launch {
+      val sidecar =
+        runCatching { withContext(Dispatchers.IO) { extractPersianSidecar(file) } }
+          .getOrNull()
+      playExternally(item, sidecar)
+    }
+  }
+
+  // 1.0.70: the external-player intent for a finished download — video
+  // alone, or video + Persian sidecar as "subs" extras.
+  fun playExternally(item: DownloadItem, sidecar: File?) {
+    val video = item.localFilePath?.let(::File)?.takeIf { it.exists() } ?: return
     val uri =
-      FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+      FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", video)
     val intent =
       Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(uri, detectContainerOf(file)?.mimeType ?: "video/*")
+        setDataAndType(uri, detectContainerOf(video)?.mimeType ?: "video/*")
         putExtra("title", "${item.animeTitle} - ${item.episodeTitle}")
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        sidecar?.let {
+          val sidecarUri =
+            FileProvider.getUriForFile(
+              context,
+              "${context.packageName}.fileprovider",
+              it,
+            )
+          putExtra("subs", arrayOf(sidecarUri))
+          putExtra("subs.enable", arrayOf(sidecarUri))
+          // The sidecar is Persian, except AniVault's separate English
+          // subtitle (its persianName says so).
+          val subtitleNameRes =
+            if (item.sourceName == StreamingSource.ANIVAULT.persianName) {
+              R.string.badge_english_sub
+            } else {
+              R.string.badge_persian_sub
+            }
+          putExtra("subs.name", arrayOf(context.getString(subtitleNameRes)))
+          putExtra("subs.filename", arrayOf(it.name))
+        }
       }
     try {
       context.startActivity(
@@ -205,18 +257,52 @@ fun DownloadsScreen(
   // 1.0.32: share a finished download (video file) with any app — same
   // private file as the external player, so the custom-folder choice
   // does not matter here either.
+  // 1.0.70: when a subtitle sidecar sits next to the video, BOTH files
+  // go out with ACTION_SEND_MULTIPLE so the subtitle travels with the
+  // episode. A file downloaded before 1.0.70 gets its sidecar lazily
+  // here (on Dispatchers.IO); a failure shares the video alone, like
+  // before. A sidecar that already exists shares at once, with no wait.
   fun shareDownloadedFile(item: DownloadItem) {
     val file = item.localFilePath?.let(::File)?.takeIf { it.exists() }
     if (file == null) {
       missingFileItem = item
       return
     }
-    val uri =
-      FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val existing = findSubtitleSidecar(file)
+    if (existing != null) {
+      shareFiles(file, existing)
+      return
+    }
+    externalScope.launch {
+      val sidecar =
+        runCatching { withContext(Dispatchers.IO) { extractPersianSidecar(file) } }
+          .getOrNull()
+      shareFiles(file, sidecar)
+    }
+  }
+
+  // 1.0.70: the actual share intent — one file, or video + sidecar.
+  fun shareFiles(video: File, sidecar: File?) {
+    val videoUri =
+      FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", video)
+    if (sidecar == null) {
+      val intent =
+        Intent(Intent.ACTION_SEND).apply {
+          type = detectContainerOf(video)?.mimeType ?: "video/*"
+          putExtra(Intent.EXTRA_STREAM, videoUri)
+          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+      context.startActivity(
+        Intent.createChooser(intent, context.getString(R.string.downloads_share_file))
+      )
+      return
+    }
+    val sidecarUri =
+      FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", sidecar)
     val intent =
-      Intent(Intent.ACTION_SEND).apply {
-        type = detectContainerOf(file)?.mimeType ?: "video/*"
-        putExtra(Intent.EXTRA_STREAM, uri)
+      Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+        type = "*/*"
+        putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(videoUri, sidecarUri))
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
       }
     context.startActivity(
