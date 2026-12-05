@@ -156,6 +156,69 @@ class DownloadsViewModel(
     viewModelScope.launch { downloadRepository.clearAllDownloads() }
   }
 
+  /** 1.0.69: pause-all — active + waiting rows become PAUSED. */
+  fun pauseAllDownloads() {
+    viewModelScope.launch { downloadRepository.pauseAllDownloads() }
+  }
+
+  /** 1.0.69: resume-all — every PAUSED row returns to the queue. */
+  fun resumeAllDownloads() {
+    viewModelScope.launch { downloadRepository.resumeAllDownloads() }
+  }
+
+  /** 1.0.69: delete-completed — only COMPLETED rows (and files) go. */
+  fun deleteCompletedDownloads() {
+    viewModelScope.launch { downloadRepository.deleteCompletedDownloads() }
+  }
+
+  /**
+   * 1.0.69 (sample 3): selection mode — the user picks one or several
+   * QUEUED rows (square checkboxes on the waiting rows) and moves them
+   * together with the floating arrow popup. Only QUEUED rows can be
+   * selected; the DOWNLOADING head is locked out.
+   */
+  private val _selectMode = MutableStateFlow(false)
+  val selectMode: StateFlow<Boolean> = _selectMode.asStateFlow()
+
+  private val _selectedIds = MutableStateFlow<Set<String>>(emptySet())
+  val selectedIds: StateFlow<Set<String>> = _selectedIds.asStateFlow()
+
+  /** 1.0.69 (sample 3): enter selection mode, or leave it (clears). */
+  fun toggleSelectMode() {
+    if (_selectMode.value) exitSelectMode() else _selectMode.value = true
+  }
+
+  /** 1.0.69 (sample 3): tick/untick one QUEUED row. */
+  fun toggleSelection(downloadId: String) {
+    if (!_selectMode.value) return
+    _selectedIds.update { if (downloadId in it) it - downloadId else it + downloadId }
+  }
+
+  /** 1.0.69 (sample 3): move every selected QUEUED row one place up. */
+  fun moveSelectedUp() {
+    moveSelected(moveUp = true)
+  }
+
+  /** 1.0.69 (sample 3): move every selected QUEUED row one place down. */
+  fun moveSelectedDown() {
+    moveSelected(moveUp = false)
+  }
+
+  private fun moveSelected(moveUp: Boolean) {
+    // Only ids still waiting count — a row that left the queue while
+    // selected (paused, finished, deleted) is silently ignored.
+    val ids =
+      _selectedIds.value.intersect(uiState.value.queued.map { it.id }.toSet())
+    if (ids.isEmpty()) return
+    viewModelScope.launch { downloadRepository.moveSelectedDownloads(ids, moveUp) }
+  }
+
+  /** 1.0.69 (sample 3): leave selection mode and clear the ticks. */
+  fun exitSelectMode() {
+    _selectMode.value = false
+    _selectedIds.value = emptySet()
+  }
+
   /**
    * 1.0.18: copies a completed download to the public Downloads folder.
    * A second tap while a copy is running is ignored; the outcome (saved
