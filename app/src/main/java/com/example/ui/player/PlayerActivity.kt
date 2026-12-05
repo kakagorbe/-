@@ -46,6 +46,8 @@ import com.example.R
 import com.example.data.local.SettingsDataStoreRepository
 import com.example.data.local.db.MehrAnimeDatabase
 import com.example.data.download.detectContainerOf
+import com.example.data.download.extractPersianSidecar
+import com.example.data.download.findSubtitleSidecar
 import com.example.data.local.db.dao.DownloadDao
 import com.example.data.remote.common.AdultProxyHosts
 import com.example.data.remote.common.NetworkModule
@@ -1230,17 +1232,20 @@ class PlayerActivity : ComponentActivity() {
   //   key, so VLC starts from the beginning instead (the user can seek
   //   there). One key cannot carry both types, and Int honours two of
   //   the three players.
-  // - Subtitles: for a LOCAL file there are no "subs" extras — the track
-  //   is inside the file. For a stream, "subs" is only sent when the
-  //   selected quality carries a separate subtitle URL (Filmjoo, rarely;
-  //   the live API returns an empty subtitle_url for the titles
-  //   checked), and then only as a LOCAL FileProvider Uri: MX ignores a
-  //   remote http Uri in "subs" (that is why the subtitle never showed
-  //   before 1.0.16). MX Player and mpv-android take "subs" (Uri[]) +
-  //   "subs.enable" (Uri[], the ones shown immediately — a Uri array,
-  //   NOT a boolean) + "subs.name" (String[]) + "subs.filename"
-  //   (String[]); VLC takes "subtitles_location" (String, the remote
-  //   URL, kept from 1.0.10).
+  // - Subtitles: for a LOCAL file the "subs" extras carry the Persian
+  //   sidecar next to the file when one exists (1.0.70; written by the
+  //   download worker, or lazily here for downloads finished before
+  //   1.0.70) — without a sidecar the embedded track stays the only
+  //   subtitle and no "subs" extras are sent. For a stream, "subs" is
+  //   only sent when the selected quality carries a separate subtitle
+  //   URL (Filmjoo, rarely; the live API returns an empty subtitle_url
+  //   for the titles checked), and then only as a LOCAL FileProvider
+  //   Uri: MX ignores a remote http Uri in "subs" (that is why the
+  //   subtitle never showed before 1.0.16). MX Player and mpv-android
+  //   take "subs" (Uri[]) + "subs.enable" (Uri[], the ones shown
+  //   immediately — a Uri array, NOT a boolean) + "subs.name"
+  //   (String[]) + "subs.filename" (String[]); VLC takes
+  //   "subtitles_location" (String, the remote URL, kept from 1.0.10).
   // - Headers are NOT sent: no documented extra carries Referer /
   //   User-Agent to MX Player, VLC or mpv-android. Links that only
   //   work with the in-app headers may therefore fail outside — the
@@ -1287,7 +1292,39 @@ class PlayerActivity : ComponentActivity() {
           localFile,
         )
         intent.setDataAndType(uri, container?.mimeType ?: "video/*")
-        // No "subs" extras: the subtitle track is inside the file.
+        // 1.0.70: a Persian sidecar next to the file is handed over as
+        // "subs" extras, so MX Player shows it by name instead of the
+        // dozens of embedded "Animex" tracks. The sidecar is written
+        // by the download worker for new downloads; a file downloaded
+        // before 1.0.70 gets its sidecar lazily here, on
+        // Dispatchers.IO — a failure only logs, and the handoff
+        // continues without subs, like before. This runs inside the
+        // lifecycleScope coroutine, never on the main thread.
+        val sidecar =
+          findSubtitleSidecar(localFile)
+            ?: runCatching {
+              withContext(Dispatchers.IO) { extractPersianSidecar(localFile) }
+            }.getOrNull()
+        sidecar?.let {
+          val sidecarUri = FileProvider.getUriForFile(
+            this@PlayerActivity,
+            "$packageName.fileprovider",
+            it,
+          )
+          intent.putExtra("subs", arrayOf(sidecarUri))
+          intent.putExtra("subs.enable", arrayOf(sidecarUri))
+          // The sidecar is Persian, except AniVault's separate English
+          // subtitle (its persianName says so); hentai downloads never
+          // carry a sidecar (burned-in subtitles or none at all).
+          val subtitleNameRes =
+            if (downloaded?.sourceName == StreamingSource.ANIVAULT.persianName) {
+              R.string.badge_english_sub
+            } else {
+              R.string.badge_persian_sub
+            }
+          intent.putExtra("subs.name", arrayOf(getString(subtitleNameRes)))
+          intent.putExtra("subs.filename", arrayOf(it.name))
+        }
       } else if (option != null) {
         // Streaming: hand over the remote URL with the MIME of the
         // container the source really serves (see the KDoc above).
