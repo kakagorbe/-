@@ -82,6 +82,30 @@ interface DownloadDao {
     updatedAt: Long = System.currentTimeMillis(),
   )
 
+  /**
+   * 1.0.69: pause-all — every active or waiting row becomes PAUSED in one
+   * write (progress and partial file kept). A paused head hands its turn
+   * to nobody: the pump only starts QUEUED rows, and none are left.
+   */
+  @Query(
+    "UPDATE downloads SET status = 'PAUSED', updatedAtEpochMs = :updatedAt WHERE status IN ('DOWNLOADING', 'QUEUED')"
+  )
+  suspend fun pauseAllDownloads(updatedAt: Long = System.currentTimeMillis())
+
+  /**
+   * 1.0.69: reorder — move the queue-order key of one row. createdAtEpochMs
+   * is only the queue key (never displayed), so rewriting it is how a row
+   * moves up or down in line.
+   */
+  @Query(
+    "UPDATE downloads SET createdAtEpochMs = :createdAt, updatedAtEpochMs = :updatedAt WHERE id = :id"
+  )
+  suspend fun updateCreatedAt(
+    id: String,
+    createdAt: Long,
+    updatedAt: Long = System.currentTimeMillis(),
+  )
+
   @Query("DELETE FROM downloads WHERE id = :id")
   suspend fun deleteById(id: String)
 
