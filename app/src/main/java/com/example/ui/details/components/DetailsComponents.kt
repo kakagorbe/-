@@ -1,7 +1,10 @@
 package com.example.ui.details.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,9 +31,10 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.FileDownload
-import androidx.compose.material.icons.rounded.BookmarkRemove
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Flag
@@ -46,7 +50,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
@@ -68,6 +71,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -153,7 +157,7 @@ fun DetailsActionSection(
           if (isManga) BorderStroke(1.6.dp, MaterialTheme.colorScheme.onPrimary)
           else null,
         modifier =
-          Modifier.weight(1.25f)
+          Modifier.weight(1f)
             .minimumInteractiveComponentSize()
             .heightIn(min = 50.dp)
             .testTag("details_play_button")
@@ -189,43 +193,60 @@ fun DetailsActionSection(
       }
 
       if (showWatchlistButton) {
-        OutlinedButton(
-          onClick = onToggleWatchlist,
-          shape = RoundedCornerShape(100.dp),
-          border =
-            BorderStroke(
-              width = 1.dp,
-              color =
-                if (isInWatchlist) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.outline,
-            ),
-          modifier =
-            Modifier.weight(1f)
-              .minimumInteractiveComponentSize()
-              .heightIn(min = 50.dp)
-              .testTag("details_watchlist_button"),
+        // 1.0.66 (Amin picked sample 1 "classic round"): icon-only
+        // circular watchlist button, same 50dp glass circle as the
+        // share button next to it. Hollow bookmark when not saved,
+        // filled (primary) bookmark when saved. Tap spins the icon
+        // 360° and flashes a check mid-spin, both directions; the
+        // toggle itself is unchanged.
+        val watchlistRotation = remember { Animatable(0f) }
+        var watchlistSpinning by remember { mutableStateOf(false) }
+        LaunchedEffect(watchlistSpinning) {
+          if (watchlistSpinning) {
+            watchlistRotation.animateTo(
+              targetValue = 360f,
+              animationSpec = tween(durationMillis = 640, easing = FastOutSlowInEasing),
+            )
+            watchlistRotation.snapTo(0f)
+            watchlistSpinning = false
+          }
+        }
+        val watchlistRotationValue = watchlistRotation.value
+        val showWatchlistCheck =
+          watchlistSpinning && watchlistRotationValue in 90f..270f
+        Surface(
+          shape = CircleShape,
+          color = mehrColors.glassSurface,
+          border = BorderStroke(1.dp, mehrColors.glassBorder.copy(alpha = 0.55f)),
+          modifier = Modifier.size(50.dp),
         ) {
-          Icon(
-            imageVector =
-              if (isInWatchlist) Icons.Rounded.BookmarkRemove else Icons.Outlined.BookmarkAdd,
-            contentDescription = null,
-            tint =
-              if (isInWatchlist) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(18.dp),
-          )
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(
-            text =
-              if (isInWatchlist) stringResource(R.string.details_remove_watchlist)
-              else stringResource(R.string.details_add_watchlist),
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-            color =
-              if (isInWatchlist) MaterialTheme.colorScheme.primary
-              else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
+          IconButton(
+            onClick = {
+              onToggleWatchlist()
+              if (!watchlistSpinning) watchlistSpinning = true
+            },
+            modifier =
+              Modifier.minimumInteractiveComponentSize().testTag("details_watchlist_button"),
+          ) {
+            Icon(
+              imageVector =
+                when {
+                  showWatchlistCheck -> Icons.Rounded.Check
+                  isInWatchlist -> Icons.Filled.Bookmark
+                  else -> Icons.Outlined.Bookmark
+                },
+              contentDescription =
+                stringResource(
+                  if (isInWatchlist) R.string.details_remove_watchlist
+                  else R.string.details_add_watchlist,
+                ),
+              tint =
+                if (isInWatchlist) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurface,
+              modifier =
+                Modifier.size(24.dp).graphicsLayer { rotationZ = watchlistRotationValue },
+            )
+          }
         }
       }
 
