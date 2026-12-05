@@ -93,7 +93,14 @@ class DownloadsViewModel(
             items
               .filter { it.status == DownloadStatus.QUEUED }
               .sortedBy { it.createdAtEpochMs },
-          paused = items.filter { it.status == DownloadStatus.PAUSED },
+          // 1.0.69d: paused rows display in queue-key order, like the
+          // queue — observeAllDownloads() arrives in updatedAt DESC
+          // order, so without this sort a reorder of paused rows
+          // (their createdAtEpochMs swap) would be invisible.
+          paused =
+            items
+              .filter { it.status == DownloadStatus.PAUSED }
+              .sortedBy { it.createdAtEpochMs },
           failed = items.filter { it.status == DownloadStatus.FAILED },
           completed = items.filter { it.status == DownloadStatus.COMPLETED },
           // Disk is the source of truth; the old maxOf(disk, db) summed
@@ -188,27 +195,30 @@ class DownloadsViewModel(
     if (_selectMode.value) exitSelectMode() else _selectMode.value = true
   }
 
-  /** 1.0.69 (sample 3): tick/untick one QUEUED row. */
+  /** 1.0.69 (sample 3): tick/untick one QUEUED or PAUSED row. */
   fun toggleSelection(downloadId: String) {
     if (!_selectMode.value) return
     _selectedIds.update { if (downloadId in it) it - downloadId else it + downloadId }
   }
 
-  /** 1.0.69 (sample 3): move every selected QUEUED row one place up. */
+  /** 1.0.69 (sample 3): move every selected QUEUED or PAUSED row one place up (each inside its own list). */
   fun moveSelectedUp() {
     moveSelected(moveUp = true)
   }
 
-  /** 1.0.69 (sample 3): move every selected QUEUED row one place down. */
+  /** 1.0.69 (sample 3): move every selected QUEUED or PAUSED row one place down (each inside its own list). */
   fun moveSelectedDown() {
     moveSelected(moveUp = false)
   }
 
   private fun moveSelected(moveUp: Boolean) {
-    // Only ids still waiting count — a row that left the queue while
-    // selected (paused, finished, deleted) is silently ignored.
+    // Only ids still movable count — a row that left the queue and
+    // the paused list while selected (finished, deleted) is silently
+    // ignored. 1.0.69d: paused rows move inside the paused list.
     val ids =
-      _selectedIds.value.intersect(uiState.value.queued.map { it.id }.toSet())
+      _selectedIds.value.intersect(
+        (uiState.value.queued + uiState.value.paused).map { it.id }.toSet()
+      )
     if (ids.isEmpty()) return
     viewModelScope.launch { downloadRepository.moveSelectedDownloads(ids, moveUp) }
   }
