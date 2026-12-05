@@ -14,6 +14,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
+import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.example.R
@@ -35,6 +36,7 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -74,12 +76,15 @@ class EpisodeDownloadWorker(
       val entity = downloadDao.getById(downloadId) ?: return@withContext Result.failure()
 
       // Guard against stale or replayed runs: never (re)download a row that
-      // is already PAUSED (user paused it, or a previous attempt stopped) or
-      // COMPLETED. Without this, a WorkManager retry after a pause would
-      // silently resume the download the user just paused.
+      // is already PAUSED (user paused it, or a previous attempt stopped),
+      // COMPLETED, or QUEUED (waiting for its turn — only the queue pump
+      // starts it). Without this, a WorkManager retry after a pause would
+      // silently resume the download the user just paused, and a retried
+      // run could download a queued row out of turn.
       if (
         entity.status == DownloadStatus.PAUSED.raw ||
-          entity.status == DownloadStatus.COMPLETED.raw
+          entity.status == DownloadStatus.COMPLETED.raw ||
+          entity.status == DownloadStatus.QUEUED.raw
       ) {
         return@withContext Result.success()
       }
@@ -152,7 +157,7 @@ class EpisodeDownloadWorker(
 
         trySetForeground(downloadId, entity.animeTitle, entity.episodeTitle)
 
-        downloadDao.updateProgress(
+        downloadDao.updateProgressIfDownloading(
           id = downloadId,
           downloadedBytes = entity.downloadedBytes,
           totalBytes = entity.totalBytes,
@@ -249,6 +254,10 @@ class EpisodeDownloadWorker(
           ),
         )
         showCompletedNotification(entity.animeTitle, entity.episodeTitle, downloadId.hashCode())
+        // 1.0.68: the queue moves on — the next waiting download starts.
+        runCatching {
+          DownloadQueuePump.pump(downloadDao, WorkManager.getInstance(applicationContext))
+        }
         Result.success()
       } catch (cancelled: CancellationException) {
         cancelProgressNotification(downloadId)
@@ -261,6 +270,16 @@ class EpisodeDownloadWorker(
             localFilePath = targetFile?.absolutePath,
             errorMessage = null,
           )
+          // 1.0.68: the worker itself paused the head (e.g. the system
+          // stopped it) — the next queued download gets its turn. A user
+          // pause is pumped by the repository instead: there the row is
+          // already PAUSED, so this branch does not run. NonCancellable:
+          // this catch runs in a cancelled coroutine.
+          runCatching {
+            withContext(NonCancellable) {
+              DownloadQueuePump.pump(downloadDao, WorkManager.getInstance(applicationContext))
+            }
+          }
         }
         throw cancelled
       } catch (e: Exception) {
@@ -274,6 +293,12 @@ class EpisodeDownloadWorker(
               localFilePath = targetFile?.absolutePath,
               errorMessage = null,
             )
+            // 1.0.68: same as the CancellationException branch above.
+            runCatching {
+              withContext(NonCancellable) {
+                DownloadQueuePump.pump(downloadDao, WorkManager.getInstance(applicationContext))
+              }
+            }
           }
           // Stopped (not failed): ask WorkManager to retry with backoff
           // instead of reporting success, so an interrupted download is not
@@ -287,6 +312,10 @@ class EpisodeDownloadWorker(
           localFilePath = targetFile?.absolutePath,
           errorMessage = e.localizedMessage ?: applicationContext.getString(R.string.download_err_generic),
         )
+        // 1.0.68: a failed head hands the turn to the next queued download.
+        runCatching {
+          DownloadQueuePump.pump(downloadDao, WorkManager.getInstance(applicationContext))
+        }
         Result.failure()
       }
     }
@@ -363,7 +392,7 @@ class EpisodeDownloadWorker(
                   if (totalBytes > 0L) ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 99)
                   else 0
                 setProgress(workDataOf(KEY_PROGRESS to percent))
-                downloadDao.updateProgress(
+                downloadDao.updateProgressIfDownloading(
                   id = downloadId,
                   downloadedBytes = downloaded,
                   totalBytes = totalBytes,
@@ -463,7 +492,7 @@ class EpisodeDownloadWorker(
         val estimatedTotal =
           ((downloadedBytes.toDouble() / (index + 1)) * segments.size).toLong().coerceAtLeast(downloadedBytes)
         setProgress(workDataOf(KEY_PROGRESS to percent))
-        downloadDao.updateProgress(
+        downloadDao.updateProgressIfDownloading(
           id = downloadId,
           downloadedBytes = downloadedBytes,
           totalBytes = estimatedTotal,
