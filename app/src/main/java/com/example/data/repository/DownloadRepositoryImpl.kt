@@ -2,15 +2,9 @@ package com.example.data.repository
 
 import android.content.Context
 import android.util.Log
-import androidx.work.BackoffPolicy
-import androidx.work.Constraints
-import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
-import androidx.work.workDataOf
-import com.example.data.download.EpisodeDownloadWorker
+import com.example.data.download.DownloadQueuePump
 import com.example.data.download.exportToPublicDownloads
 import com.example.data.download.readableDownloadName
 import com.example.data.local.db.dao.DownloadDao
@@ -26,7 +20,6 @@ import com.example.domain.model.DownloadStatus
 import com.example.domain.model.Episode
 import com.example.domain.repository.DownloadRepository
 import java.io.File
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -50,7 +43,7 @@ class DownloadRepositoryImpl(
    * Enqueues a download for the given [streamLink] — i.e. exactly the
    * quality the caller picked (the link's [StreamLink.qualityLabel] is
    * stored on the row and drives the HLS variant choice in
-   * [EpisodeDownloadWorker]). Callers that let the user choose a quality
+   * [com.example.data.download.EpisodeDownloadWorker]). Callers that let the user choose a quality
    * pass the link whose label matches the choice; the default is the saved
    * playback quality (720p) — see NOTES.md for the exact call signature
    * the details screen must use.
@@ -124,14 +117,23 @@ class DownloadRepositoryImpl(
         downloadedBytes = if (keepProgress) existing?.downloadedBytes ?: 0L else 0L,
         totalBytes = if (keepProgress) existing?.totalBytes ?: 0L else 0L,
         progressPercent = if (keepProgress) existing?.progressPercent ?: 0 else 0,
-        status = DownloadStatus.DOWNLOADING.raw,
+        // 1.0.68 (queue): a fresh tap joins the queue; only the pump
+        // starts workers. An already-active head that is re-tapped keeps
+        // its DOWNLOADING status (its worker is revived below if dead).
+        status =
+          if (existing?.status == DownloadStatus.DOWNLOADING.raw) DownloadStatus.DOWNLOADING.raw
+          else DownloadStatus.QUEUED.raw,
         errorMessage = null,
         createdAtEpochMs = existing?.createdAtEpochMs ?: now,
         updatedAtEpochMs = now,
       )
     try {
       downloadDao.upsert(entity)
-      scheduleWorker(downloadId)
+      if (entity.status == DownloadStatus.DOWNLOADING.raw) {
+        // Head re-tapped: revive its worker if it died (KEEP no-ops
+        // while it is still running).
+        DownloadQueuePump.scheduleWorker(workManager, downloadId)
+      }
     } catch (e: Exception) {
       Log.w("DownloadRepository", "Failed to enqueue download $downloadId", e)
       runCatching {
@@ -142,6 +144,13 @@ class DownloadRepositoryImpl(
           errorMessage = e.localizedMessage,
         )
       }
+      // 1.0.68: a failed enqueue must not stall the queue — if this row
+      // was the head, the next waiting download gets its turn.
+      runCatching { DownloadQueuePump.pump(downloadDao, workManager) }
+      return downloadId
+    }
+    if (entity.status == DownloadStatus.QUEUED.raw) {
+      runCatching { DownloadQueuePump.pump(downloadDao, workManager) }
     }
     return downloadId
   }
@@ -154,34 +163,52 @@ class DownloadRepositoryImpl(
       localFilePath = existing.localFilePath,
       errorMessage = null,
     )
-    workManager.cancelUniqueWork(uniqueWorkName(downloadId))
+    workManager.cancelUniqueWork(DownloadQueuePump.uniqueWorkName(downloadId))
+    // 1.0.68: pausing the head hands the turn to the next queued download.
+    runCatching { DownloadQueuePump.pump(downloadDao, workManager) }
   }
 
   override suspend fun resumeDownload(downloadId: String) {
     val existing = downloadDao.getById(downloadId) ?: return
+    val now = System.currentTimeMillis()
     if (existing.status == DownloadStatus.COMPLETED.raw) {
       // Completed: only resume when the finished file is actually gone (then
       // this is a fresh re-download); if the file exists, do nothing.
       val finishedFile = existing.localFilePath?.let(::File)
       if (finishedFile != null && finishedFile.exists()) return
-      downloadDao.updateProgress(
+      // 1.0.68: a fresh re-download joins the queue at the tail.
+      downloadDao.requeueDownload(
         id = downloadId,
+        status = DownloadStatus.QUEUED.raw,
+        queuedAt = now,
+        localFilePath = null,
         downloadedBytes = 0L,
         totalBytes = 0L,
         progressPercent = 0,
-        status = DownloadStatus.DOWNLOADING.raw,
-        localFilePath = null,
       )
-      scheduleWorker(downloadId)
+      runCatching { DownloadQueuePump.pump(downloadDao, workManager) }
       return
     }
-    downloadDao.updateStatus(
+    // 1.0.68: an active head or a row already waiting needs no resume.
+    if (
+      existing.status == DownloadStatus.DOWNLOADING.raw ||
+        existing.status == DownloadStatus.QUEUED.raw
+    ) {
+      return
+    }
+    // 1.0.68: resume joins the queue at the tail (never jumps the line);
+    // only the pump starts the worker when its turn comes. Progress and
+    // the partial file are kept, so the resume is lossless.
+    downloadDao.requeueDownload(
       id = downloadId,
-      status = DownloadStatus.DOWNLOADING.raw,
+      status = DownloadStatus.QUEUED.raw,
+      queuedAt = now,
       localFilePath = existing.localFilePath,
-      errorMessage = null,
+      downloadedBytes = existing.downloadedBytes,
+      totalBytes = existing.totalBytes,
+      progressPercent = existing.progressPercent,
     )
-    scheduleWorker(downloadId)
+    runCatching { DownloadQueuePump.pump(downloadDao, workManager) }
   }
 
   override suspend fun deleteDownload(downloadId: String) {
@@ -203,12 +230,14 @@ class DownloadRepositoryImpl(
       if (segMeta != null && segMeta.exists()) segMeta.delete()
     }
     downloadDao.deleteById(downloadId)
+    // 1.0.68: deleting the head hands the turn to the next queued download.
+    runCatching { DownloadQueuePump.pump(downloadDao, workManager) }
   }
 
   override suspend fun clearAllDownloads() {
     val allItems = downloadDao.getAllOnce()
     allItems.forEach { item ->
-      workManager.cancelUniqueWork(uniqueWorkName(item.id))
+      workManager.cancelUniqueWork(DownloadQueuePump.uniqueWorkName(item.id))
       item.localFilePath?.let { path ->
         deleteFileAndMeta(File(path))
       }
@@ -282,7 +311,7 @@ class DownloadRepositoryImpl(
     downloadId: String,
     timeoutMs: Long = 5_000L,
   ): Boolean {
-    val name = uniqueWorkName(downloadId)
+    val name = DownloadQueuePump.uniqueWorkName(downloadId)
     workManager.cancelUniqueWork(name)
     val deadline = System.currentTimeMillis() + timeoutMs
     while (System.currentTimeMillis() < deadline) {
@@ -309,28 +338,6 @@ class DownloadRepositoryImpl(
     val segMeta = file.parentFile?.let { File(it, "${file.name}.seg") }
     if (segMeta != null && segMeta.exists()) segMeta.delete()
   }
-
-  private fun scheduleWorker(downloadId: String) {
-    val constraints =
-      Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
-    val request =
-      OneTimeWorkRequestBuilder<EpisodeDownloadWorker>()
-        .setConstraints(constraints)
-        .setInputData(workDataOf(EpisodeDownloadWorker.KEY_DOWNLOAD_ID to downloadId))
-        .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-        .addTag(uniqueWorkName(downloadId))
-        .build()
-
-    workManager.enqueueUniqueWork(
-      uniqueWorkName(downloadId),
-      // KEEP: re-enqueueing while a worker is already queued/running must not
-      // restart (and re-download) the same download.
-      ExistingWorkPolicy.KEEP,
-      request,
-    )
-  }
-
-  private fun uniqueWorkName(downloadId: String): String = "mehr_download_$downloadId"
 
   private fun DownloadItemEntity.toDomain(): DownloadItem =
     DownloadItem(
