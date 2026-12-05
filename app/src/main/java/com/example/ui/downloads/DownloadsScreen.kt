@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -405,7 +406,7 @@ fun DownloadsScreen(
         // download — each shows its place in line (the active download
         // counts as 1, so the first waiter is 2).
         if (uiState.queued.isNotEmpty()) {
-          items(items = uiState.queued, key = { it.id }) { index, item ->
+          itemsIndexed(items = uiState.queued, key = { _, item -> item.id }) { index, item ->
             DownloadItemCard(
               item = item,
               // 1.0.68: place in line = active downloads + position
@@ -764,6 +765,19 @@ private fun DownloadItemCard(
   val cardShape = RoundedCornerShape(20.dp)
   val isCompleted = item.status == DownloadStatus.COMPLETED
 
+  // 1.0.69c: these two are used by BOTH columns of the card — the percent
+  // text in the middle column (hasKnownTotal) and the progress ring in the
+  // action column (both) — so they live in the card's own scope, not
+  // inside either column. (1.0.69 sample 2: the bar is gone, the action
+  // button itself is the progress ring. Unknown total shows an
+  // indeterminate ring while downloading and bytes-downloaded only — never
+  // a fake 0% that later jumps to 100%. A waiting row shows its kept
+  // progress, still — never a spinning "busy" ring for doing nothing.)
+  val hasKnownTotal =
+    isCompleted || item.totalBytes > 0L || item.status == DownloadStatus.QUEUED
+  val progressFraction =
+    if (isCompleted) 1f else (item.progressPercent.coerceIn(0, 100) / 100f)
+
   Surface(
     modifier =
       modifier
@@ -849,17 +863,6 @@ private fun DownloadItemCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
-
-          // 1.0.69 (sample 2, progress ring): the bar is gone — the action
-          // button itself is the progress ring (see below). Unknown total
-          // (contentLength == -1) shows an indeterminate ring while
-          // downloading and bytes-downloaded only — never a fake 0% that
-          // later jumps to 100%. A waiting row shows its kept progress,
-          // still — never a spinning "busy" ring for doing nothing.
-          val hasKnownTotal =
-            isCompleted || item.totalBytes > 0L || item.status == DownloadStatus.QUEUED
-          val progressFraction =
-            if (isCompleted) 1f else (item.progressPercent.coerceIn(0, 100) / 100f)
 
           Row(
             modifier = Modifier.fillMaxWidth(),
