@@ -4,6 +4,7 @@ import com.example.data.remote.streaming.StreamAudioType
 
 enum class DownloadStatus(val raw: String) {
   DOWNLOADING("DOWNLOADING"),
+  QUEUED("QUEUED"),
   PAUSED("PAUSED"),
   COMPLETED("COMPLETED"),
   FAILED("FAILED");
