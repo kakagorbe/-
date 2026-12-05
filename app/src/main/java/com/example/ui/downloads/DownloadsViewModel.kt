@@ -25,6 +25,9 @@ import kotlinx.coroutines.withContext
 
 data class DownloadsUiState(
   val downloading: List<DownloadItem> = emptyList(),
+  // 1.0.68: waiting for their turn in the queue, in tap order; the active
+  // download counts as place 1, so the first waiter is place 2.
+  val queued: List<DownloadItem> = emptyList(),
   val paused: List<DownloadItem> = emptyList(),
   val failed: List<DownloadItem> = emptyList(),
   val completed: List<DownloadItem> = emptyList(),
@@ -32,7 +35,9 @@ data class DownloadsUiState(
   val isLoading: Boolean = false,
 ) {
   val isEmpty: Boolean
-    get() = downloading.isEmpty() && paused.isEmpty() && failed.isEmpty() && completed.isEmpty()
+    get() =
+      downloading.isEmpty() && queued.isEmpty() && paused.isEmpty() && failed.isEmpty() &&
+        completed.isEmpty()
 }
 
 /** 1.0.18: one "Save to phone" outcome for one download row. */
@@ -84,6 +89,10 @@ class DownloadsViewModel(
           }
         DownloadsUiState(
           downloading = items.filter { it.status == DownloadStatus.DOWNLOADING },
+          queued =
+            items
+              .filter { it.status == DownloadStatus.QUEUED }
+              .sortedBy { it.createdAtEpochMs },
           paused = items.filter { it.status == DownloadStatus.PAUSED },
           failed = items.filter { it.status == DownloadStatus.FAILED },
           completed = items.filter { it.status == DownloadStatus.COMPLETED },
