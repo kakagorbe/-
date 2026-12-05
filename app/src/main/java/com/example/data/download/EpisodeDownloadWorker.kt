@@ -216,6 +216,42 @@ class EpisodeDownloadWorker(
             if (target.renameTo(renamed)) finalFile = renamed
           }
         }
+        // 1.0.70: Persian subtitle sidecar — a downloaded animex .mkv
+        // may carry dozens of embedded subtitle tracks, all titled
+        // "Animex", and MX Player cannot tell which one is Persian.
+        // Extract the Persian track (when the file has one) to
+        // "<stem>.srt" next to the video, so the external player
+        // attaches it by name. When the file has no Persian track but
+        // the download carries a separate subtitle URL (Filmjoo,
+        // AniVault), that file is downloaded to the same sidecar path
+        // instead. HLS outputs are skipped for extraction (their
+        // subtitles live inside the segments). Any failure here only
+        // logs — a finished download never fails over its subtitle.
+        // Downloads finished before 1.0.70 get their sidecar lazily,
+        // on first external play / share / publish, instead.
+        var sidecarCreated = false
+        if (!isHls) {
+          sidecarCreated =
+            runCatching { extractPersianSidecar(finalFile) }
+              .onFailure { e ->
+                Log.w("EpisodeDownloadWorker", "Persian sidecar extraction failed", e)
+              }.getOrNull() != null
+        }
+        if (!sidecarCreated && !entity.subtitleUrl.isNullOrBlank()) {
+          runCatching {
+            downloadSeparateSubtitle(
+              subtitleUrl = entity.subtitleUrl,
+              videoFile = finalFile,
+              isAdult = downloadKind == SourceIds.SourceKind.HANIME ||
+                downloadKind == SourceIds.SourceKind.HENTAI_FALLBACK ||
+                downloadKind == SourceIds.SourceKind.SEXVIDEO,
+              referer = entity.referer,
+              userAgent = userAgent,
+            )
+          }.onFailure { e ->
+            Log.w("EpisodeDownloadWorker", "Separate subtitle download failed", e)
+          }
+        }
         // 1.0.16: the REAL quality of the finished file, probed from the
         // file itself (never guessed from the URL or the source label).
         // Only overwrites the stored label when the probe knows better;
@@ -882,6 +918,49 @@ class EpisodeDownloadWorker(
       .setOngoing(true)
       .setOnlyAlertOnce(true)
       .build()
+  }
+
+  /**
+   * 1.0.70: downloads a separate subtitle file (Filmjoo / AniVault)
+   * to "<stem>.<ext>" next to the finished video, where <ext> comes
+   * from the URL (srt / vtt / ass / ssa, else srt). The adult proxy
+   * is used only for adult downloads: the subtitle host is registered
+   * like the stream host, and the streaming client already carries the
+   * adult proxy selector. Never throws; null on any failure (and when
+   * a sidecar is already there).
+   */
+  private suspend fun downloadSeparateSubtitle(
+    subtitleUrl: String,
+    videoFile: File,
+    isAdult: Boolean,
+    referer: String,
+    userAgent: String,
+  ): File? {
+    return runCatching {
+      if (isAdult) AdultProxyHosts.rememberStreamHost(subtitleUrl)
+      val rawName =
+        subtitleUrl.substringAfterLast('/').substringBefore('?').substringBefore('#')
+      val ext =
+        rawName.substringAfterLast('.', "").lowercase()
+          .takeIf { it in setOf("srt", "vtt", "ass", "ssa") } ?: "srt"
+      val target = sidecarFileFor(videoFile, ext)
+      if (target.exists() && target.length() > 0) return target
+      val request =
+        Request.Builder()
+          .url(subtitleUrl)
+          .header(
+            "User-Agent",
+            userAgent.ifBlank { JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT },
+          )
+          .apply { if (referer.isNotBlank()) header("Referer", referer) }
+          .build()
+      okHttpClient.executeCancellable(request).use { response ->
+        if (!response.isSuccessful) return null
+        val body = response.body ?: return null
+        target.outputStream().use { out -> body.byteStream().copyTo(out) }
+      }
+      target.takeIf { it.exists() && it.length() > 0 }
+    }.getOrNull()
   }
 
   /**
