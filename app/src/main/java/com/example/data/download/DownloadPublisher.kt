@@ -84,7 +84,7 @@ fun sanitizeFileNameStem(text: String): String {
 }
 
 /** The subtitle file sitting next to [video], if one exists (same stem). */
-private fun findSubtitleSidecar(video: File): File? {
+fun findSubtitleSidecar(video: File): File? {
   val dir = video.parentFile ?: return null
   val stem = video.nameWithoutExtension
   for (ext in SUBTITLE_SIDECAR_EXTENSIONS) {
@@ -100,6 +100,19 @@ private fun subtitleMimeType(file: File): String =
     "vtt" -> "text/vtt"
     else -> "text/plain"
   }
+
+/**
+ * 1.0.70: deletes every subtitle sidecar next to [video] (same stem,
+ * .srt/.vtt/.ass/.ssa). Used when a download is deleted or its stream
+ * changes, so no orphan subtitle outlives its video.
+ */
+fun deleteSubtitleSidecars(video: File) {
+  val dir = video.parentFile ?: return
+  val stem = video.nameWithoutExtension
+  for (ext in SUBTITLE_SIDECAR_EXTENSIONS) {
+    File(dir, "$stem.$ext").takeIf { it.exists() }?.delete()
+  }
+}
 
 /**
  * Collision-safe name: "episode.mkv" stays "episode.mkv" when free, else
@@ -150,6 +163,14 @@ fun exportToPublicDownloads(
   if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
     // MediaStore.Downloads (and RELATIVE_PATH) only exist from Android 10.
     return DownloadExportResult.Failed(DownloadExportFailure.DESTINATION_UNAVAILABLE)
+  }
+  // 1.0.70: lazy backfill — a file downloaded before 1.0.70 has no
+  // sidecar yet; extract its Persian track now so the published copy
+  // carries the subtitle too. Any failure only logs; the video alone
+  // is still published. This runs on Dispatchers.IO (see the file
+  // KDoc), like every other function here.
+  if (findSubtitleSidecar(source) == null) {
+    runCatching { extractPersianSidecar(source) }
   }
   val resolver = context.contentResolver
   val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/$PUBLIC_DOWNLOADS_SUBFOLDER"
@@ -242,6 +263,11 @@ fun exportToCustomFolder(
   val treeUri =
     runCatching { Uri.parse(treeUriString) }.getOrNull()
       ?: return DownloadExportResult.Failed(DownloadExportFailure.DESTINATION_UNAVAILABLE)
+  // 1.0.70: lazy backfill, like the public-Downloads copy above — a
+  // file downloaded before 1.0.70 gets its Persian sidecar now.
+  if (findSubtitleSidecar(source) == null) {
+    runCatching { extractPersianSidecar(source) }
+  }
   val resolver = context.contentResolver
   val hasWritePermission =
     resolver.persistedUriPermissions.any { it.uri == treeUri && it.isWritePermission }
