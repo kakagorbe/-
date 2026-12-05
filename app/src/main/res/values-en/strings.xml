@@ -322,7 +322,7 @@
     <string name="library_sort_title">Title</string>
     <string name="library_sort_recent">Most recent</string>
     <string name="library_empty_title">You haven\'t added anything yet</string>
-    <string name="library_empty_subtitle">Tap “+ My List” on any anime page to save it here for quick access.</string>
+    <string name="library_empty_subtitle">Tap the bookmark icon on any anime page to save it here for quick access.</string>
     <string name="library_remove_dialog_title">Remove from library</string>
     <string name="library_remove_dialog_msg">Are you sure you want to remove “%1$s” from your list?</string>
     <string name="library_action_remove">Remove</string>
@@ -378,7 +378,7 @@
     <string name="library_adults_watchlist_entry">Adult Watchlist</string>
     <string name="library_adults_history_entry">Adult Watch History</string>
     <string name="library_adults_watchlist_empty">No adult watchlist items yet</string>
-    <string name="library_adults_watchlist_empty_subtitle">Tap “+ My List” on any adult video page to save it here for quick access.</string>
+    <string name="library_adults_watchlist_empty_subtitle">Tap the bookmark icon on any adult video page to save it here for quick access.</string>
     <string name="library_adults_history_empty">No adult watch history yet</string>
     <string name="library_adults_history_empty_subtitle">As soon as you watch an adult video, your playback progress will show here for a quick resume.</string>
 
