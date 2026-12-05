@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.example.data.download.DownloadQueuePump
+import com.example.data.download.deleteSubtitleSidecars
 import com.example.data.download.exportToPublicDownloads
 import com.example.data.download.readableDownloadName
 import com.example.data.local.db.dao.DownloadDao
@@ -113,6 +114,11 @@ class DownloadRepositoryImpl(
           streamLink.headers["User-Agent"].orEmpty().ifBlank {
             JsoupStreamingScraper.DEFAULT_BROWSER_USER_AGENT
           },
+        // 1.0.70: a separate subtitle file for this episode, when the
+        // source serves one (Filmjoo / AniVault) — the worker downloads
+        // it to the sidecar path next to the video. Null for the
+        // sources whose subtitles are embedded or burned in.
+        subtitleUrl = streamLink.subtitleUrl,
         localFilePath = if (keepProgress) existing?.localFilePath else null,
         downloadedBytes = if (keepProgress) existing?.downloadedBytes ?: 0L else 0L,
         totalBytes = if (keepProgress) existing?.totalBytes ?: 0L else 0L,
@@ -228,6 +234,8 @@ class DownloadRepositoryImpl(
       }
       val segMeta = file.parentFile?.let { File(it, "${file.name}.seg") }
       if (segMeta != null && segMeta.exists()) segMeta.delete()
+      // 1.0.70: no orphan subtitle — the sidecar goes with its video.
+      deleteSubtitleSidecars(file)
     }
     downloadDao.deleteById(downloadId)
     // 1.0.68: deleting the head hands the turn to the next queued download.
@@ -467,6 +475,8 @@ class DownloadRepositoryImpl(
     if (file.exists()) file.delete()
     val segMeta = file.parentFile?.let { File(it, "${file.name}.seg") }
     if (segMeta != null && segMeta.exists()) segMeta.delete()
+    // 1.0.70: no orphan subtitle — the sidecar goes with its video.
+    deleteSubtitleSidecars(file)
   }
 
   private fun DownloadItemEntity.toDomain(): DownloadItem =
