@@ -221,6 +221,7 @@ fun DownloadsScreen(
   val downloadsPosterUrl =
     uiState.completed.firstOrNull()?.coverImageUrl
       ?: uiState.downloading.firstOrNull()?.coverImageUrl
+      ?: uiState.queued.firstOrNull()?.coverImageUrl
       ?: uiState.paused.firstOrNull()?.coverImageUrl
       ?: uiState.failed.firstOrNull()?.coverImageUrl
   GlassBackground(
@@ -320,7 +321,7 @@ fun DownloadsScreen(
           }
         }
 
-        if (uiState.downloading.isNotEmpty()) {
+        if (uiState.downloading.isNotEmpty() || uiState.queued.isNotEmpty()) {
           item(key = "header_downloading") {
             HomeSectionHeader(
               title = stringResource(R.string.downloads_section_active),
@@ -330,6 +331,28 @@ fun DownloadsScreen(
           items(items = uiState.downloading, key = { it.id }) { item ->
             DownloadItemCard(
               item = item,
+              onPause = { viewModel.pauseDownload(item.id) },
+              onResume = { viewModel.resumeDownload(item.id) },
+              onDelete = { pendingDeleteItem = item },
+              onPlayCompleted = { playDownloadedItem(item) },
+              onPlayExternal = { playWithExternalPlayer(item) },
+              onShareFile = { shareDownloadedFile(item) },
+              onExport = { viewModel.exportDownload(item.id) },
+              isExporting = item.id in exportingIds,
+            )
+          }
+        }
+
+        // 1.0.68: waiting rows, in queue order, right under the active
+        // download — each shows its place in line (the active download
+        // counts as 1, so the first waiter is 2).
+        if (uiState.queued.isNotEmpty()) {
+          items(items = uiState.queued, key = { it.id }) { index, item ->
+            DownloadItemCard(
+              item = item,
+              // 1.0.68: place in line = active downloads + position
+              // among the waiters (1-based).
+              queuePosition = uiState.downloading.size + index + 1,
               onPause = { viewModel.pauseDownload(item.id) },
               onResume = { viewModel.resumeDownload(item.id) },
               onDelete = { pendingDeleteItem = item },
@@ -581,6 +604,8 @@ fun DownloadsScreen(
 @Composable
 private fun DownloadItemCard(
   item: DownloadItem,
+  // 1.0.68: place in the download queue (null when not waiting).
+  queuePosition: Int? = null,
   onPause: () -> Unit,
   onResume: () -> Unit,
   onDelete: () -> Unit,
@@ -672,7 +697,10 @@ private fun DownloadItemCard(
 
           // Unknown total (contentLength == -1): show an indeterminate bar and
           // bytes-downloaded only — never a fake 0% that later jumps to 100%.
-          val hasKnownTotal = isCompleted || item.totalBytes > 0L
+          // 1.0.68: a waiting row shows a still bar with its kept
+          // progress, never a spinning "busy" bar for doing nothing.
+          val hasKnownTotal =
+            isCompleted || item.totalBytes > 0L || item.status == DownloadStatus.QUEUED
           val progressFraction =
             if (isCompleted) 1f else (item.progressPercent.coerceIn(0, 100) / 100f)
 
@@ -737,6 +765,19 @@ private fun DownloadItemCard(
             )
           }
 
+          // 1.0.68: waiting rows show their place in line.
+          if (queuePosition != null) {
+            Text(
+              text =
+                stringResource(
+                  R.string.downloads_queued_position,
+                  toPersianNumber(queuePosition),
+                ),
+              style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+              color = MaterialTheme.colorScheme.primary,
+            )
+          }
+
           // Failed cards show why: the stored error message, at most 2 lines.
           if (item.status == DownloadStatus.FAILED && !item.errorMessage.isNullOrBlank()) {
             Text(
@@ -755,7 +796,9 @@ private fun DownloadItemCard(
           verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
           when (item.status) {
-            DownloadStatus.DOWNLOADING -> {
+            // 1.0.68: a waiting row pauses the same way — it leaves the
+            // queue and becomes PAUSED.
+            DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> {
               Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
