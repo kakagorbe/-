@@ -321,7 +321,7 @@
     <string name="library_sort_title">عنوان</string>
     <string name="library_sort_recent">تازه‌ترین</string>
     <string name="library_empty_title">هنوز عنوانی اضافه نکرده‌اید</string>
-    <string name="library_empty_subtitle">با لمس گزینه «+ لیست من» در صفحه هر انیمه، آن را برای دسترسی سریع اینجا ذخیره کنید.</string>
+    <string name="library_empty_subtitle">با لمس آیکون بوک‌مارک در صفحه هر انیمه، آن را برای دسترسی سریع اینجا ذخیره کنید.</string>
     <string name="library_remove_dialog_title">حذف از کتابخانه</string>
     <string name="library_remove_dialog_msg">آیا مطمئن هستید که می‌خواهید «%1$s» را از لیست خود حذف کنید؟</string>
     <string name="library_action_remove">حذف</string>
@@ -379,7 +379,7 @@
     <string name="library_adults_watchlist_entry">لیست تماشای بزرگسالان</string>
     <string name="library_adults_history_entry">تاریخچه بزرگسالان</string>
     <string name="library_adults_watchlist_empty">لیست تماشای بزرگسالانی ثبت نشده است</string>
-    <string name="library_adults_watchlist_empty_subtitle">با لمس گزینه «+ لیست من» در صفحه هر ویدیوی بزرگسالان، آن را برای دسترسی سریع اینجا ذخیره کنید.</string>
+    <string name="library_adults_watchlist_empty_subtitle">با لمس آیکون بوک‌مارک در صفحه هر ویدیوی بزرگسالان، آن را برای دسترسی سریع اینجا ذخیره کنید.</string>
     <string name="library_adults_history_empty">تاریخچه بزرگسالانی ثبت نشده است</string>
     <string name="library_adults_history_empty_subtitle">به محض تماشای هر ویدیوی بزرگسالان، پیشرفت پخش شما برای ادامه سریع اینجا نمایش داده می‌شود.</string>
 
