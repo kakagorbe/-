@@ -342,6 +342,15 @@
     <string name="downloads_adm_not_installed_msg">برنامه ADM نصب نیست؛ دانلود با خود برنامه انجام می‌شود</string>
     <string name="downloads_status_failed">خطا در دانلود</string>
     <string name="downloads_section_failed">ناموفق</string>
+    <string name="downloads_pause_all">توقف همه</string>
+    <string name="downloads_resume_all">ادامه همه</string>
+    <string name="downloads_delete_completed">حذف تمام‌شده‌ها</string>
+    <string name="downloads_delete_completed_confirm_title">حذف دانلودهای تمام‌شده؟</string>
+    <string name="downloads_delete_completed_confirm_msg">%1$s دانلود تمام‌شده و فایل‌هایشان حذف می‌شوند. دانلودهای در حال انجام، در صف و متوقف‌شده دست نمی‌خورند.</string>
+    <string name="downloads_delete_completed_done">دانلودهای تمام‌شده حذف شدند</string>
+    <string name="downloads_select">انتخاب</string>
+    <string name="downloads_selected_count">%1$s انتخاب</string>
+    <string name="downloads_cancel_selection">لغو انتخاب</string>
     <string name="downloads_queued_position">در صف — نوبت %1$s</string>
     <string name="downloads_delete_confirm_msg">آیا مطمئن هستید که می‌خواهید دانلود «%1$s» را حذف کنید؟ فایل دانلودشده نیز حذف می‌شود.</string>
     <string name="downloads_permission_denied_msg">برای شروع دانلود، اجازه نمایش اعلان لازم است.</string>
@@ -444,6 +453,8 @@
     <string name="cd_episode_downloading">در حال دانلود</string>
     <string name="cd_episode_download_paused">دانلود متوقف شده</string>
     <string name="cd_episode_download_queued">در صف دانلود</string>
+    <string name="downloads_move_up">جابجا به بالا</string>
+    <string name="downloads_move_down">جابجا به پایین</string>
 
     <string name="player_up_next_badge">قسمت بعدی</string>
     <string name="player_up_next_countdown">پخش خودکار تا %1$s ثانیه دیگر</string>
