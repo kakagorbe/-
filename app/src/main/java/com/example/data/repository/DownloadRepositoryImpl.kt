@@ -306,7 +306,7 @@ class DownloadRepositoryImpl(
   /**
    * 1.0.69 (sample 3): reorder — every selected QUEUED row moves one
    * place up or down together, keeping their relative order. The work
-   * happens on a mutable copy of the queue in queue order; each swap
+   * happens on a mutable copy of the list in queue order; each swap
    * exchanges the two rows' PLACES in the list AND their queue-order
    * keys in the database (createdAtEpochMs) — the list must really
    * reorder, or a selected row below a just-moved one would still see
@@ -314,56 +314,71 @@ class DownloadRepositoryImpl(
    * only swaps with the unselected row directly above/below it, so a
    * block of selected rows moves as one and can never jump over the
    * active head. Same-millisecond ties (two taps in one ms) get a 1ms
-   * nudge so the swap is real (fix169 rule). Rows outside the queue
-   * (DOWNLOADING head, PAUSED, FAILED, COMPLETED) and ids that are
-   * not queued are ignored.
+   * nudge so the swap is real (fix169 rule). Rows outside the lists
+   * (DOWNLOADING head, FAILED, COMPLETED) and ids that are in neither
+   * list are ignored.
+   * 1.0.69d: PAUSED rows move too, inside the paused list — the two
+   * lists are processed separately, so a mixed selection moves in
+   * each list on its own. Reordering paused rows sets the order
+   * resume-all brings them back in (resumeAll requeues in
+   * createdAtEpochMs order), which is the visible payoff.
    */
   override suspend fun moveSelectedDownloads(ids: Set<String>, moveUp: Boolean) {
     if (ids.isEmpty()) return
-    val queued =
+    // One list at a time: the queued rows, then the paused rows. Each
+    // list moves as its own block; a row never crosses lists.
+    suspend fun moveWithinList(rows: List<DownloadItemEntity>) {
+      if (rows.size < 2) return
+      val selected = ids.intersect(rows.map { it.id }.toSet())
+      if (selected.isEmpty()) return
+      // Working copy of this list's order: (id, current queue key).
+      val order = rows.map { it.id to it.createdAtEpochMs }.toMutableList()
+      // Swap the selected row at [moving] with its neighbour at [other]:
+      // the two rows exchange PLACES in the working list and exchange
+      // their queue keys in the database (1ms nudge when the two keys
+      // are tied). Suspend: it writes to the DAO.
+      suspend fun swapWithNeighbour(moving: Int, other: Int) {
+        val (movingId, movingKey) = order[moving]
+        val (otherId, otherKey) = order[other]
+        if (movingKey == otherKey) {
+          val nudged = if (moveUp) otherKey - 1 else otherKey + 1
+          downloadDao.updateCreatedAt(movingId, nudged)
+          order[moving] = otherId to otherKey
+          order[other] = movingId to nudged
+        } else {
+          downloadDao.updateCreatedAt(movingId, otherKey)
+          downloadDao.updateCreatedAt(otherId, movingKey)
+          order[moving] = otherId to movingKey
+          order[other] = movingId to otherKey
+        }
+      }
+      if (moveUp) {
+        // Top to bottom: a row that just moved up sits above the scan
+        // and is never processed twice.
+        for (i in order.indices) {
+          if (order[i].first in selected && i > 0 && order[i - 1].first !in selected) {
+            swapWithNeighbour(moving = i, other = i - 1)
+          }
+        }
+      } else {
+        // Bottom to top, symmetric.
+        for (i in order.indices.reversed()) {
+          if (order[i].first in selected && i < order.size - 1 && order[i + 1].first !in selected) {
+            swapWithNeighbour(moving = i, other = i + 1)
+          }
+        }
+      }
+    }
+    moveWithinList(
       downloadDao.getByStatus(DownloadStatus.QUEUED.raw).sortedWith(
         compareBy({ it.createdAtEpochMs }, { it.id })
       )
-    if (queued.size < 2) return
-    val selected = ids.intersect(queued.map { it.id }.toSet())
-    if (selected.isEmpty()) return
-    // Working copy of the queue order: (id, current queue key).
-    val order = queued.map { it.id to it.createdAtEpochMs }.toMutableList()
-    // Swap the selected row at [moving] with its neighbour at [other]:
-    // the two rows exchange PLACES in the working list and exchange
-    // their queue keys in the database (1ms nudge when the two keys
-    // are tied). Suspend: it writes to the DAO.
-    suspend fun swapWithNeighbour(moving: Int, other: Int) {
-      val (movingId, movingKey) = order[moving]
-      val (otherId, otherKey) = order[other]
-      if (movingKey == otherKey) {
-        val nudged = if (moveUp) otherKey - 1 else otherKey + 1
-        downloadDao.updateCreatedAt(movingId, nudged)
-        order[moving] = otherId to otherKey
-        order[other] = movingId to nudged
-      } else {
-        downloadDao.updateCreatedAt(movingId, otherKey)
-        downloadDao.updateCreatedAt(otherId, movingKey)
-        order[moving] = otherId to movingKey
-        order[other] = movingId to otherKey
-      }
-    }
-    if (moveUp) {
-      // Top to bottom: a row that just moved up sits above the scan
-      // and is never processed twice.
-      for (i in order.indices) {
-        if (order[i].first in selected && i > 0 && order[i - 1].first !in selected) {
-          swapWithNeighbour(moving = i, other = i - 1)
-        }
-      }
-    } else {
-      // Bottom to top, symmetric.
-      for (i in order.indices.reversed()) {
-        if (order[i].first in selected && i < order.size - 1 && order[i + 1].first !in selected) {
-          swapWithNeighbour(moving = i, other = i + 1)
-        }
-      }
-    }
+    )
+    moveWithinList(
+      downloadDao.getByStatus(DownloadStatus.PAUSED.raw).sortedWith(
+        compareBy({ it.createdAtEpochMs }, { it.id })
+      )
+    )
   }
 
   override suspend fun getTotalDownloadedBytes(): Long =
