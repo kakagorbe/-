@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -952,6 +953,14 @@ fun DetailsEpisodeCard(
                     imageVector = Icons.Rounded.ErrorOutline,
                     contentDescription = stringResource(R.string.downloads_status_failed),
                     tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(20.dp),
+                  )
+                }
+                DownloadStatus.QUEUED -> {
+                  Icon(
+                    imageVector = Icons.Outlined.Schedule,
+                    contentDescription = stringResource(R.string.cd_episode_download_queued),
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
                     modifier = Modifier.size(20.dp),
                   )
                 }
