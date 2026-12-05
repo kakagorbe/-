@@ -343,6 +343,7 @@
     <string name="downloads_adm_not_installed_msg">ADM is not installed; downloading in the app instead</string>
     <string name="downloads_status_failed">Download error</string>
     <string name="downloads_section_failed">Failed</string>
+    <string name="downloads_queued_position">In queue — #%1$s</string>
     <string name="downloads_delete_confirm_msg">Are you sure you want to delete the download “%1$s”? The downloaded file will be deleted too.</string>
     <string name="downloads_permission_denied_msg">Notification permission is required to start a download.</string>
 
@@ -441,6 +442,7 @@
     <string name="cd_episode_downloaded">Download completed</string>
     <string name="cd_episode_downloading">Downloading</string>
     <string name="cd_episode_download_paused">Download paused</string>
+    <string name="cd_episode_download_queued">Queued for download</string>
 
     <string name="player_up_next_badge">Next episode</string>
     <string name="player_up_next_countdown">Autoplay in %1$s seconds</string>
