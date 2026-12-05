@@ -46,9 +46,10 @@ interface DownloadRepository {
 
   /**
    * 1.0.69 (sample 3): reorder — move every selected QUEUED row one
-   * place up or down together, keeping their relative order. Only
-   * QUEUED rows move; the active head (DOWNLOADING) never moves, and
-   * a selected row only swaps with an unselected neighbour.
+   * place up or down together, keeping their relative order. 1.0.69d:
+   * PAUSED rows move too, inside the paused list (each list moves on
+   * its own). The active head (DOWNLOADING) never moves, and a
+   * selected row only swaps with an unselected neighbour.
    */
   suspend fun moveSelectedDownloads(ids: Set<String>, moveUp: Boolean)
 
