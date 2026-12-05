@@ -342,6 +342,7 @@
     <string name="downloads_adm_not_installed_msg">برنامه ADM نصب نیست؛ دانلود با خود برنامه انجام می‌شود</string>
     <string name="downloads_status_failed">خطا در دانلود</string>
     <string name="downloads_section_failed">ناموفق</string>
+    <string name="downloads_queued_position">در صف — نوبت %1$s</string>
     <string name="downloads_delete_confirm_msg">آیا مطمئن هستید که می‌خواهید دانلود «%1$s» را حذف کنید؟ فایل دانلودشده نیز حذف می‌شود.</string>
     <string name="downloads_permission_denied_msg">برای شروع دانلود، اجازه نمایش اعلان لازم است.</string>
 
@@ -442,6 +443,7 @@
     <string name="cd_episode_downloaded">دانلود تکمیل شده</string>
     <string name="cd_episode_downloading">در حال دانلود</string>
     <string name="cd_episode_download_paused">دانلود متوقف شده</string>
+    <string name="cd_episode_download_queued">در صف دانلود</string>
 
     <string name="player_up_next_badge">قسمت بعدی</string>
     <string name="player_up_next_countdown">پخش خودکار تا %1$s ثانیه دیگر</string>
