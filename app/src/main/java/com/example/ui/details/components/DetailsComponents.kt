@@ -859,12 +859,39 @@ fun DetailsEpisodeCard(
         // DropdownMenu below positions itself against this Box, flips
         // above the button when there is no room below, and dismisses
         // on an outside tap or back press.
+        // 1.0.67: start animation (approved "after" sample) — armed by
+        // the menu confirm tap and fired when the download actually
+        // starts (status becomes DOWNLOADING). Armed by the tap, not
+        // by a bare status transition, so scrolling the row away and
+        // back mid-download never replays the spin.
+        var downloadStartPending by remember { mutableStateOf(false) }
+        val downloadRotation = remember { Animatable(0f) }
+        var downloadSpinning by remember { mutableStateOf(false) }
+        LaunchedEffect(downloadItem?.status) {
+          if (downloadItem?.status == DownloadStatus.DOWNLOADING && downloadStartPending) {
+            downloadStartPending = false
+            if (!downloadSpinning) downloadSpinning = true
+          }
+        }
+        LaunchedEffect(downloadSpinning) {
+          if (downloadSpinning) {
+            downloadRotation.animateTo(
+              targetValue = 360f,
+              animationSpec = tween(durationMillis = 640, easing = FastOutSlowInEasing),
+            )
+            downloadRotation.snapTo(0f)
+            downloadSpinning = false
+          }
+        }
+        val downloadRotationValue = downloadRotation.value
+        val showDownloadStartCheck =
+          downloadSpinning && downloadRotationValue in 90f..270f
         Box {
           Surface(
             shape = RoundedCornerShape(10.dp),
             color =
               if (downloadItem?.status == DownloadStatus.COMPLETED)
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                MaterialTheme.colorScheme.primary
               else Color.Transparent,
             modifier =
               Modifier.size(36.dp)
@@ -879,21 +906,37 @@ fun DetailsEpisodeCard(
               when (downloadItem?.status) {
                 DownloadStatus.COMPLETED -> {
                   Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
+                    imageVector = Icons.Rounded.Check,
                     contentDescription = stringResource(R.string.cd_episode_downloaded),
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(20.dp),
                   )
                 }
                 DownloadStatus.DOWNLOADING -> {
-                  Box(contentAlignment = Alignment.Center, modifier = Modifier.size(20.dp)) {
-                    CircularProgressIndicator(
-                      progress = { (downloadItem.progressPercent.coerceIn(0, 100) / 100f) },
-                      modifier = Modifier.size(20.dp),
-                      strokeWidth = 2.dp,
-                      color = MaterialTheme.colorScheme.primary,
-                      trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                  // 1.0.67: while the start spin runs, the icon itself
+                  // spins and flashes a green check mid-spin; after
+                  // that the real progress ring wraps the button
+                  // (determinate, from downloadItem.progressPercent).
+                  if (downloadSpinning) {
+                    Icon(
+                      imageVector =
+                        if (showDownloadStartCheck) Icons.Rounded.Check
+                        else Icons.Outlined.FileDownload,
+                      contentDescription = stringResource(R.string.cd_download_episode),
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier =
+                        Modifier.size(20.dp).graphicsLayer { rotationZ = downloadRotationValue },
                     )
+                  } else {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(32.dp)) {
+                      CircularProgressIndicator(
+                        progress = { (downloadItem.progressPercent.coerceIn(0, 100) / 100f) },
+                        modifier = Modifier.size(32.dp),
+                        strokeWidth = 2.5.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                      )
+                    }
                   }
                 }
                 DownloadStatus.PAUSED -> {
@@ -926,7 +969,13 @@ fun DetailsEpisodeCard(
           EpisodeDownloadMenu(
             choice = downloadMenuChoice,
             onDismiss = onDownloadMenuDismiss,
-            onConfirm = onDownloadMenuConfirm,
+            // 1.0.67: arm the start animation — only the in-app
+            // confirm starts a download (ADM sends the link out, so
+            // it never arms the spin).
+            onConfirm = { quality ->
+              downloadStartPending = true
+              onDownloadMenuConfirm(quality)
+            },
             onSendToAdm = onDownloadMenuSendToAdm,
           )
         }
