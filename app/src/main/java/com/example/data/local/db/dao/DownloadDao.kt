@@ -33,6 +33,25 @@ interface DownloadDao {
     updatedAt: Long = System.currentTimeMillis(),
   )
 
+  /**
+   * 1.0.68: same as [updateProgress] but only writes while the row is
+   * still DOWNLOADING. A worker that was cancelled (queue demotion,
+   * pause, delete) must never resurrect a QUEUED/PAUSED row back to
+   * DOWNLOADING with a late progress tick.
+   */
+  @Query(
+    "UPDATE downloads SET downloadedBytes = :downloadedBytes, totalBytes = :totalBytes, progressPercent = :progressPercent, status = :status, localFilePath = :localFilePath, errorMessage = NULL, updatedAtEpochMs = :updatedAt WHERE id = :id AND status = 'DOWNLOADING'"
+  )
+  suspend fun updateProgressIfDownloading(
+    id: String,
+    downloadedBytes: Long,
+    totalBytes: Long,
+    progressPercent: Int,
+    status: String,
+    localFilePath: String?,
+    updatedAt: Long = System.currentTimeMillis(),
+  )
+
   @Query(
     "UPDATE downloads SET status = :status, localFilePath = :localFilePath, errorMessage = :errorMessage, updatedAtEpochMs = :updatedAt WHERE id = :id"
   )
@@ -44,11 +63,44 @@ interface DownloadDao {
     updatedAt: Long = System.currentTimeMillis(),
   )
 
+  /**
+   * 1.0.68: (re)joins the download queue at the tail — status QUEUED
+   * and createdAtEpochMs moved to now, so queue order (oldest first)
+   * puts this row last. Progress and the partial file are kept.
+   */
+  @Query(
+    "UPDATE downloads SET status = :status, createdAtEpochMs = :queuedAt, localFilePath = :localFilePath, downloadedBytes = :downloadedBytes, totalBytes = :totalBytes, progressPercent = :progressPercent, errorMessage = NULL, updatedAtEpochMs = :updatedAt WHERE id = :id"
+  )
+  suspend fun requeueDownload(
+    id: String,
+    status: String,
+    queuedAt: Long,
+    localFilePath: String?,
+    downloadedBytes: Long,
+    totalBytes: Long,
+    progressPercent: Int,
+    updatedAt: Long = System.currentTimeMillis(),
+  )
+
   @Query("DELETE FROM downloads WHERE id = :id")
   suspend fun deleteById(id: String)
 
   @Query("SELECT * FROM downloads ORDER BY updatedAtEpochMs DESC")
   suspend fun getAllOnce(): List<DownloadItemEntity>
+
+  /**
+   * 1.0.68 (queue): all rows in one status, oldest first (tap order).
+   * The pump uses it to find the active head and to reconcile the old
+   * parallel world (several DOWNLOADING rows) back to one head.
+   */
+  @Query("SELECT * FROM downloads WHERE status = :status ORDER BY createdAtEpochMs ASC")
+  suspend fun getByStatus(status: String): List<DownloadItemEntity>
+
+  /** 1.0.68 (queue): the next download in line (oldest QUEUED row). */
+  @Query(
+    "SELECT * FROM downloads WHERE status = :status ORDER BY createdAtEpochMs ASC, id ASC LIMIT 1"
+  )
+  suspend fun getOldestByStatus(status: String): DownloadItemEntity?
 
   @Transaction
   @Query("DELETE FROM downloads")
