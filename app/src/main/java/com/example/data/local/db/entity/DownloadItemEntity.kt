@@ -21,6 +21,12 @@ data class DownloadItemEntity(
   val streamUrl: String,
   val referer: String,
   val userAgent: String,
+  // 1.0.70: direct URL of a separate subtitle file for this episode,
+  // when the source serves one (Filmjoo / AniVault). The worker
+  // downloads it to the sidecar path next to the video. Null when the
+  // source's subtitles are embedded or burned in — and for every row
+  // enqueued before 1.0.70 (the migration leaves it null).
+  val subtitleUrl: String? = null,
   val localFilePath: String?,
   val downloadedBytes: Long,
   val totalBytes: Long,
