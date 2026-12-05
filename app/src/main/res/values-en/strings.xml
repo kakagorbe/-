@@ -343,6 +343,15 @@
     <string name="downloads_adm_not_installed_msg">ADM is not installed; downloading in the app instead</string>
     <string name="downloads_status_failed">Download error</string>
     <string name="downloads_section_failed">Failed</string>
+    <string name="downloads_pause_all">Pause all</string>
+    <string name="downloads_resume_all">Resume all</string>
+    <string name="downloads_delete_completed">Delete completed</string>
+    <string name="downloads_delete_completed_confirm_title">Delete completed downloads?</string>
+    <string name="downloads_delete_completed_confirm_msg">The %1$s completed downloads and their files will be deleted. Active, queued and paused downloads are untouched.</string>
+    <string name="downloads_delete_completed_done">Completed downloads deleted</string>
+    <string name="downloads_select">Select</string>
+    <string name="downloads_selected_count">%1$s selected</string>
+    <string name="downloads_cancel_selection">Cancel selection</string>
     <string name="downloads_queued_position">In queue — #%1$s</string>
     <string name="downloads_delete_confirm_msg">Are you sure you want to delete the download “%1$s”? The downloaded file will be deleted too.</string>
     <string name="downloads_permission_denied_msg">Notification permission is required to start a download.</string>
@@ -443,6 +452,8 @@
     <string name="cd_episode_downloading">Downloading</string>
     <string name="cd_episode_download_paused">Download paused</string>
     <string name="cd_episode_download_queued">Queued for download</string>
+    <string name="downloads_move_up">Move up</string>
+    <string name="downloads_move_down">Move down</string>
 
     <string name="player_up_next_badge">Next episode</string>
     <string name="player_up_next_countdown">Autoplay in %1$s seconds</string>
