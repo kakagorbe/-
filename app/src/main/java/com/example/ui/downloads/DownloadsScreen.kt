@@ -367,13 +367,15 @@ fun DownloadsScreen(
               tint = MaterialTheme.colorScheme.error,
             )
             // 1.0.69 (sample 3): enter selection mode. Enabled while a
-            // queue exists — or while already in selection mode, so the
-            // user can always tap it again to leave (the popup hides
-            // when the queue empties, so this chip is the way out).
+            // queue or paused rows exist — or while already in selection
+            // mode, so the user can always tap it again to leave (the
+            // popup hides when both lists empty, so this chip is the way
+            // out). 1.0.69d: paused rows are selectable too — Amin
+            // reported the chip was dead when everything was paused.
             DownloadsBulkAction(
               icon = Icons.Rounded.Check,
               label = stringResource(R.string.downloads_select),
-              enabled = selectMode || uiState.queued.isNotEmpty(),
+              enabled = selectMode || uiState.queued.isNotEmpty() || uiState.paused.isNotEmpty(),
               onClick = { viewModel.toggleSelectMode() },
               testTag = "downloads_select_button",
             )
@@ -412,8 +414,8 @@ fun DownloadsScreen(
               // 1.0.68: place in line = active downloads + position
               // among the waiters (1-based).
               queuePosition = uiState.downloading.size + index + 1,
-              // 1.0.69 (sample 3): selection mode — only waiting rows
-              // get a checkbox; the head never does.
+              // 1.0.69 (sample 3): selection mode — only waiting and
+              // paused rows get a checkbox; the head never does.
               selectMode = selectMode,
               isSelected = item.id in selectedIds,
               onToggleSelection = { viewModel.toggleSelection(item.id) },
@@ -439,6 +441,11 @@ fun DownloadsScreen(
           items(items = uiState.paused, key = { it.id }) { item ->
             DownloadItemCard(
               item = item,
+              // 1.0.69d: paused rows are selectable and movable too
+              // (same as waiting rows); the head never is.
+              selectMode = selectMode,
+              isSelected = item.id in selectedIds,
+              onToggleSelection = { viewModel.toggleSelection(item.id) },
               onPause = { viewModel.pauseDownload(item.id) },
               onResume = { viewModel.resumeDownload(item.id) },
               onDelete = { pendingDeleteItem = item },
@@ -498,18 +505,24 @@ fun DownloadsScreen(
     }
 
     // 1.0.69 (sample 3): the floating reorder popup — only in selection
-    // mode, only while there is a queue to reorder. A small centered
-    // pill, only as wide as its content (never full-width), floating
-    // above the list at the top of the screen.
-    if (selectMode && uiState.queued.isNotEmpty()) {
-      val selectedQueuedIds =
-        selectedIds.intersect(uiState.queued.map { it.id }.toSet())
+    // mode, only while there is something to reorder (a queue or paused
+    // rows). A small centered pill, only as wide as its content (never
+    // full-width), floating above the list at the top of the screen.
+    // 1.0.69d: the arrows are live when the selection can move in
+    // EITHER list — a mixed selection moves in each list on its own.
+    if (selectMode && (uiState.queued.isNotEmpty() || uiState.paused.isNotEmpty())) {
+      val selectedReorderableIds =
+        selectedIds.intersect(
+          (uiState.queued + uiState.paused).map { it.id }.toSet()
+        )
       SelectReorderPopup(
-        selectedCount = selectedQueuedIds.size,
+        selectedCount = selectedReorderableIds.size,
         canMoveUp =
-          canMoveSelected(uiState.queued, selectedQueuedIds, moveUp = true),
+          canMoveSelected(uiState.queued, selectedReorderableIds, moveUp = true) ||
+            canMoveSelected(uiState.paused, selectedReorderableIds, moveUp = true),
         canMoveDown =
-          canMoveSelected(uiState.queued, selectedQueuedIds, moveUp = false),
+          canMoveSelected(uiState.queued, selectedReorderableIds, moveUp = false) ||
+            canMoveSelected(uiState.paused, selectedReorderableIds, moveUp = false),
         onMoveUp = { viewModel.moveSelectedUp() },
         onMoveDown = { viewModel.moveSelectedDown() },
         onExit = { viewModel.exitSelectMode() },
@@ -814,8 +827,11 @@ private fun DownloadItemCard(
       ) {
         // 1.0.69 (sample 3): selection mode — a standard square
         // checkbox at the top of a waiting row; no checkbox on any
-        // other row, and none outside selection mode.
-        if (selectMode && item.status == DownloadStatus.QUEUED) {
+        // other row, and none outside selection mode. 1.0.69d: paused
+        // rows get one too — the head (DOWNLOADING) still never does.
+        if (selectMode &&
+          (item.status == DownloadStatus.QUEUED || item.status == DownloadStatus.PAUSED)
+        ) {
           Checkbox(
             checked = isSelected,
             onCheckedChange = { onToggleSelection?.invoke() },
